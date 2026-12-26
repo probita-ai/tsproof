@@ -841,6 +841,14 @@ export class Exec {
     if (this.isGlobal(e.expression, "Number") && (name === "MAX_SAFE_INTEGER" || name === "MIN_SAFE_INTEGER")) {
       return name[1] === "A" ? { k: "int", t: MAX_SAFE, lit: Number(MAX_SAFE) } : { k: "int", t: `(- ${MAX_SAFE})`, lit: -Number(MAX_SAFE) };
     }
+    const getter = this.g.p.fns.get(resolveSymbol(this.checker, e.name)!);
+    if (getter && ts.isGetAccessorDeclaration(getter.node)) {
+      if (getter.error) throw new Unsupported(e, `'${getter.name}' is not usable: ${getter.error.message}`);
+      if (getter.modifies.length) throw new Unsupported(e, `'${getter.name}' changes its object, which is not supported for a getter`);
+      if (e.expression.kind === K.SuperKeyword) throw new Unsupported(e, "super is not supported");
+      const own = getter.params[0]?.symbol === THIS;
+      return this.invoke(getter, own ? [e.expression] : [], own, e, st, m, false);
+    }
     return this.field(this.eval(e.expression, st, m), name, e, e.expression, st, m);
   }
 
@@ -1087,6 +1095,15 @@ export class Exec {
     if (callee.error) throw new Unsupported(e, `'${callee.name}' is not usable: ${callee.error.message}`);
     if (isMethod && access!.expression.kind === K.SuperKeyword) throw new Unsupported(e, "super calls are not supported");
     const given = isMethod ? [access!.expression, ...e.arguments] : [...e.arguments];
+    if (access && !isMethod) {
+      const owner = ts.isIdentifier(access.expression) ? resolveSymbol(this.checker, access.expression) : undefined;
+      if (!owner || !(owner.flags & (ts.SymbolFlags.Class | ts.SymbolFlags.Module))) throw new Unsupported(e, `call this through its class or module by name, as in Name.${access.name.text}(…)`);
+    }
+    return this.invoke(callee, given, isMethod === true, e, st, m, alone);
+  }
+
+  /** Use a function with a contract: prove what it requires, forget what it changes, and learn what it promises. */
+  private invoke(callee: Fn, given: ts.Expression[], isMethod: boolean, e: ts.Expression, st: State, m: Mode, alone: boolean): Val {
     if (given.length !== callee.params.length) throw new Unsupported(e, "wrong number of arguments");
     const args = callee.params.map((p, i) => (i === 0 && isMethod ? this.receiver(given[0]!, p.sort, st, m) : this.evalAs(given[i]!, p.sort, st, m)));
     const env = new Map(callee.params.map((p, i) => [p.symbol, args[i]!] as const));

@@ -6,7 +6,7 @@ import { type Lit, type Scalar, type Sort, Unsupported, unionOf } from "./values
 export interface Fn {
   id: number;
   name: string;
-  node: ts.FunctionDeclaration | ts.ArrowFunction | ts.FunctionExpression | ts.MethodDeclaration;
+  node: ts.FunctionDeclaration | ts.ArrowFunction | ts.FunctionExpression | ts.MethodDeclaration | ts.GetAccessorDeclaration;
   file: ts.SourceFile;
   symbol: ts.Symbol;
   params: { name: string; symbol: ts.Symbol; sort: Sort }[];
@@ -254,6 +254,8 @@ const paramSort = (checker: ts.TypeChecker, t: ts.TypeNode): Sort => {
   return { k: "fn", params: f.parameters.map((p) => scalar(p.type!)), ret: scalar(f.type) };
 };
 
+const isStaticMember = (m: ts.ClassElement): boolean => ts.canHaveModifiers(m) && !!ts.getModifiers(m)?.some((x) => x.kind === ts.SyntaxKind.StaticKeyword);
+
 /** Where sources are read from, when that is not the working tree. */
 export interface Sources { roots: string[]; read(file: string): string | undefined | null }
 
@@ -294,7 +296,7 @@ export const loadProject = (paths: string[], sources?: Sources): Project => {
 
   for (const file of readable) {
     const owned = new Set<ts.Node>();
-    const add = (node: Fn["node"], name: ts.Identifier, owner?: ts.ClassDeclaration): void => {
+    const add = (node: Fn["node"], name: ts.Identifier, owner?: ts.ClassDeclaration, isStatic = false): void => {
       const statements = node.body && ts.isBlock(node.body) ? node.body.statements : [];
       const headers: { name: string; call: ts.CallExpression }[] = [];
       for (const st of statements) {
@@ -316,7 +318,7 @@ export const loadProject = (paths: string[], sources?: Sources): Project => {
           throw new Unsupported(name, "async functions and generators are not supported");
         }
         if (node.typeParameters) throw new Unsupported(name, "generic functions are not supported");
-        if (owner) {
+        if (owner && !isStatic) {
           if (owner.typeParameters) throw new Unsupported(name, "generic classes are not supported");
           const c = checker.getSymbolAtLocation(owner.name!)!;
           fn.params.push({ name: "this", symbol: THIS, sort: classSort(checker, owner, c) });
@@ -365,8 +367,7 @@ export const loadProject = (paths: string[], sources?: Sources): Project => {
       if (ts.isFunctionDeclaration(s) && s.name && s.body) add(s, s.name);
       else if (ts.isClassDeclaration(s) && s.name) {
         for (const m of s.members) {
-          const isStatic = ts.isMethodDeclaration(m) && m.modifiers?.some((x) => x.kind === ts.SyntaxKind.StaticKeyword);
-          if (ts.isMethodDeclaration(m) && !isStatic && m.body && ts.isIdentifier(m.name)) add(m, m.name, s);
+          if ((ts.isMethodDeclaration(m) || ts.isGetAccessorDeclaration(m)) && m.body && ts.isIdentifier(m.name)) add(m, m.name, s, isStaticMember(m));
         }
       }
       else if (ts.isVariableStatement(s) && s.declarationList.flags & ts.NodeFlags.Const) {
@@ -388,9 +389,10 @@ export const loadProject = (paths: string[], sources?: Sources): Project => {
     if (ts.isClassLike(n)) {
       for (const m of n.members) {
         const name = m.name;
-        if (!name || !(ts.isIdentifier(name) || ts.isStringLiteral(name))) continue;
+        // Static members are always called through one named class, so nothing can take their place.
+        if (!name || !(ts.isIdentifier(name) || ts.isStringLiteral(name)) || isStaticMember(m)) continue;
         for (let p = baseClass(checker, n), depth = 0; p && depth < 50; p = baseClass(checker, p), depth++) {
-          const above = p.members.find((x) => x.name && (ts.isIdentifier(x.name) || ts.isStringLiteral(x.name)) && x.name.text === name.text);
+          const above = p.members.find((x) => x.name && !isStaticMember(x) && (ts.isIdentifier(x.name) || ts.isStringLiteral(x.name)) && x.name.text === name.text);
           const base = above && fns.get(checker.getSymbolAtLocation(above.name!)!);
           if (!base) continue;
           const own = fns.get(checker.getSymbolAtLocation(name)!);

@@ -46,3 +46,25 @@ test("an override must keep the promise callers rely on", async () => {
   assert.match(none!, /needs one too/);
   assert.equal(field, "failed override"); // callers of Shape cannot know about h
 });
+
+test("static methods and getters", async () => assert.deepEqual(await mismatches(`
+class Box {
+  constructor(readonly width: int, readonly height: int) {}
+  static larger(a: int, b: int): int { total(); ensures((r) => r >= a && r >= b && (r === a || r === b)); return a > b ? a : b; }
+  static bad_ensures_larger(a: int, b: int): int { total(); ensures((r) => r >= a && r >= b); return a; }
+  static no_usesThis(a: int): int { total(); ensures((r) => r === a); return this.larger(a, a); }
+  get longest(): int { total(); ensures((r) => r >= this.width && r >= this.height); return Box.larger(this.width, this.height); }
+  get bad_ensures_longest(): int { total(); ensures((r) => r >= this.height); return this.width; }
+  get small(): boolean { total(); requires(this.width > 0); ensures((r) => r === this.width < 10); return this.width < 10; }
+  get no_loops(): int { total(); ensures((r) => r === 1); return this.no_loops; }
+  get plain(): int { return 1; }
+}
+export const ok_static = (a: int): int => { total(); ensures((r) => r >= 5); return Box.larger(a, 5); };
+export const bad_ensures_static = (a: int): int => { total(); ensures((r) => r === a); return Box.larger(a, 5); };
+export const ok_getter = (b: Box): int => { total(); requires(b.width === 7); ensures((r) => r >= 7); return b.longest; };
+export const bad_ensures_getter = (b: Box): int => { total(); ensures((r) => r === b.width); return b.longest; };
+export const bad_precondition_getter = (b: Box): boolean => { total(); return b.small; };
+export const no_plainGetter = (b: Box): int => { total(); return b.plain; };
+export const no_getterInContract = (b: Box): int => { total(); ensures((r) => r === b.longest); return b.longest; };
+export const no_setGetter = (b: Box): void => { total(); modifies(b); (b as { longest: int }).longest = 1; };
+`).then((xs) => xs.map((x) => x.split(":").slice(0, 2).join(":"))), []));

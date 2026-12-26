@@ -9,7 +9,7 @@ What tsproof can't do yet and is planned. Nothing here has a date. If one of the
 - [Support generic functions](https://github.com/probita-ai/tsproof/issues/16): Prove a function once for every type.
 - [Let contracts describe when a function throws](https://github.com/probita-ai/tsproof/issues/18): Today every `throw` must be proved unreachable.
 - [Support Map and Set](https://github.com/probita-ai/tsproof/issues/20): Lookups, counting and removing duplicates.
-- [Allow contracts on constructors, static methods, getters and setters](https://github.com/probita-ai/tsproof/issues/21): Only instance methods can have contracts today.
+- [Allow contracts on constructors and setters](https://github.com/probita-ai/tsproof/issues/21): Methods, static methods and getters can have them.
 - [Support async functions](https://github.com/probita-ai/tsproof/issues/22): Other code can run at every `await`.
 - [Support more string methods](https://github.com/probita-ai/tsproof/issues/39): `split`, `join`, and helpers such as `capitalize` and `camelCase`. `trim`, `replace`, padding and others are done.
 - [Finish the functions that take a function](https://github.com/probita-ai/tsproof/issues/40): Parameters that are functions work, with 19 library functions built on them. The rest, such as `partition` and `unionBy`, are still to do.

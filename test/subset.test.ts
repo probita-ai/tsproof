@@ -68,7 +68,6 @@ export const inLoop = (xs: int[]): int => { total(); ensures((r) => r === 0); fo
 
 test("contracts that would be skipped are errors", async () => {
   for (const source of [
-    `export class A { static m(a: int): int { ensures((r) => r > a); return a; } }`,
     `export class A { constructor(a: int) { requires(a > 0); } }`,
     `export function f(a: int): int { const b = a; ensures((r) => r > a); return b; }`,
     `export const o = { f(a: int): int { requires(a > 0); return a; } };`,

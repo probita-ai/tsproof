@@ -2,7 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 import ts from "typescript";
 import { type GoalReport, type Report, verifiedSources } from "./api.ts";
-import { type Fn, type Project, THIS, contractName, resolveSymbol } from "./frontend.ts";
+import { type Fn, type Project, contractName, resolveSymbol } from "./frontend.ts";
 
 const MARK = "// Written by tsproof from a counterexample. Keep it as a regression test, or run tsproof again to replace it.";
 const HELPERS: Record<string, string> = {
@@ -23,7 +23,7 @@ export const writeTests = (report: Report, dir: string): Written => {
     const failed = r.goals.filter((g) => g.kind === "ensures" && g.status === "failed");
     if (failed.length === 0) continue;
     const fn = byPlace.get(`${r.file}|${r.name}`)!;
-    const why = !exported(project, fn) ? "it is not exported" : fn.params.some((p) => p.symbol === THIS) ? "tests for class methods are not written" : undefined;
+    const why = fn.name.includes(".") ? "tests for class members are not written" : !exported(project, fn) ? "it is not exported" : undefined;
     if (why) { out.skipped.push({ name: r.name, why }); continue; }
     const tests = failed.map((g) => testFor(project, fn, g));
     for (const t of tests) if (typeof t === "string") out.skipped.push({ name: r.name, why: t });

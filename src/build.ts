@@ -29,7 +29,7 @@ export const emit = (outDir: string, report: Report, guard = false): string[] =>
       for (const fn of project.fns.values()) {
         const body = fn.node.body!;
         if (fn.file !== file || fn.spec) continue;
-        const owner = ts.isMethodDeclaration(fn.node) ? project.checker.getSymbolAtLocation((fn.node.parent as ts.ClassDeclaration).name!)! : fn.symbol;
+        const owner = ts.isClassDeclaration(fn.node.parent) ? project.checker.getSymbolAtLocation((fn.node.parent as ts.ClassDeclaration).name!)! : fn.symbol;
         const exportedFn = exported.has(owner) || exported.has(project.checker.getExportSymbolOfSymbol(owner));
         if (!exportedFn) continue;
         guarded = true;

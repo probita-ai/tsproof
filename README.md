@@ -102,7 +102,7 @@ If `from` and `to` were the same wallet, the promise would be false. So every ca
 
 ### Class methods
 
-Methods can have contracts that mention `this`. A method that overrides one with a contract needs its own, and it must accept every call the original accepts and promise at least as much. Constructors, static methods, getters and setters can't have contracts.
+Methods can have contracts that mention `this`. A method that overrides one with a contract needs its own, and it must accept every call the original accepts and promise at least as much. Static methods and getters can have contracts too. Constructors and setters can't, and contracts can't use a getter.
 
 ## Proved utilities
 
