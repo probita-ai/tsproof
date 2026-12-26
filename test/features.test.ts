@@ -5,6 +5,7 @@ import os from "node:os";
 import path from "node:path";
 import { after, test } from "node:test";
 import { audit, diff, emit, verify } from "../dist/api.js";
+import { check, fn } from "./helpers.ts";
 after(() => setTimeout(() => process.exit(), 50));
 
 const root = path.join(import.meta.dirname, "..");
@@ -121,3 +122,97 @@ export class C { constructor(readonly n: int) {} add(k: int): int { total(); req
   assert.equal(new m.C(2).add(3), 5);
   assert.throws(() => new m.C(2).add(-1), RangeError);
 }));
+
+test("switch follows JavaScript fall-through, break and default", () => project(async ({ write }) => {
+  // Same switch in the real engine: each case gets the value JavaScript returns.
+  // Kept in a string because this repo forbids fall-through in its own TypeScript.
+  const reference = new Function("n", `
+    let expected = 0;
+    switch (n) {
+      case 0:
+      case 1: expected += 1;
+      case 2: expected += 2; break;
+      case 3: expected = 9;
+      default: expected += 10;
+    }
+    return expected;
+  `) as (n: number) => number;
+  const rule: string[] = [];
+  for (let n = -1; n <= 4; n++) rule.push(`n === ${n} ? r === ${reference(n)}`);
+  const f = write(`
+function pick(n: int): int {
+  total();
+  ensures((r) => ${rule.join(" : ")} : r === 10);
+  let k = 0;
+  switch (n) {
+    case 0:
+    case 1:
+      k = k + 1;
+      // falls through
+    case 2:
+      k = k + 2;
+      break;
+    case 3:
+      k = 9;
+      // falls through
+    default:
+      k = k + 10;
+  }
+  return k;
+}
+export function flag(b: boolean): int {
+  total();
+  ensures((r) => (b ? r === 1 : r === 2));
+  switch (b) {
+    case true:
+      return 1;
+    case false:
+      return 2;
+  }
+}`);
+  const r = await verify([f]);
+  assert.deepEqual(r.errors, []);
+  assert.equal(fn(r, "pick").status, "verified", JSON.stringify(fn(r, "pick"), null, 1));
+  assert.equal(fn(r, "flag").status, "verified", JSON.stringify(fn(r, "flag"), null, 1));
+}));
+
+test("for...of walks every element, and xs.entries() names the position", async () => {
+  const r = await check(`
+export function allNonNegative(xs: readonly int[]): boolean {
+  requires(forall(0, xs.length, (i) => xs[i]! >= 0));
+  ensures((r) => r);
+  let ok = true;
+  for (const x of xs) {
+    invariant(ok);
+    ok = ok && x >= 0;
+  }
+  return ok;
+}
+export function hitCount(xs: readonly int[]): int {
+  ensures((r) => r === 0 || r === 1);
+  let hit = 0;
+  for (const x of xs) {
+    invariant(hit === 0 || hit === 1);
+    hit = 1;
+  }
+  return hit;
+}
+export function sumIndexed(xs: readonly int[]): int {
+  total();
+  requires(xs.length <= 1000);
+  requires(forall(0, xs.length, (i) => xs[i]! >= 0 && xs[i]! <= 10));
+  ensures((r) => r >= 0 && r <= 10000);
+  let s = 0;
+  for (const [i, x] of xs.entries()) {
+    invariant(i >= 0 && i <= xs.length);
+    invariant(s >= 0 && s <= 10 * i);
+    decreases(xs.length - i);
+    s = s + x;
+  }
+  return s;
+}`);
+  assert.deepEqual(r.errors, []);
+  for (const name of ["allNonNegative", "hitCount", "sumIndexed"]) {
+    assert.equal(fn(r, name).status, "verified", `${name}\n${JSON.stringify(fn(r, name), null, 1)}`);
+  }
+});

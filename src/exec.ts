@@ -1228,19 +1228,36 @@ export class Exec {
   forOf(s: ts.ForOfStatement, st: State): Outcome[] {
     if (s.awaitModifier) throw new Unsupported(s, "for await is not supported");
     const d = ts.isVariableDeclarationList(s.initializer) && s.initializer.flags & ts.NodeFlags.BlockScoped ? s.initializer.declarations[0] : undefined;
-    if (!d || !ts.isIdentifier(d.name)) throw new Unsupported(s.initializer, "write for (const item of array)");
-    const source = this.eval(s.expression, st, CODE);
+    if (!d) throw new Unsupported(s.initializer, "write for (const item of array)");
+    // `for (const [i, item] of xs.entries())` is the same loop, with a name for the position.
+    const call = strip(s.expression);
+    const entries = ts.isCallExpression(call) && ts.isPropertyAccessExpression(call.expression) && !call.questionDotToken && !call.expression.questionDotToken
+      && call.expression.name.text === "entries" && call.arguments.length === 0 ? call.expression.expression : undefined;
+    let name: ts.BindingName = d.name, position: ts.Symbol | undefined;
+    if (entries) {
+      const parts = ts.isArrayBindingPattern(name) ? name.elements.map((x) => (ts.isBindingElement(x) && !x.dotDotDotToken && !x.initializer && ts.isIdentifier(x.name) ? x.name : undefined)) : [];
+      if (parts.length !== 2 || !parts[0] || !parts[1]) throw new Unsupported(name, "write for (const [i, item] of array.entries())");
+      position = this.checker.getSymbolAtLocation(parts[0])!;
+      name = parts[1];
+    }
+    if (!ts.isIdentifier(name)) throw new Unsupported(name, "write for (const item of array)");
+    const source = this.eval(entries ?? s.expression, st, CODE);
     const xs = this.as(source, (x) => x.k === "array", s.expression, st, CODE);
     if (xs.k !== "array") throw new Unsupported(s.expression, `for...of works on arrays, not ${showSort(xs)}`);
     const outer = st.index;
-    const out = this.loop(s, undefined, undefined, { ...st, index: "0" }, { item: this.checker.getSymbolAtLocation(d.name)!, xs, ids: this.refsIn(source, st.heap) });
-    for (const o of out) o.st.index = outer;
+    const start: State = { ...st, env: new Map(st.env), index: "0" };
+    if (position) start.env.set(position, { k: "int", t: "0" });
+    const out = this.loop(s, undefined, undefined, start, { item: this.checker.getSymbolAtLocation(name)!, position, xs, ids: this.refsIn(source, st.heap) });
+    for (const o of out) {
+      o.st.index = outer;
+      if (position) o.st.env.delete(position);
+    }
     return out;
   }
 
   loop(
     s: ts.WhileStatement | ts.ForStatement | ts.ForOfStatement, cond: ts.Expression | undefined, inc: ts.Expression | undefined, st: State,
-    each?: { item: ts.Symbol; xs: ArrayVal; ids: Set<number> },
+    each?: { item: ts.Symbol; position?: ts.Symbol; xs: ArrayVal; ids: Set<number> },
   ): Outcome[] {
     const stmts = ts.isBlock(s.statement) ? [...s.statement.statements] : [s.statement];
     const invariants: ts.Expression[] = [];
@@ -1300,7 +1317,7 @@ export class Exec {
 
   /** One arbitrary pass through a loop, knowing only the invariants about what it changes. */
   private pass(
-    s: ts.Node, cond: ts.Expression | undefined, inc: ts.Expression | undefined, st: State, each: { item: ts.Symbol; xs: ArrayVal } | undefined,
+    s: ts.Node, cond: ts.Expression | undefined, inc: ts.Expression | undefined, st: State, each: { item: ts.Symbol; position?: ts.Symbol; xs: ArrayVal } | undefined,
     stmts: ts.Statement[], invariants: ts.Expression[], measure: ts.Expression | undefined, changed: Set<ts.Symbol>, writes: Map<number, Set<string>>,
   ): Outcome[] {
     const head = fork(st);
@@ -1314,6 +1331,7 @@ export class Exec {
     if (each) {
       const i = this.freshVal({ k: "int" }, "index", head) as { t: string };
       head.index = i.t;
+      if (each.position) head.env.set(each.position, { k: "int", t: i.t });
       head.facts.push(`(<= 0 ${i.t} ${each.xs.len})`);
     }
     for (const i of invariants) head.facts.push(this.bool(i, head, CONTRACT));
@@ -1336,7 +1354,10 @@ export class Exec {
       else if (o.how === "break") out.push({ how: "next", st: o.st });
       else {
         if (inc) this.effect(inc, o.st);
-        if (each) o.st.index = `(+ ${head.index} 1)`;
+        if (each) {
+          o.st.index = `(+ ${head.index} 1)`;
+          if (each.position) o.st.env.set(each.position, { k: "int", t: o.st.index });
+        }
         for (const i of invariants) this.prove("invariant", `kept by each iteration: ${i.getText()}`, i, this.bool(i, o.st, CONTRACT), o.st);
         if (measure) {
           const after = this.int(measure, o.st, CONTRACT);

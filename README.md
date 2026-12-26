@@ -69,7 +69,7 @@ Contracts are ordinary function calls at the top of a function or class method, 
 | `fresh()` | The returned array or object is new, so callers may change it. |
 | `assert(p)` | Prove `p` here, then use it. |
 | `spec()` | A proof-only function that contracts can call. |
-| `index()` | Position of the current item in a `for...of` loop. In an `invariant`, the number of items already handled. |
+| `index()` | Position of the current item in a `for...of` loop. In an `invariant`, the number of items already handled. In `for (const [i, x] of xs.entries())`, `i` means the same. |
 | `forall(lo, hi, (i) => p)`, `exists(…)`, `implies(p, q)` | For use inside contracts. |
 | `assume(p)`, `trusted()` | Accept a fact, or a whole function, without proof. Always listed in the report. |
 
@@ -162,7 +162,7 @@ The [VS Code extension](editors/vscode) shows which functions are proved, and wh
 ## What is supported
 
 - **Values:** `int`, `number`, `boolean`, `string`, arrays of those, plain records, optional fields, `null` and `undefined`, literal types, unions, and class instances.
-- **Statements:** `let` and `const`, `if`, `switch`, `while`, `for`, `for...of` over arrays, `break`, `continue`, and assignment to variables, array items and fields.
+- **Statements:** `let` and `const`, `if`, `switch`, `while`, `for`, `for...of` over arrays and `array.entries()`, `break`, `continue`, and assignment to variables, array items and fields.
 - **Calls:** recursion, functions and methods with contracts, some `Math` and `Number` functions, `slice`, `push` and `pop` on arrays, and `includes`, `startsWith`, `endsWith`, `indexOf`, `charAt` and `slice` on strings.
 
 Not supported, and reported as an error if used in a verified function: arrays of objects or of arrays, putting a different array or object into an existing object's field, closures, async code, generics, destructuring, optional chaining, exceptions used for control flow, bitwise operators, and calls to functions with no contract. The [roadmap](docs/roadmap.md) lists what is planned.
