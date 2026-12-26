@@ -97,6 +97,7 @@ const shape = (x: string, s: Sort): string => {
     case "undefined": return `${x} === undefined`;
     case "void": return "true";
     // Array.from turns holes into undefined, which then fails the element test.
+    case "fn": return `typeof ${x} === "function"`;
     case "array": return `Array.isArray(${x}) && Array.from(${x} as any[]).every((e: any) => ${shape("e", { k: s.elem })})`;
     case "record": return [`typeof ${x} === "object" && ${x} !== null`, ...Object.entries(s.fields).map(([f, t]) => `(${shape(`(${x} as any).${f}`, t)})`)].join(" && ");
     case "union": return `(${s.alts.map((a) => `(${shape(x, a)})`).join(" || ")})`;

@@ -56,6 +56,7 @@ class Reader {
       const alts = v.alts.map((a) => this.read(a));
       return (short) => alts[Number(this.values[tag])]?.(short) ?? "?";
     }
+    if (v.k === "fn") return (short) => (short ? "a function" : "?");
     return () => (v.k === "null" ? "null" : v.k === "absent" || v.k === "ref" ? "?" : "undefined");
   }
 }

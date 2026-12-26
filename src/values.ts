@@ -9,7 +9,10 @@ export type Sort =
   | { k: "array"; elem: Scalar }
   /** `cls` identifies the class, for class instances. */
   | { k: "record"; name: string; fields: Record<string, Sort>; cls?: number }
-  | { k: "union"; name: string; alts: Sort[] };
+  | { k: "union"; name: string; alts: Sort[] }
+  /** A function given as a parameter. */
+  | FnSort;
+export interface FnSort { k: "fn"; params: Scalar[]; ret: Scalar }
 
 export type ArrayVal = { k: "array"; elem: Scalar; t: string; len: string };
 /** `literal` marks an object literal, whose missing optional fields are certainly undefined. */
@@ -20,6 +23,8 @@ export type Val =
   | { k: "void" | "null" | "undefined" }
   | ArrayVal
   | RecordVal
+  /** An unknown but fixed function: the same input always gives the same result. The solver sees an array indexed by the arguments. */
+  | (FnSort & { t: string })
   /** `tag` is the index of the alternative that holds. */
   | { k: "union"; name: string; tag: string; alts: Val[] }
   /** An array or object that can change. Its contents are in the state, so every alias sees each write. */
@@ -42,6 +47,7 @@ export const smtString = (s: string): string =>
 
 export const MAX_SAFE = "9007199254740991";
 export const smtScalar = (s: Scalar): string => ({ int: "Int", bool: "Bool", number: "Float64", string: "String" })[s];
+export const smtFn = (f: FnSort): string => `(Array ${[...f.params, f.ret].map(smtScalar).join(" ")})`;
 export const smtInt = (n: number): string => (n < 0 ? `(- ${BigInt(-n)})` : `${BigInt(n)}`);
 export const inRange = (t: string): string => `(and (<= (- ${MAX_SAFE}) ${t}) (<= ${t} ${MAX_SAFE}))`;
 
@@ -60,6 +66,7 @@ export const showSort = (s: Sort | Val): string => {
     case "record": case "union": return s.name;
     case "bool": return "boolean";
     case "ref": return "an array or object";
+    case "fn": return `(${s.params.map((p) => (p === "bool" ? "boolean" : p)).join(", ")}) => ${s.ret === "bool" ? "boolean" : s.ret}`;
     case "absent": return showSort(s.sort);
     default: return s.k;
   }

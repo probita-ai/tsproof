@@ -742,6 +742,269 @@ Proved about the result `r`:
 - `forall(0, r.length, (i) => exists(0, xs.length, (k) => xs[k] === r[i]))`
 - `forall(0, xs.length, (k) => exists(0, r.length, (i) => r[i] === xs[k]))`
 
+## Functions that take a function
+
+`import { … } from "tsproof/std/callback"`
+
+### `findLastIndex(xs: readonly int[], test: (x: int) => boolean): int`
+
+Position of the last item that passes `test`, or -1.
+
+```ts
+findLastIndex([5, 8, 5, 2], (x) => x > 4); // 2
+```
+
+Proved about the result `r`:
+- `-1 <= r && r < xs.length`
+- `implies(r >= 0, test(xs[r]))`
+- `forall(r + 1, xs.length, (i) => !test(xs[i]))`
+
+### `findLast(xs: readonly int[], test: (x: int) => boolean): int | undefined`
+
+The last item that passes `test`, or undefined.
+
+```ts
+findLast([5, 8, 5, 2], (x) => x > 5); // 8
+```
+
+Proved about the result `r`:
+- `(r === undefined ? forall(0, xs.length, (i) => !test(xs[i])) : exists(0, xs.length, (k) => xs[k] === r && test(xs[k]) && forall(k + 1, xs.length, (i) => !test(xs[i]))))`
+
+### `countIf(xs: readonly int[], test: (x: int) => boolean): int`
+
+How many items pass `test`.
+
+```ts
+countIf([5, 8, 5, 2], (x) => x > 4); // 3
+```
+
+Proved about the result `r`:
+- `r === countIfTo(xs, test, xs.length)`
+- `0 <= r && r <= xs.length`
+
+### `sumBy(xs: readonly int[], value: (x: int) => int): int`
+
+Adds up what `value` gives for each item. The limits keep the total exact.
+
+```ts
+sumBy([1, -2, 3], (x) => Math.max(Math.min(x, 1000), 0)); // 4
+```
+
+Requires:
+- `xs.length <= 1_000_000`
+- `forall(0, xs.length, (i) => -1_000_000_000 <= value(xs[i]) && value(xs[i]) <= 1_000_000_000)`
+
+Proved about the result `r`:
+- `r === sumByTo(xs, value, xs.length)`
+
+### `minBy(xs: readonly int[], value: (x: int) => int): int`
+
+The item for which `value` is lowest, the first one if several are.
+
+```ts
+minBy([3, -7, 5], (x) => Math.abs(x)); // 3
+```
+
+Requires:
+- `xs.length > 0`
+
+Proved about the result `r`:
+- `forall(0, xs.length, (i) => value(r) <= value(xs[i]))`
+- `exists(0, xs.length, (k) => xs[k] === r && forall(0, k, (i) => value(xs[i]) !== value(r)))`
+
+### `maxBy(xs: readonly int[], value: (x: int) => int): int`
+
+The item for which `value` is highest, the first one if several are.
+
+```ts
+maxBy([3, -7, 5], (x) => Math.abs(x)); // -7
+```
+
+Requires:
+- `xs.length > 0`
+
+Proved about the result `r`:
+- `forall(0, xs.length, (i) => value(r) >= value(xs[i]))`
+- `exists(0, xs.length, (k) => xs[k] === r && forall(0, k, (i) => value(xs[i]) !== value(r)))`
+
+### `takeWhile(xs: readonly int[], test: (x: int) => boolean): int[]`
+
+A new array with the items from the start, up to the first that fails `test`.
+
+```ts
+takeWhile([1, 2, 9, 1], (x) => x < 5); // [1,2]
+```
+
+Proved about the result `r`:
+- `r.length <= xs.length`
+- `forall(0, r.length, (i) => r[i] === xs[i] && test(xs[i]))`
+- `implies(r.length < xs.length, !test(xs[r.length]))`
+
+### `dropWhile(xs: readonly int[], test: (x: int) => boolean): int[]`
+
+A new array without the items at the start that pass `test`.
+
+```ts
+dropWhile([1, 2, 9, 1], (x) => x < 5); // [9,1]
+```
+
+Proved about the result `r`:
+- `r.length <= xs.length`
+- `forall(0, r.length, (i) => r[i] === xs[xs.length - r.length + i])`
+- `forall(0, xs.length - r.length, (i) => test(xs[i]))`
+- `implies(r.length > 0, !test(r[0]))`
+
+### `takeRightWhile(xs: readonly int[], test: (x: int) => boolean): int[]`
+
+A new array with the items at the end, back to the last that fails `test`.
+
+```ts
+takeRightWhile([9, 1, 2], (x) => x < 5); // [1,2]
+```
+
+Proved about the result `r`:
+- `r.length <= xs.length`
+- `forall(0, r.length, (i) => r[i] === xs[xs.length - r.length + i] && test(r[i]))`
+- `implies(r.length < xs.length, !test(xs[xs.length - r.length - 1]))`
+
+### `dropRightWhile(xs: readonly int[], test: (x: int) => boolean): int[]`
+
+A new array without the items at the end that pass `test`.
+
+```ts
+dropRightWhile([9, 1, 2], (x) => x < 5); // [9]
+```
+
+Proved about the result `r`:
+- `r.length <= xs.length`
+- `forall(0, r.length, (i) => r[i] === xs[i])`
+- `forall(r.length, xs.length, (i) => test(xs[i]))`
+- `implies(r.length > 0, !test(r[r.length - 1]))`
+
+### `reject(xs: readonly int[], test: (x: int) => boolean): int[]`
+
+A new array with the items that fail `test`, the opposite of `filter`.
+
+```ts
+reject([1, 2, 9, 1], (x) => x < 5); // [9]
+```
+
+Proved about the result `r`:
+- `r.length <= xs.length`
+- `forall(0, r.length, (i) => !test(r[i]) && exists(0, xs.length, (k) => xs[k] === r[i]))`
+- `forall(0, xs.length, (k) => test(xs[k]) || exists(0, r.length, (i) => r[i] === xs[k]))`
+
+### `remove(xs: int[], test: (x: int) => boolean): void`
+
+Removes the items that pass `test`, changing the array itself.
+
+```ts
+const xs = [1, 2, 9, 1]; remove(xs, (x) => x < 5); xs; // [9]
+```
+
+Proved about the array afterwards:
+- `xs.length <= old(xs).length`
+- `forall(0, xs.length, (i) => !test(xs[i]) && exists(0, old(xs).length, (k) => old(xs)[k] === xs[i]))`
+- `forall(0, old(xs).length, (k) => test(old(xs)[k]) || exists(0, xs.length, (i) => xs[i] === old(xs)[k]))`
+
+### `times(n: int, value: (i: int) => int): int[]`
+
+A new array with what `value` gives for 0, 1, 2 and so on, `n` items long.
+
+```ts
+times(4, (i) => Math.min(i, 2)); // [0,1,2,2]
+```
+
+Requires:
+- `0 <= n && n <= 4_294_967_295`
+
+Proved about the result `r`:
+- `r.length === n`
+- `forall(0, n, (i) => r[i] === value(i))`
+
+### `includesWith(xs: readonly int[], value: int, same: (x: int, value: int) => boolean): boolean`
+
+Whether `same` is true for `value` and any item.
+
+```ts
+includesWith([1, 2, 9], 8, (x, y) => Math.abs(Math.floor(x / 2) - Math.floor(y / 2)) <= 1); // true
+```
+
+Proved about the result `r`:
+- `r === exists(0, xs.length, (i) => same(xs[i], value))`
+
+### `differenceBy(xs: readonly int[], ys: readonly int[], key: (x: int) => int): int[]`
+
+A new array with the items of `xs` for which `ys` has none with an equal `key`.
+
+```ts
+differenceBy([1, -2, 3], [2], (x) => Math.abs(x)); // [1,3]
+```
+
+Proved about the result `r`:
+- `r.length <= xs.length`
+- `forall(0, r.length, (i) => exists(0, xs.length, (k) => xs[k] === r[i]))`
+- `forall(0, r.length, (i) => forall(0, ys.length, (k) => !(key(ys[k]) === key(r[i]))))`
+- `forall(0, xs.length, (k) => exists(0, ys.length, (j) => key(ys[j]) === key(xs[k])) || exists(0, r.length, (i) => r[i] === xs[k]))`
+
+### `uniqueBy(xs: readonly int[], key: (x: int) => int): int[]`
+
+A new array with the items of `xs`, leaving out each one with an equal `key` as one already kept.
+
+```ts
+uniqueBy([1, -1, 2], (x) => Math.abs(x)); // [1,2]
+```
+
+Proved about the result `r`:
+- `r.length <= xs.length`
+- `forall(0, r.length, (j) => forall(0, j, (i) => !(key(r[i]) === key(r[j]))))`
+- `forall(0, r.length, (i) => exists(0, xs.length, (k) => xs[k] === r[i]))`
+- `forall(0, xs.length, (k) => exists(0, r.length, (i) => key(r[i]) === key(xs[k])))`
+
+### `differenceWith(xs: readonly int[], ys: readonly int[], same: (x: int, y: int) => boolean): int[]`
+
+A new array with the items of `xs` for which `ys` has none that is the `same`.
+
+```ts
+differenceWith([1, -2, 3], [2], (x, y) => Math.abs(x) === Math.abs(y)); // [1,3]
+```
+
+Proved about the result `r`:
+- `r.length <= xs.length`
+- `forall(0, r.length, (i) => exists(0, xs.length, (k) => xs[k] === r[i]))`
+- `forall(0, r.length, (i) => forall(0, ys.length, (k) => !(same(ys[k], r[i]))))`
+- `forall(0, xs.length, (k) => exists(0, ys.length, (j) => same(ys[j], xs[k])) || exists(0, r.length, (i) => r[i] === xs[k]))`
+
+### `uniqueWith(xs: readonly int[], same: (x: int, y: int) => boolean): int[]`
+
+A new array with the items of `xs`, leaving out each one that is the `same` as one already kept.
+
+```ts
+uniqueWith([1, -1, 2], (x, y) => Math.abs(x) === Math.abs(y)); // [1,2]
+```
+
+Proved about the result `r`:
+- `r.length <= xs.length`
+- `forall(0, r.length, (j) => forall(0, j, (i) => !(same(r[i], r[j]))))`
+- `forall(0, r.length, (i) => exists(0, xs.length, (k) => xs[k] === r[i]))`
+- `forall(0, xs.length, (k) => exists(0, r.length, (i) => r[i] === xs[k] || same(r[i], xs[k])))`
+
+### `sortedIndexBy(xs: readonly int[], item: int, key: (x: int) => int): int`
+
+Lowest position where `item` can be inserted and keep the array sorted by `key`.
+
+```ts
+sortedIndexBy([-1, 2, -5], 3, (x) => Math.abs(x)); // 2
+```
+
+Requires:
+- `forall(0, xs.length, (j) => forall(0, j, (i) => key(xs[i]) <= key(xs[j])))`
+
+Proved about the result `r`:
+- `0 <= r && r <= xs.length`
+- `forall(0, r, (i) => key(xs[i]) < key(item))`
+- `forall(r, xs.length, (i) => key(xs[i]) >= key(item))`
+
 ## Strings
 
 `import { … } from "tsproof/std/string"`
@@ -915,6 +1178,18 @@ Defined as `n <= 0 ? 0 : sumTo(xs, n - 1) + xs[n - 1]`.
 How many of the first `n` items equal `target`.
 
 Defined as `n <= 0 ? 0 : countTo(xs, target, n - 1) + (xs[n - 1] === target ? 1 : 0)`.
+
+### `countIfTo(xs: readonly int[], test: (x: int) => boolean, n: int): int`
+
+How many of the first `n` items pass `test`.
+
+Defined as `n <= 0 ? 0 : countIfTo(xs, test, n - 1) + (test(xs[n - 1]) ? 1 : 0)`.
+
+### `sumByTo(xs: readonly int[], value: (x: int) => int, n: int): int`
+
+Sum of what `value` gives for the first `n` items.
+
+Defined as `n <= 0 ? 0 : sumByTo(xs, value, n - 1) + value(xs[n - 1])`.
 
 ### `repeatTo(s: string, n: int): string`
 

@@ -106,7 +106,7 @@ Methods can have contracts that mention `this`. A method that overrides one with
 
 ## Proved utilities
 
-`tsproof/std` has 63 small functions for integers, integer arrays and strings. Each one is proved to do what its contract says, for every allowed input.
+`tsproof/std` has 82 small functions for integers, integer arrays and strings. Each one is proved to do what its contract says, for every allowed input.
 
 ```ts
 import { clamp, indexOf, sortedIndex, sum } from "tsproof/std";
@@ -115,7 +115,7 @@ sum([3, 4, 5]); // 12
 sortedIndex([10, 20, 30], 25); // 2
 ```
 
-They run as plain JavaScript and load nothing else, and you can use them with or without contracts of your own. In a verified function, you can rely on everything they promise. Import from `tsproof/std/int`, `/array`, `/sorted` or `/string` if you prefer a single group.
+They run as plain JavaScript and load nothing else, and you can use them with or without contracts of your own. In a verified function, you can rely on everything they promise. Import from `tsproof/std/int`, `/array`, `/sorted`, `/string` or `/callback` if you prefer a single group.
 
 [See every function and its contract](https://probita-ai.github.io/tsproof/), or read the [same list as Markdown](std/README.md). What a function `requires` is proved for verified callers but not checked at run time.
 
@@ -166,8 +166,9 @@ The [VS Code extension](editors/vscode) shows which functions are proved, and wh
 - **Statements:** `let` and `const`, `if`, `switch`, `while`, `for`, `for...of` over arrays and `array.entries()`, `break`, `continue`, destructuring with defaults, and assignment to variables, array items and fields.
 - **Calls:** recursion, functions and methods with contracts, some `Math` and `Number` functions, `slice`, `push` and `pop` on arrays, `every`, `some`, `find`, `findIndex`, `map`, `filter` and `reduce` with an arrow function written in place, and most string methods (below).
 - **Strings:** `<`, `<=`, `>`, `>=`, `includes`, `startsWith`, `endsWith`, `indexOf`, `lastIndexOf`, `charAt`, `charCodeAt`, `slice`, `replace` and `replaceAll` with two strings, `repeat`, `padStart`, `padEnd`, `trim`, `trimStart`, `trimEnd`, and `toUpperCase` and `toLowerCase` on text that is proved to be ASCII. New text given to `replace` must be proved to have no `$`, which JavaScript treats specially.
+- **Functions as parameters:** a parameter can be a function from `int`, `number`, `boolean` and `string` to one of those. Contracts can call it. Callers pass an arrow function, or the name of a `total()` function that has a contract.
 
-Not supported, and reported as an error if used in a verified function: arrays of objects or of arrays, putting a different array or object into an existing object's field, other closures, a call to one of your functions inside an arrow given to an array method (`reduce` allows it), `map`, `filter`, `find` and `reduce` in contracts, async code, generics, `...rest` when destructuring, calls in optional chains, exceptions used for control flow, bitwise operators on `number`, and calls to functions with no contract. The [roadmap](docs/roadmap.md) lists what is planned.
+Not supported, and reported as an error if used in a verified function: arrays of objects or of arrays, putting a different array or object into an existing object's field, other closures, such as returning a function or keeping one in an object, a call to one of your functions inside an arrow given to an array method (`reduce` allows it), `map`, `filter`, `find` and `reduce` in contracts, async code, generics, `...rest` when destructuring, calls in optional chains, exceptions used for control flow, bitwise operators on `number`, and calls to functions with no contract. The [roadmap](docs/roadmap.md) lists what is planned.
 
 ## What a pass relies on
 
@@ -175,6 +176,7 @@ Not supported, and reported as an error if used in a verified function: arrays o
 - Z3, the TypeScript compiler and your JavaScript engine.
 - Your contracts. A proof shows that code meets its contract, not that the contract says what you meant.
 - Everything listed as `assume` or `trusted`. A trusted function must list everything it changes in `modifies`.
+- Functions passed to verified code. tsproof checks the ones that verified code passes. Any other caller must pass a function that has no side effects, does not throw, and gives the same result for the same input.
 - Ordinary conditions at run time: enough stack and memory, no replaced built-ins such as `Math.max`, no getters or proxies posing as plain data, and arguments of the declared types (or `--guard`).
 
 If Z3 can't decide a goal in time, the result is "not proved" with exit code 1, never a pass. Each release uses one exact version of Z3. A stronger `invariant`, or an `assert` as a stepping stone, usually helps.

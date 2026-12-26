@@ -73,6 +73,30 @@ export const highest = (xs: readonly int[]): int => {
 };
 ```
 
+## Functions as parameters
+
+Call the parameter in the contract as you do in the code:
+
+```ts
+export const any = (xs: readonly int[], test: (x: int) => boolean): boolean => {
+  total();
+  ensures((r) => r === exists(0, xs.length, (i) => test(xs[i]!)));
+  for (const x of xs) {
+    invariant(forall(0, index(), (i) => !test(xs[i]!)));
+    if (test(x)) return true;
+  }
+  return false;
+};
+
+export const anyAbove = (xs: readonly int[], limit: int): boolean => {
+  total();
+  ensures((r) => r === exists(0, xs.length, (i) => xs[i]! > limit));
+  return any(xs, (x) => x > limit);
+};
+```
+
+A function you pass must be safe for **every** input, because the receiver may call it with anything. So `(x) => x + 1` is not proved: it overflows for the largest integer. Limit the value first, as in `(x) => Math.min(x, 1000) + 1`. To call your own functions, pass one by name instead of calling it inside an arrow.
+
 ## When a proof fails
 
 Each failed goal has a `kind`, often a `counterexample`, and a `hint`.

@@ -1,7 +1,7 @@
 import ts from "typescript";
 import { type Fn, type Project, contractName, resolveSymbol } from "./frontend.ts";
 import { COMPOUND, Exec, type State, emptyState, substitutes } from "./exec.ts";
-import { type Val, Unsupported, isScalar, shapeOf, smtScalar } from "./values.ts";
+import { type Val, Unsupported, isScalar, shapeOf, smtFn, smtScalar } from "./values.ts";
 
 export interface Obligation {
   kind: string;
@@ -93,8 +93,9 @@ export class Generator {
     for (const fn of this.p.fns.values()) {
       const out = new Set<Fn>();
       const visit = (n: ts.Node): void => {
-        if (ts.isCallExpression(n)) {
-          const s = resolveSymbol(this.p.checker, ts.isPropertyAccessExpression(n.expression) ? n.expression.name : n.expression);
+        // A function that is only named here may be passed on and called from there, so it counts as a call.
+        if (ts.isIdentifier(n)) {
+          const s = resolveSymbol(this.p.checker, n);
           const target = s && this.p.fns.get(s);
           if (target) out.add(target);
         }
@@ -190,7 +191,7 @@ export class Generator {
       const st = emptyState();
       const args: string[] = [];
       for (const p of fn.params) {
-        if (p.sort.k !== "array" && !isScalar(p.sort)) throw new Unsupported(fn.node, "spec parameters must be scalars or arrays");
+        if (p.sort.k !== "array" && p.sort.k !== "fn" && !isScalar(p.sort)) throw new Unsupported(fn.node, "spec parameters must be scalars, arrays or functions");
         const t = this.fresh(p.name);
         const bind = (name: string, sort: string): string => {
           goals.decls.set(name, sort);
@@ -200,7 +201,8 @@ export class Generator {
         if (p.sort.k === "array") {
           const v: Val = { k: "array", elem: p.sort.elem, t: bind(t, `(Array Int ${smtScalar(p.sort.elem)})`), len: bind(`${t}_len`, "Int") };
           st.env.set(p.symbol, v);
-        } else st.env.set(p.symbol, { k: p.sort.k, t: bind(t, smtScalar(p.sort.k)) });
+        } else if (p.sort.k === "fn") st.env.set(p.symbol, { ...p.sort, t: bind(t, smtFn(p.sort)) });
+        else st.env.set(p.symbol, { k: p.sort.k, t: bind(t, smtScalar(p.sort.k)) });
       }
       if (!isScalar(fn.ret)) {
         throw new Unsupported(fn.node, "a spec function must return int, number, boolean or string");

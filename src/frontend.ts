@@ -231,6 +231,29 @@ export const sortOf = (checker: ts.TypeChecker, t: ts.TypeNode, depth = 0): Sort
   return bad("is not supported");
 };
 
+/** The type of a parameter, which may also be a function. */
+const paramSort = (checker: ts.TypeChecker, t: ts.TypeNode): Sort => {
+  let f: ts.TypeNode = t;
+  for (let depth = 0; depth < 8; depth++) {
+    if (ts.isParenthesizedTypeNode(f)) f = f.type;
+    else if (ts.isTypeReferenceNode(f) && !f.typeArguments) {
+      const d = resolveSymbol(checker, f.typeName)?.declarations?.[0];
+      if (!d || !ts.isTypeAliasDeclaration(d) || d.typeParameters || isContractFile(d.getSourceFile().fileName)) break;
+      f = d.type;
+    } else break;
+  }
+  if (!ts.isFunctionTypeNode(f)) return sortOf(checker, t);
+  const scalar = (x: ts.TypeNode): Scalar => {
+    const s = sortOf(checker, x);
+    if ((s.k !== "int" && s.k !== "number" && s.k !== "bool" && s.k !== "string") || s.of) throw new Unsupported(x, "a function parameter can take and return only int, number, boolean and string");
+    return s.k;
+  };
+  if (f.typeParameters) throw new Unsupported(t, "generic functions are not supported");
+  if (f.parameters.length === 0) throw new Unsupported(t, "a function parameter needs at least one parameter of its own; without any, pass its result instead");
+  if (f.parameters.some((p) => !p.type || p.questionToken || p.dotDotDotToken || !ts.isIdentifier(p.name) || p.name.text === "this")) throw new Unsupported(t, "the parameters here must be plain, typed and required");
+  return { k: "fn", params: f.parameters.map((p) => scalar(p.type!)), ret: scalar(f.type) };
+};
+
 /** Where sources are read from, when that is not the working tree. */
 export interface Sources { roots: string[]; read(file: string): string | undefined | null }
 
@@ -302,7 +325,7 @@ export const loadProject = (paths: string[], sources?: Sources): Project => {
           if (!ts.isIdentifier(p.name) || p.questionToken || p.initializer || p.dotDotDotToken || !p.type) {
             throw new Unsupported(p, "parameters must be plain, typed and required");
           }
-          fn.params.push({ name: p.name.text, symbol: checker.getSymbolAtLocation(p.name)!, sort: sortOf(checker, p.type) });
+          fn.params.push({ name: p.name.text, symbol: checker.getSymbolAtLocation(p.name)!, sort: paramSort(checker, p.type) });
         }
         if (!node.type) throw new Unsupported(name, "a verified function needs an explicit return type");
         fn.ret = sortOf(checker, node.type);

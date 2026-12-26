@@ -5,6 +5,10 @@ export {
   without, xor,
 } from "./array.ts";
 export {
+  countIf, countIfTo, differenceBy, differenceWith, dropRightWhile, dropWhile, findLast, findLastIndex, includesWith,
+  maxBy, minBy, reject, remove, sortedIndexBy, sumBy, sumByTo, takeRightWhile, takeWhile, times, uniqueBy, uniqueWith,
+} from "./callback.ts";
+export {
   clamp, inRange, isEven, isOdd, midpoint, sign, wrap,
 } from "./int.ts";
 export {

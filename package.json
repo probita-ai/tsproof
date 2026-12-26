@@ -27,6 +27,10 @@
       "types": "./dist/std/sorted.d.ts",
       "default": "./dist/std/sorted.js"
     },
+    "./std/callback": {
+      "types": "./dist/std/callback.d.ts",
+      "default": "./dist/std/callback.js"
+    },
     "./std/string": {
       "types": "./dist/std/string.d.ts",
       "default": "./dist/std/string.js"

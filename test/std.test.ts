@@ -80,6 +80,30 @@ test("shipped code agrees with plain JavaScript on random input", () => {
     same(std.repeat(s, size), s.repeat(size), "repeat");
     same(std.padStart(s, size, "="), s.padStart(size, "="), "padStart");
     same(std.padEnd(s, size, "="), s.padEnd(size, "="), "padEnd");
+    const odd = (x: number): boolean => Math.abs(x) % 2 === 1, low = (x: number): boolean => x < t, abs = Math.abs, alike = (x: number, y: number): boolean => abs(x) === abs(y);
+    eq(std.findLastIndex(xs, odd), xs.findLastIndex(odd), "findLastIndex");
+    eq(std.findLast(xs, odd), xs.findLast(odd), "findLast");
+    eq(std.countIf(xs, low), xs.filter(low).length, "countIf");
+    eq(std.sumBy(xs, abs), xs.reduce((a, x) => a + abs(x), 0), "sumBy");
+    const byAbs = [...xs].sort((a, b) => abs(a) - abs(b));
+    eq(std.minBy(xs, abs), byAbs[0], "minBy");
+    eq(std.maxBy(xs, abs), xs.find((x) => abs(x) === abs(byAbs.at(-1)!)), "maxBy");
+    const until = (a: number[], f: (x: number) => boolean): number => { const k = a.findIndex((x) => !f(x)); return k < 0 ? a.length : k; };
+    const back = [...xs].reverse();
+    eq(std.takeWhile(xs, low), xs.slice(0, until(xs, low)), "takeWhile");
+    eq(std.dropWhile(xs, low), xs.slice(until(xs, low)), "dropWhile");
+    eq(std.takeRightWhile(xs, low), back.slice(0, until(back, low)).reverse(), "takeRightWhile");
+    eq(std.dropRightWhile(xs, low), back.slice(until(back, low)).reverse(), "dropRightWhile");
+    eq(std.reject(xs, low), xs.filter((x) => !low(x)), "reject");
+    eq(changed((a) => std.remove(a, low)), xs.filter((x) => !low(x)), "remove");
+    eq(std.times(size, (k) => k * 2), Array.from({ length: size }, (_, k) => k * 2), "times");
+    eq(std.includesWith(xs, t, alike), xs.some((x) => alike(x, t)), "includesWith");
+    const apart = xs.filter((x) => !ys.some((y) => alike(x, y))), kept = xs.filter((x, k) => xs.findIndex((y) => alike(x, y)) === k);
+    eq(std.differenceBy(xs, ys, abs), apart, "differenceBy");
+    eq(std.differenceWith(xs, ys, alike), apart, "differenceWith");
+    eq(std.uniqueBy(xs, abs), kept, "uniqueBy");
+    eq(std.uniqueWith(xs, alike), kept, "uniqueWith");
+    eq(std.sortedIndexBy(byAbs, t, abs), byAbs.filter((x) => abs(x) < abs(t)).length, "sortedIndexBy");
     const missing = Math.max(size - s.length, 0);
     same(std.pad(s, size, "="), "=".repeat(Math.floor(missing / 2)) + s + "=".repeat(Math.ceil(missing / 2)), "pad");
     same(std.trimStart(s, "a"), s.replace(/^a+/, ""), "trimStart");
@@ -124,7 +148,7 @@ export const unsorted = (xs: int[]): int => { total(); return sortedIndexOf(xs, 
 test("every group can be imported on its own, with its contracts", async () => {
   const groups = Object.keys(JSON.parse(fs.readFileSync(path.join(root, "package.json"), "utf8")).exports).flatMap((k) => /^\.\/std\/(\w+)$/.exec(k)?.[1] ?? []);
   assert.deepEqual(groups.sort(), fs.readdirSync(path.join(root, "std")).filter((f) => f.endsWith(".ts") && f !== "index.ts").map((f) => path.basename(f, ".ts")).sort());
-  const calls: Record<string, string> = { array: "count([n], 0)", int: "clamp(n, 0, 5)", sorted: "sortedIndex([1], n)", string: 'truncate("contract", 5).length' };
+  const calls: Record<string, string> = { callback: "countIf([n], (x) => x > 0)", array: "count([n], 0)", int: "clamp(n, 0, 5)", sorted: "sortedIndex([1], n)", string: 'truncate("contract", 5).length' };
   for (const g of groups) {
     const r = await check(`import { ${/^\w+/.exec(calls[g]!)![0]} } from "tsproof/std/${g}";
 export const f = (n: int): int => { total(); ensures((r) => r >= 0 && r <= 5); return ${calls[g]}; };`);

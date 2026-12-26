@@ -12,7 +12,7 @@ What tsproof can't do yet and is planned. Nothing here has a date. If one of the
 - [Allow contracts on constructors, static methods, getters and setters](https://github.com/probita-ai/tsproof/issues/21): Only instance methods can have contracts today.
 - [Support async functions](https://github.com/probita-ai/tsproof/issues/22): Other code can run at every `await`.
 - [Support more string methods](https://github.com/probita-ai/tsproof/issues/39): `split`, `join`, and helpers such as `capitalize` and `camelCase`. `trim`, `replace`, padding and others are done.
-- [Support functions that take a function as a parameter](https://github.com/probita-ai/tsproof/issues/40): So that you can write and prove helpers such as `takeWhile`.
+- [Finish the functions that take a function](https://github.com/probita-ai/tsproof/issues/40): Parameters that are functions work, with 19 library functions built on them. The rest, such as `partition` and `unionBy`, are still to do.
 - [Support objects used as dictionaries](https://github.com/probita-ai/tsproof/issues/42): `Record<string, T>` and keys held in a variable.
 - [Support functions that return functions and keep state](https://github.com/probita-ai/tsproof/issues/44): For example `once` and `memoize`.
 - [Support values of unknown type](https://github.com/probita-ai/tsproof/issues/47): Checking and converting data from outside.
