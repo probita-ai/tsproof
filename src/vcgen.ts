@@ -1,7 +1,8 @@
+import { createHash } from "node:crypto";
 import ts from "typescript";
 import { type Fn, type Project, contractName, resolveSymbol } from "./frontend.ts";
 import { COMPOUND, Exec, type State, emptyState, substitutes } from "./exec.ts";
-import { type Val, Unsupported, isScalar, leaves, shapeOf, smtFn, smtScalar } from "./values.ts";
+import { type Val, Unsupported, isScalar, leaves, shapeOf, type Sort, assemble, smtScalar } from "./values.ts";
 
 export interface Obligation {
   kind: string;
@@ -75,7 +76,8 @@ export const mutations = (p: Project, fn: Fn): Mutation[] => {
 
 export class Generator {
   p: Project;
-  specs = new Map<Fn, SpecDef>();
+  /** Generic ones also have an entry for each set of types they are used with. */
+  specs = new Map<Fn | string, SpecDef>();
   private specStack = new Set<Fn>();
   private recursive: Map<Fn, Set<Fn>>;
   mutation?: Mutation;
@@ -208,8 +210,17 @@ export class Generator {
     }
   }
 
-  specFor(fn: Fn, at: ts.Node, out?: FnGoals): SpecDef {
-    const known = this.specs.get(fn);
+  /** A generic spec function for particular types. It was proved to end for any type, so this is only a definition. */
+  specAt(fn: Fn, sorts: Sort[], at: ts.Node): SpecDef {
+    const general = this.specFor(fn, at), layout = sorts.map((s) => leaves(s).join(" ")).join(", ");
+    if (layout === fn.params.map((p) => leaves(p.sort).join(" ")).join(", ")) return general;
+    // The same types always give the same name, so that two versions of a program can share it.
+    const name = general.name.replace("!", `_${createHash("sha256").update(layout).digest("hex").slice(0, 12)}!`);
+    return this.specs.get(name) ?? this.specFor(fn, at, undefined, { name, sorts });
+  }
+
+  specFor(fn: Fn, at: ts.Node, out?: FnGoals, use?: { name: string; sorts: Sort[] }): SpecDef {
+    const known = use ? undefined : this.specs.get(fn);
     if (known && !out) return known;
     if (fn.error) throw new Unsupported(at, `spec function '${fn.name}' is not usable: ${fn.error.message}`);
     if (this.specStack.has(fn)) throw new Unsupported(at, "mutually recursive spec functions are not supported");
@@ -223,26 +234,26 @@ export class Generator {
       const ex = new Exec(this, fn, goals);
       const st = emptyState();
       const args: string[] = [];
-      for (const p of fn.params) {
-        if (p.sort.k !== "array" && p.sort.k !== "fn" && !isScalar(p.sort)) throw new Unsupported(fn.node, "spec parameters must be scalars, arrays or functions");
+      for (const [n, p] of fn.params.entries()) {
+        const sort = use?.sorts[n] ?? p.sort;
+        if (sort.k !== "array" && sort.k !== "fn" && sort.k !== "opaque" && !isScalar(sort)) throw new Unsupported(fn.node, "spec parameters must be scalars, arrays or functions");
         const t = this.fresh(p.name);
         const bind = (name: string, sort: string): string => {
           goals.decls.set(name, sort);
           args.push(`(${name} ${sort})`);
           return name;
         };
-        if (p.sort.k === "array") {
-          const v: Val = { k: "array", elem: p.sort.elem, cols: leaves(p.sort.elem).map((l, i) => bind(i ? this.fresh(p.name) : t, `(Array Int ${l})`)), len: bind(`${t}_len`, "Int") };
+        if (sort.k === "array") {
+          const v: Val = { k: "array", elem: sort.elem, cols: leaves(sort.elem).map((l, i) => bind(i ? this.fresh(p.name) : t, `(Array Int ${l})`)), len: bind(`${t}_len`, "Int") };
           st.env.set(p.symbol, v);
-        } else if (p.sort.k === "fn") st.env.set(p.symbol, { ...p.sort, t: bind(t, smtFn(p.sort)) });
-        else st.env.set(p.symbol, { k: p.sort.k, t: bind(t, smtScalar(p.sort.k)) });
+        } else st.env.set(p.symbol, assemble({ ...sort, of: undefined } as Sort, leaves(sort).map((l, i) => bind(i ? this.fresh(p.name) : t, l))));
       }
       if (!isScalar(fn.ret)) {
         throw new Unsupported(fn.node, "a spec function must return int, number, boolean or string");
       }
-      const name = known?.name ?? this.fresh(`spec_${fn.name}`);
+      const name = use?.name ?? known?.name ?? this.fresh(`spec_${fn.name}`);
       const ret = smtScalar(fn.ret.k);
-      ex.specSelf = { fn, name };
+      ex.specSelf = { fn, name, types: use && new Map(fn.params.map((p, i) => [p.symbol, use.sorts[i]!])) };
       ex.entry = new Map(st.env);
       const mode = { contract: true, quant: false, specBody: true };
       const v = ex.coerce(ex.eval(body.expression, st, mode), fn.ret, body.expression, st, mode);
@@ -251,7 +262,7 @@ export class Generator {
         declare: `(declare-fun ${name} (${args.map((a) => a.slice(a.indexOf(" ") + 1, -1)).join(" ")}) ${ret})`,
         define: `(define-fun-rec ${name} (${args.join(" ")}) ${ret} ${(v as { t: string }).t})`,
       };
-      if (!known) this.specs.set(fn, def); // Insertion order is dependency order.
+      if (!known) this.specs.set(use ? name : fn, def); // Insertion order is dependency order.
       return known ?? def;
     } finally {
       this.specStack.delete(fn);

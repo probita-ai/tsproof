@@ -98,6 +98,7 @@ const shape = (x: string, s: Sort): string => {
     case "void": return "true";
     // Array.from turns holes into undefined, which then fails the element test.
     case "fn": return `typeof ${x} === "function"`;
+    case "opaque": return "true";
     case "array": return `Array.isArray(${x}) && Array.from(${x} as any[]).every((e: any) => ${shape("e", s.elem)})`;
     case "record": return [`typeof ${x} === "object" && ${x} !== null`, ...Object.entries(s.fields).map(([f, t]) => `(${shape(`(${x} as any).${f}`, t)})`)].join(" && ");
     case "union": return `(${s.alts.map((a) => `(${shape(x, a)})`).join(" || ")})`;
@@ -109,6 +110,7 @@ const parts = (x: string, s: Sort): string[] => {
   // Objects inside an array are listed too: one of them could be the changeable argument.
   if (s.k === "array") { const inner = parts("e", s.elem); return inner.length ? [x, `...((${x} as any[]) ?? []).flatMap((e: any) => [${inner.join(", ")}])`] : [x]; }
   if (s.k === "record") return [x, ...Object.entries(s.fields).flatMap(([f, t]) => parts(`(${x} as any)?.${f}`, t))];
+  if (s.k === "opaque") return [x];
   return s.k === "union" ? s.alts.flatMap((a) => parts(x, a)) : [];
 };
 

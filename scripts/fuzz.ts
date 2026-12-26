@@ -20,8 +20,21 @@ interface Code { ts: string; js: string }
 interface Variable { name: string; kind: Kind; param?: boolean; writable?: boolean; literal?: boolean }
 
 const TYPES: Record<Kind, string> = { int: "int", bool: "boolean", number: "number", string: "string", ints: "int[]", point: "Point", maybe: "Point | undefined", points: "Point[]" };
-const HEAD = `import { ensures, fresh, type int, invariant, decreases, modifies, old, requires, total } from "tsproof";
-interface Point { x: int; y: int }`;
+const HEAD = `import { ensures, forall, fresh, type int, index, invariant, decreases, modifies, old, requires, total } from "tsproof";
+interface Point { x: int; y: int }
+const choose = <T>(c: boolean, x: T, y: T): T => { total(); ensures((r) => r === (c ? x : y)); return c ? x : y; };
+const lastOf = <T>(xs: readonly T[], or: T): T => { total(); ensures((r) => r === (xs.length === 0 ? or : xs[xs.length - 1]!)); return xs.length === 0 ? or : xs[xs.length - 1]!; };
+const swapEnds = <T>(xs: T[]): void => {
+  total(); modifies(xs); requires(xs.length > 0);
+  ensures(() => xs.length === old(xs).length && xs[0]! === old(xs)[xs.length - 1]! && xs[xs.length - 1]! === old(xs)[0]! && forall(1, xs.length - 1, (i) => xs[i]! === old(xs)[i]!));
+  const x = xs[0]!; xs[0] = xs[xs.length - 1]!; xs[xs.length - 1] = x;
+};
+const mapped = <T, U>(xs: readonly T[], f: (x: T) => U): U[] => {
+  total(); fresh(); ensures((r) => r.length === xs.length && forall(0, xs.length, (i) => r[i]! === f(xs[i]!)));
+  const out: U[] = [];
+  for (const x of xs) { invariant(out.length === index() && forall(0, index(), (i) => out[i]! === f(xs[i]!))); out.push(f(x)); }
+  return out;
+};`;
 
 class Trap extends Error {}
 const trap = (why: string): never => { throw new Trap(why); };
@@ -30,6 +43,10 @@ const RUNTIME = {
   $at: <T>(xs: T[], i: number): T => (i >= 0 && i < xs.length ? xs[i]! : trap("bounds")),
   $put: <T>(xs: T[], i: number, v: T): void => { if (i < 0 || i >= xs.length) trap("bounds"); xs[i] = v; },
   $by: (n: number): number => (n === 0 ? trap("divisor") : n),
+  choose: <T>(c: boolean, x: T, y: T): T => (c ? x : y),
+  lastOf: <T>(xs: T[], or: T): T => (xs.length ? xs[xs.length - 1]! : or),
+  swapEnds: <T>(xs: T[]): void => { if (!xs.length) trap("precondition"); const x = xs[0]!; xs[0] = xs[xs.length - 1]!; xs[xs.length - 1] = x; },
+  mapped: <T, U>(xs: T[], f: (x: T) => U): U[] => xs.map((x) => f(x)),
   $some: <T>(v: T | undefined): T => (v === undefined ? trap("type") : v),
 };
 
@@ -135,6 +152,13 @@ class Writer {
       }
       if (kind === "int" || kind === "string") choices.push(() => { const c = sub("bool", true), a = sub(kind, true), b = sub(kind, true); return { ts: `(${c.ts} ? ${a.ts} : ${b.ts})`, js: `(${c.js} ? ${a.js} : ${b.js})` }; });
     }
+    if (depth > 0 && !this.inCallback) {
+      if (kind === "int" || kind === "string" || kind === "number") choices.push(() => { const c = sub("bool", true), a = sub(kind, true), b = sub(kind, true); return { ts: `choose(${c.ts}, ${a.ts}, ${b.ts})`, js: `choose(${c.js}, ${a.js}, ${b.js})` }; });
+      if (kind === "int") {
+        for (const v of this.has("ints")) choices.push(() => { const d = sub("int", true); return { ts: `lastOf(${v.name}, ${d.ts})`, js: `lastOf(${v.name}, ${d.js})` }; });
+        for (const v of this.has("points")) choices.push(() => { const d = sub("int"), f = this.pick(["x", "y"]); return { ts: `lastOf(${v.name}, { x: 1, y: ${d.ts} }).${f}`, js: `lastOf(${v.name}, { x: 1, y: ${d.js} }).${f}` }; });
+      }
+    }
     if (choices.length === 0) return this.fallback(kind);
     return this.pick(choices)();
   }
@@ -197,6 +221,12 @@ class Writer {
       choices.push(() => { const i = this.index(v.name, 0), e = item(); return { ts: `${v.name}[${i.ts}] = ${e.ts};`, js: `$put(${v.name}, ${i.js}, ${e.js});` }; });
       if (!v.param && !this.inLoop) choices.push(() => { const e = item(); return { ts: `${v.name}.push(${e.ts});`, js: `${v.name}.push(${e.js});` }; });
     }
+    for (const v of [...writable("ints"), ...writable("points")]) choices.push(() => ({ ts: `swapEnds(${v.name});`, js: `swapEnds(${v.name});` }));
+    for (const v of [...this.has("ints"), ...this.has("points")]) choices.push(() => {
+      const name = this.name(), kind = this.pick<Kind>(["ints", "points"]), n = v.kind === "ints" ? "p" : `p.${this.pick(["x", "y"])}`, text = `mapped(${v.name}, (p) => ${kind === "ints" ? n : `({ x: ${n}, y: 3 })`})`;
+      this.vars.push({ name, kind, writable: true });
+      return { ts: `const ${name} = ${text};`, js: `const ${name} = ${text};` };
+    });
     for (const v of this.has("points")) choices.push(() => {
       const name = this.name(), [m, t] = this.pick([["filter", "p.x > a"], ["map", "({ x: p.y, y: p.x })"], ["slice", ""]] as const), text = `${v.name}.${m}(${m === "slice" ? "1" : `(p) => ${t}`})`;
       this.vars.push({ name, kind: "points", writable: true });
@@ -286,6 +316,7 @@ const FEATURES = [
   / \+ /, / - /, / \* /, / % /, /Math\.floor/, /Math\.ceil/, /Math\.trunc/, /Math\.m(in|ax)/, / & /, / \| /, / \^ /, /~/, / << /, / >> /, / >>> /, / (<<|>>|>>>) [a-d]/, /[a-d] << \(\d/, /[a-d] >> \(\d/, /[a-d] >>> \(\d/, /[a-d] [&|^] \(-?\d/,
   /\.length\]!/, /\[\(-1\)\]!/, /\]!/, /\?\./, /!\.x/, /\.slice/, /\.slice\(\(-\d/, /\.(trim|trimStart|trimEnd)\(/, /\.replace/, /\.(pad|repeat)/, /\.slice\([^,]*, \(-\d/, /(v\d+) = \w+\.map.*\1\.length/, /\.charAt/, /includes|With/, / \? /, /&&|\|\|/, / (===|!==) /, / (<|<=|>|>=) /,
   /switch \(a\).*case -?\d+: \{[^{}]*\} (case -?\d+|default): \{ if \([^{}]*return/, /default: .*case/, /\]!\.[xy]/, /\] = \{/, /push\(\{/, /Point\[\] = \w+\.(map|filter|slice)/, /find\(\(p\)/, /entries/, /entries.*(break|continue)/, /\.every/, /\.some/, /\.findIndex/, /\.find\(/, /\.reduce/, /(v\d+) = \w+\.map.*\1[.[]/, /(v\d+) = \w+\.filter.*\1\[/, /(v\d+) = \w+\.filter.*\1\.length/, /\.push/, /\] = [^m]/, /\.[xy] = /, /const v\d+ = [a-dv]\d*;.*(\] = |\.[xy] = )/, /const \{/, /const \[v\d+ = /, /\+= /, /if \(.*return.*return/,
+  /choose\(/, /lastOf\(\w+, [^{]/, /lastOf\(\w+, \{/, /swapEnds\((\w+)\).*\1[.[]/, /(v\d+) = mapped\(.*\1[.[]/,
 ];
 
 const generate = (rand: () => number, id: number): Case[] => {
@@ -363,7 +394,10 @@ export const fuzz = async (seed: number, count: number, dir: string): Promise<Ou
       fs.mkdirSync(dir, { recursive: true });
       fs.writeFileSync(file, [HEAD, ...cases.map((c) => c.line)].join("\n"));
       const r = await verify([file], { timeout: 1500, cache: false });
-      functions = r.functions;
+      // The helpers come first, and must hold themselves.
+      const helpers = r.functions.filter((f) => f.line <= HEAD.split("\n").length), wrong = helpers.find((f) => f.status !== "verified");
+      if (wrong && r.errors.length === 0) throw new Error(`${wrong.name} is ${wrong.status}`);
+      functions = r.functions.slice(helpers.length);
       if (r.errors.length === 0) break;
       const skip = HEAD.split("\n").length + 1;
       const bad = new Set(r.errors.map((e) => (e.line ?? 0) - skip));

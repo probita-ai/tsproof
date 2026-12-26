@@ -1,8 +1,8 @@
 import ts from "typescript";
 import { type Fn, THIS, contractName, resolveSymbol, sortOf } from "./frontend.ts";
 import {
-  ASCII, and, type ArrayVal, type FnSort, type Lit, MAX_SAFE, SPACE, type RecordVal, type Scalar, type Sort, Unsupported, type Val, assemble, blank, holdsAggregate, inRange, isScalar,
-  itemAt, leaves, sameSort, shapeOf, showSort, smtDouble, smtFn, smtInt, smtScalar, smtString, unionOf,
+  ASCII, and, type ArrayVal, type FnSort, type Lit, MAX_SAFE, SPACE, type RecordVal, type Scalar, type Sort, Unsupported, type Val, assemble, blank, fill, holdsAggregate, inRange, isGeneric, isScalar,
+  itemAt, leaves, sameSort, seal, shapeOf, showSort, smtDouble, smtInt, smtScalar, smtString, unionOf,
 } from "./values.ts";
 import type { FnGoals, Generator, Obligation } from "./vcgen.ts";
 
@@ -68,7 +68,7 @@ export class Exec {
   entry = new Map<ts.Symbol, Val>();
   entryHeap: Heap = new Map();
   entryMeasure?: string;
-  specSelf?: { fn: Fn; name: string };
+  specSelf?: { fn: Fn; name: string; types?: Map<ts.Symbol, Sort> };
   outcomes: Outcome[] = [];
   private checker: ts.TypeChecker;
   /** Whether arrays and objects made here need identity. Functions that change nothing keep plain values. */
@@ -82,6 +82,10 @@ export class Exec {
   private positions = new Set<string>();
   /** Type of the items wanted from the call about to be evaluated, for `map`. */
   private wanted?: Sort;
+  /** The whole type wanted from the call about to be evaluated, for generic functions. */
+  private asked?: Sort;
+  /** Type arguments already worked out for a call in this body. */
+  private inferred = new Map<ts.Node, Map<number, Sort>>();
   /** The one call that may change its arguments: it stands alone, so evaluation order cannot matter. */
   private effectful?: ts.Node;
 
@@ -235,6 +239,7 @@ export class Exec {
     }
     if (a.k === "union" && b.k === "union") return `(and (= ${a.tag} ${b.tag}) ${a.alts.map((x, i) => `(=> (= ${a.tag} ${i}) ${this.identical(x, b.alts[i]!)})`).join(" ")})`;
     if (a.k === "number" && b.k === "number") return `(or (= ${a.t} ${b.t}) (fp.eq ${a.t} ${b.t}))`;
+    if (a.k === "opaque" && b.k === "opaque") return and(a.parts.map((x, i) => `(= ${x} ${b.parts[i]})`));
     return isScalar(a) && isScalar(b) ? `(= ${a.t} ${b.t})` : "true";
   }
 
@@ -267,9 +272,9 @@ export class Exec {
       }
     }
     const t = this.g.fresh(name);
-    if (sort.k === "fn") {
-      this.out.decls.set(t, smtFn(sort));
-      return { ...sort, t };
+    if (sort.k === "fn" || sort.k === "opaque") {
+      const ts = leaves(sort).map((l, i) => { const n = i ? this.g.fresh(name) : t; this.out.decls.set(n, l); return n; });
+      return sort.k === "fn" ? { ...sort, ts } : { ...sort, parts: ts };
     }
     this.out.decls.set(t, smtScalar(sort.k));
     if (sort.k === "int") st.facts.push(inRange(t));
@@ -297,6 +302,8 @@ export class Exec {
     if (s.k === "record" && v.k === "record") return Object.entries(s.fields).flatMap(([f, x]) => this.flat(v.fields[f]!, x, at));
     if (s.k === "union" && v.k === "union") return [v.tag, ...s.alts.flatMap((x, i) => this.flat(v.alts[i]!, x, at))];
     if (isScalar(v) && v.k === s.k) return [v.t];
+    if (v.k === "opaque" && s.k === "opaque" && v.id === s.id) return v.parts;
+    if (v.k === "fn" && s.k === "fn") return v.ts;
     if (v.k === s.k && leaves(s).length === 0) return [];
     throw new Unsupported(at, `expected ${showSort(s)}, found ${showSort(v)}`);
   }
@@ -359,6 +366,7 @@ export class Exec {
       case "union": return { k: "union", name: v.name, alts: v.alts.map((a) => this.sortOfVal(a, heap)) };
       case "absent": return v.sort;
       case "fn": return { k: "fn", params: v.params, ret: v.ret };
+      case "opaque": return { k: "opaque", name: v.name, id: v.id, as: v.as };
       case "void": case "null": case "undefined": return { k: v.k };
       default: return { k: v.k, of: v.of };
     }
@@ -375,6 +383,7 @@ export class Exec {
       const of = (s as { of?: Lit[] }).of;
       return !of || (v.lit !== undefined ? of.includes(v.lit) : !v.of || v.of.some((l) => of.includes(l)));
     }
+    if (v.k === "opaque") return s.k === "opaque" && s.id === v.id;
     if (v.k === "array") return s.k === "array" && sameSort(s.elem, v.elem);
     if (v.k === "record") {
       if (s.k !== "record" || s.cls !== v.cls) return false;
@@ -428,6 +437,7 @@ export class Exec {
     }
     if (v.k !== to.k) return fail();
     if (v.k === "fn") return shapeOf(this.sortOfVal(v, st.heap)) === shapeOf(to) ? v : fail();
+    if (v.k === "opaque") return this.fits(v, to, st.heap) ? v : fail();
     if (v.k === "array" && to.k === "array") return sameSort(v.elem, to.elem) ? v : fail();
     if (v.k === "record" && to.k === "record") {
       if (v.cls !== to.cls || Object.keys(v.fields).some((f) => !Object.hasOwn(to.fields, f))) return fail();
@@ -470,7 +480,8 @@ export class Exec {
     if (s.k === "record") return { k: "record", name: s.name, cls: s.cls, fields: Object.fromEntries(Object.entries(s.fields).map(([f, x]) => [f, { k: "absent", sort: x } as Val])) };
     if (s.k === "array") return { k: "array", elem: s.elem, cols: [], len: "" };
     if (s.k === "union") return { k: "union", name: s.name, tag: "", alts: [] };
-    if (s.k === "fn") return { ...s, t: "" };
+    if (s.k === "fn") return { ...s, ts: [] };
+    if (s.k === "opaque") return { ...s, parts: [] };
     return s.k === "void" || s.k === "null" || s.k === "undefined" ? { k: s.k } : { k: s.k, t: "" };
   }
 
@@ -583,17 +594,18 @@ export class Exec {
   }
 
   /** One name for each function value, so that writing the same function in code and in a contract means the same thing. */
-  private functions = new Map<string, string>();
-  private functionName(key: string, sort: FnSort): string {
-    const known = this.functions.get(key);
-    const t = known ?? this.g.fresh("fn");
-    this.functions.set(key, t);
-    this.out.decls.set(t, smtFn(sort));
-    return t;
+  private functions = new Map<string, string[]>();
+  private functionName(key: string, sort: FnSort): string[] {
+    const types = leaves(sort), names = this.functions.get(key) ?? types.map(() => this.g.fresh("fn"));
+    this.functions.set(key, names);
+    names.forEach((n, i) => this.out.decls.set(n, types[i]!));
+    return names;
   }
-  private inputs(sort: FnSort): { names: string[]; typed: string; ranges: string } {
-    const names = sort.params.map(() => this.g.fresh("in"));
-    return { names, typed: names.map((n, i) => `(${n} ${smtScalar(sort.params[i]!)})`).join(" "), ranges: and(names.flatMap((n, i) => (sort.params[i] === "int" ? [inRange(n)] : []))) };
+  /** One arbitrary input, with names for its simple parts. */
+  private inputs(sort: FnSort): { names: string[]; types: string[]; vals: Val[]; typed: string; ranges: string } {
+    const types = sort.params.flatMap(leaves), names = types.map(() => this.g.fresh("in")), rest = [...names];
+    const vals = sort.params.map((p) => assemble(p, rest.splice(0, leaves(p).length)));
+    return { names, types, vals, typed: names.map((n, i) => `(${n} ${types[i]})`).join(" "), ranges: and(vals.flatMap((v) => this.known(v))) };
   }
 
   /** A function written where one is expected. It is checked for every input, because the receiver may call it with anything. */
@@ -601,19 +613,20 @@ export class Exec {
     if (m.quant || m.specBody) throw new Unsupported(e, "a function cannot be written inside forall, exists or a spec function");
     const f = this.callback(e, sort.params.length, e);
     if (f.invariants.length) throw new Unsupported(f.invariants[0]!, "invariant(...) is only for loops and reduce");
-    const { names, typed, ranges } = this.inputs(sort);
-    names.forEach((n, i) => { this.positions.add(n); this.out.decls.set(n, smtScalar(sort.params[i]!)); });
+    const { names, types, vals, typed, ranges } = this.inputs(sort);
+    names.forEach((n, i) => { this.positions.add(n); this.out.decls.set(n, types[i]!); });
     const s = fork(st);
     s.facts.push(ranges);
-    f.params.forEach((p, i) => s.env.set(p, { k: sort.params[i]!, t: names[i]! }));
-    const known = new Set(this.out.decls.keys());
-    const v = this.evalAs(f.body, { k: sort.ret }, s, m) as { t: string };
+    f.params.forEach((p, i) => s.env.set(p, vals[i]!));
+    const known = new Set(this.out.decls.keys()), mark = this.g.nextId;
+    // An object given back must be new, or one that cannot change: the receiver may keep it.
+    const parts = this.stored(this.evalAs(f.body, sort.ret, s, m), sort.ret, mark, f.body, s, m);
     if ([...this.out.decls.keys()].some((d) => !known.has(d) && !this.positions.has(d))) throw new Unsupported(f.body, "this is too complex for a function written here; give it a name and a contract");
-    const key = names.reduce((t, n, i) => t.replaceAll(n, `#${i}`), v.t);
-    const t = this.functionName(`${shapeOf(sort)} ${key}`, sort), call = `(select ${t} ${names.join(" ")})`;
+    const key = names.reduce((t, n, i) => t.replaceAll(n, `#${i}`), parts.join(" "));
+    const ts = this.functionName(`${shapeOf(sort)} ${key}`, sort);
     // The term has a value for every integer, not only safe ones, so this cannot contradict anything.
-    st.facts.push(`(forall (${typed}) (! (= ${call} ${v.t}) :pattern (${call})))`);
-    return { ...sort, t };
+    ts.forEach((t, i) => { const call = `(select ${t} ${names.join(" ")})`; st.facts.push(`(forall (${typed}) (! (= ${call} ${parts[i]}) :pattern (${call})))`); });
+    return { ...sort, ts };
   }
 
   /** A function with a contract, passed by name. Only its contract is known to the receiver. */
@@ -621,15 +634,17 @@ export class Exec {
     const no = (why: string): never => { throw new Unsupported(at, `'${fn.name}' cannot be passed as a function: ${why}`); };
     if (m.quant || m.specBody) no("not inside forall, exists or a spec function");
     if (fn.error) no(fn.error.message);
+    if (fn.node.typeParameters) no("it is generic; write (x) => " + fn.name + "(x) instead");
     if (fn.spec) no("it is a spec function, which cannot run");
     if (fn.trusted) no("it is trusted, so it is not known to give the same result each time");
     if (!fn.total) no("it is not total()");
     if (fn.modifies.length) no("it changes its arguments");
     if (this.g.sameGroup(this.fn, fn) || fn === this.fn) no("it can call back into this function, so nothing shows that this ends");
-    if (fn.params.length > sort.params.length || fn.params.some((p, i) => p.sort.k !== sort.params[i] || (p.sort as { of?: Lit[] }).of) || fn.ret.k !== sort.ret) no(`its type is not ${showSort(sort)}`);
+    if (fn.params.length > sort.params.length || fn.params.some((p, i) => !sameSort(p.sort, sort.params[i]!)) || !sameSort(fn.ret, sort.ret)) no(`its type is not ${showSort(sort)}`);
     this.out.deps.add(fn);
-    const { names, typed, ranges } = this.inputs(sort), t = this.functionName(`named ${fn.id} ${shapeOf(sort)}`, sort), call = `(select ${t} ${names.join(" ")})`;
-    const env = new Map(fn.params.map((p, i) => [p.symbol, { k: sort.params[i]!, t: names[i]! } as Val]));
+    const { names, vals, typed, ranges } = this.inputs(sort), ts = this.functionName(`named ${fn.id} ${shapeOf(sort)}`, sort), calls = ts.map((t) => `(select ${t} ${names.join(" ")})`);
+    const result = assemble(sort.ret, calls);
+    const env = new Map(fn.params.map((p, i) => [p.symbol, vals[i]!]));
     const s: State = { ...fork(st), env, index: undefined, old: undefined, clause: true };
     const each: Mode = { contract: true, quant: true };
     for (const r of fn.requires) {
@@ -638,26 +653,29 @@ export class Exec {
     }
     const promises = fn.ensures.map((c) => {
       const r = c.parameters[0], own = new Map(env);
-      if (r) own.set(this.checker.getSymbolAtLocation(r.name)!, { k: sort.ret, t: call });
+      if (r) own.set(this.checker.getSymbolAtLocation(r.name)!, result);
       return this.bool(c.body as ts.Expression, { ...s, env: own }, each);
     });
     const pre = m.contract ? fn.requires.map((r) => this.bool(r, s, each)) : [];
-    st.facts.push(`(forall (${typed}) (! (=> ${and([ranges, ...pre])} ${and([...(sort.ret === "int" ? [inRange(call)] : []), ...promises])}) :pattern (${call})))`);
+    st.facts.push(`(forall (${typed}) (! (=> ${and([ranges, ...pre])} ${and([...this.known(result), ...promises])}) ${calls.map((c) => `:pattern (${c})`).join(" ")}))`);
     // The contract is only known to hold for safe integers, so say that array items are.
-    if (sort.params.includes("int")) for (const v0 of [...st.env.values()]) {
+    if (sort.params.some((p) => p.k === "int")) for (const v0 of [...st.env.values()]) {
       const v = this.view(v0, st.heap), i = this.g.fresh("i");
       if (v.k === "array" && v.elem.k === "int") st.facts.push(`(forall ((${i} Int)) (! (=> (and (<= 0 ${i}) (< ${i} ${v.len})) ${inRange(`(select ${v.cols[0]} ${i})`)}) :pattern ((select ${v.cols[0]} ${i}))))`);
     }
     st.summarized = true;
-    return { ...sort, t };
+    return { ...sort, ts };
   }
 
   /** Call a function that was given as a parameter. */
   private apply(f: Extract<Val, { k: "fn" }>, e: ts.CallExpression, st: State, m: Mode): Val {
     if (e.arguments.length !== f.params.length) throw new Unsupported(e, "wrong number of arguments");
-    const args = f.params.map((k, i) => (this.evalAs(e.arguments[i]!, { k }, st, m) as { t: string }).t), t = `(select ${f.t} ${args.join(" ")})`;
-    if (f.ret === "int" && !m.quant && !m.specBody) st.facts.push(`(=> ${and(args.flatMap((a, i) => (f.params[i] === "int" ? [inRange(a)] : [])))} ${inRange(t)})`);
-    return { k: f.ret, t };
+    const mark = this.g.nextId, given = f.params.map((s, i) => this.evalAs(e.arguments[i]!, s, st, m));
+    if (!m.contract && holdsAggregate(f.ret) && given.some((v) => [...this.refsIn(v, st.heap)].some((id) => id < mark))) throw new Unsupported(e, "the result might be one of the arguments, which can change; pass a copy, such as { ...item } or items.slice()");
+    const vals = given.map((v) => this.snapshot(v, st.heap, e)), args = vals.flatMap((v, i) => this.flat(v, f.params[i]!, e));
+    const v = assemble(f.ret, f.ts.map((t) => `(select ${t} ${args.join(" ")})`));
+    if (!m.quant && !m.specBody) st.facts.push(...this.known(v).map((x) => `(=> ${and(vals.flatMap((a) => this.known(a)))} ${x})`));
+    return v;
   }
 
   /** Like a loop: only the invariants say what the running value is. */
@@ -736,9 +754,11 @@ export class Exec {
     }
     if (a.k === "fn" && b.k === "fn") {
       if (shapeOf(this.sortOfVal(a, st.heap)) !== shapeOf(this.sortOfVal(b, st.heap))) throw new Unsupported(at, "these two functions have different types");
-      return { ...a, t: a.t === b.t ? a.t : `(ite ${c} ${a.t} ${b.t})` };
+      const y = b.ts;
+      return { ...a, ts: a.ts.map((t, i) => (t === y[i] ? t : `(ite ${c} ${t} ${y[i]})`)) };
     }
-    if (a.k === b.k && !isScalar(a) && a.k !== "record" && a.k !== "union" && a.k !== "array") return a;
+    if (a.k === "opaque" && b.k === "opaque" && a.id === b.id) { const y = b.parts; return { ...a, parts: a.parts.map((x, i) => `(ite ${c} ${x} ${y[i]})`) }; }
+    if (a.k === b.k && !isScalar(a) && a.k !== "opaque" && a.k !== "record" && a.k !== "union" && a.k !== "array") return a;
     if (a.k === "union" && b.k === "union" && shapeOf(this.sortOfVal(a, st.heap)) === shapeOf(this.sortOfVal(b, st.heap))) {
       const y = b;
       return { k: "union", name: a.name, tag: `(ite ${c} ${a.tag} ${y.tag})`, alts: a.alts.map((x, i) => this.ite(c, x, y.alts[i]!, at, st, m)) };
@@ -770,6 +790,7 @@ export class Exec {
     }
     if (ts.isObjectLiteralExpression(e)) return this.coerce(this.object(e, st, m, sort), sort, e0, st, m);
     if (sort.k === "array" && ts.isCallExpression(e)) this.wanted = sort.elem;
+    if (ts.isCallExpression(e)) this.asked = sort;
     if (sort.k === "fn") {
       if (ts.isArrowFunction(e)) return this.lambda(e, sort, st, m);
       const named = ts.isIdentifier(e) && resolveSymbol(this.checker, e), fn = named && !st.env.has(named) && this.g.p.fns.get(named);
@@ -879,6 +900,7 @@ export class Exec {
     const v = this.view(v0, st.heap);
     const name = (x: Val): string => {
       const y = x.k === "absent" ? this.shell(x.sort) : this.view(x, st.heap);
+      if (y.k === "opaque") throw new Unsupported(at, `the kind of a value of type ${y.name} is not known here`);
       return y.k === "int" || y.k === "number" ? "number" : y.k === "bool" ? "boolean" : y.k === "string" || y.k === "undefined" ? y.k : y.k === "fn" ? "function" : "object";
     };
     const str = (s: string): Val => ({ k: "string", t: smtString(s), lit: s });
@@ -977,6 +999,12 @@ export class Exec {
         const [p, q] = this.unify(x, y, at, st, m) as [typeof x, typeof y];
         if (p.k !== q.k) continue;
         conds.push(`(${p.k === "number" ? "fp.eq" : "="} ${p.t} ${q.t})`);
+      } else if (x.k === "opaque" || y.k === "opaque") {
+        // A type argument never includes null or undefined, so those are always different.
+        if (isNullish(x) || isNullish(y)) continue;
+        if (x.k !== "opaque" || y.k !== "opaque" || x.id !== y.id) throw new Unsupported(at, `${showSort(x)} and ${showSort(y)} may or may not be the same type, so they cannot be compared`);
+        if (!m.contract) throw new Unsupported(at, `'===' on type ${x.name} means something different for objects and for NaN; take a function that compares, such as (a: ${x.name}, b: ${x.name}) => boolean`);
+        conds.push(...x.parts.map((p, i) => `(= ${p} ${y.parts[i]})`));
       } else if (x.k !== y.k) continue;
       else if (x.k === "record" || x.k === "array" || x.k === "void" || x.k === "fn") {
         throw new Unsupported(at, `'===' on ${showSort(x)} compares identity, which is not modelled; compare contents instead`);
@@ -1137,8 +1165,8 @@ export class Exec {
   call(e: ts.CallExpression, st: State, m: Mode): Val {
     if (e.questionDotToken) throw new Unsupported(e, "optional calls are not supported");
     if (e.arguments.some(ts.isSpreadElement)) throw new Unsupported(e, "spread arguments are not supported");
-    const alone = this.effectful === e, wanted = this.wanted;
-    this.effectful = this.wanted = undefined;
+    const alone = this.effectful === e, wanted = this.wanted, asked = this.asked;
+    this.effectful = this.wanted = this.asked = undefined;
     const contract = contractName(this.checker, e);
     if (contract) return this.contractCall(contract, e, st, m);
     const local = ts.isIdentifier(e.expression) ? resolveSymbol(this.checker, e.expression) : undefined, given0 = local && st.env.get(local);
@@ -1155,26 +1183,37 @@ export class Exec {
       const owner = ts.isIdentifier(access.expression) ? resolveSymbol(this.checker, access.expression) : undefined;
       if (!owner || !(owner.flags & (ts.SymbolFlags.Class | ts.SymbolFlags.Module))) throw new Unsupported(e, `call this through its class or module by name, as in Name.${access.name.text}(…)`);
     }
-    return this.invoke(callee, given, isMethod === true, e, st, m, alone);
+    return this.invoke(callee, given, isMethod === true, e, st, m, alone, asked);
   }
 
   /** Use a function with a contract: prove what it requires, forget what it changes, and learn what it promises. */
-  private invoke(callee: Fn, given: ts.Expression[], isMethod: boolean, e: ts.Expression, st: State, m: Mode, alone: boolean): Val {
+  private invoke(callee: Fn, given: ts.Expression[], isMethod: boolean, e: ts.Expression, st: State, m: Mode, alone: boolean, asked?: Sort): Val {
     if (given.length !== callee.params.length) throw new Unsupported(e, "wrong number of arguments");
+    const types = callee.node.typeParameters ? this.typeArguments(callee, given, isMethod, e, st, m, asked) : undefined;
+    const sorts = callee.params.map((p) => (types ? fill(p.sort, types) : p.sort)), ret = types ? fill(callee.ret, types) : callee.ret;
     const mark = this.g.nextId;
-    const args = callee.params.map((p, i) => (i === 0 && isMethod ? this.receiver(given[0]!, p.sort, st, m) : this.evalAs(given[i]!, p.sort, st, m)));
-    const env = new Map(callee.params.map((p, i) => [p.symbol, args[i]!] as const));
+    const args = sorts.map((s, i) => (i === 0 && isMethod ? this.receiver(given[0]!, s, st, m) : this.evalAs(given[i]!, s, st, m)));
+    // The contract of a generic function sees what was filled in only as T, as it did when it was proved.
+    const sealed = types && callee.params.map((p) => seal(p.sort, types));
+    const sealAll = (heap: Heap): { vals: Val[]; heap: Heap } => {
+      if (!sealed) return { vals: args, heap };
+      const out: Heap = new Map(heap);
+      return { vals: args.map((a, i) => this.sealed(a, sealed[i]!, heap, out, given[i]!)), heap: out };
+    };
+    const start = sealAll(st.heap);
+    const env = new Map(callee.params.map((p, i) => [p.symbol, start.vals[i]!] as const));
     if (callee !== this.fn) this.out.deps.add(callee);
 
     if (callee.spec) {
       if (!m.contract) throw new Unsupported(e, `'${callee.name}' is a spec function: only contracts may call it`);
-      const flat = args.flatMap((a0) => { const a = this.view(a0, st.heap); return a.k === "array" ? [...a.cols, a.len] : [(a as { t: string }).t]; });
+      const seen = sealed ?? sorts, flat = start.vals.flatMap((a, i) => this.flat(this.snapshot(a, start.heap, e), seen[i]!, given[i]!));
       let name: string;
       if (this.specSelf?.fn === callee) {
         name = this.specSelf.name;
         if (m.quant) throw new Unsupported(e, "a spec function cannot recurse inside forall or exists");
-        this.terminates(callee, env, e, st);
-      } else name = this.g.specFor(callee, e).name;
+        if (leaves({ k: "fn", params: seen, ret }).join() !== leaves({ k: "fn", params: this.fn.params.map((p) => this.specSelf!.types?.get(p.symbol) ?? p.sort), ret }).join()) throw new Unsupported(e, "a spec function must call itself with the same types");
+        this.terminates(callee, env, e, st, start.heap);
+      } else name = (sealed ? this.g.specAt(callee, sealed, e) : this.g.specFor(callee, e)).name;
       return { k: callee.ret.k as Scalar, t: flat.length ? `(${name} ${flat.join(" ")})` : name };
     }
     if (m.contract) throw new Unsupported(e, `contracts may only call spec functions, and '${callee.name}' is not one`);
@@ -1190,7 +1229,7 @@ export class Exec {
     }
     // The function must keep giving the same results while the call runs, so nothing it reads may change.
     if (targets.length) given.forEach((g, i) => {
-      if (callee.params[i]!.sort.k !== "fn") return;
+      if (sorts[i]!.k !== "fn") return;
       const reads = (n: ts.Node): boolean => {
         const s = ts.isIdentifier(n) ? resolveSymbol(this.checker, n) : n.kind === K.ThisKeyword ? THIS : undefined, v = s && st.env.get(s);
         return (!!v && this.refsIn(v, st.heap).size > 0) || !!ts.forEachChild(n, (c) => reads(c) || undefined);
@@ -1200,7 +1239,7 @@ export class Exec {
     // An object given to the callee could end up inside an array that it changes or returns, and later change there unseen.
     const kept = (s: Sort): Sort[] => (s.k === "array" ? inside(s.elem) : s.k === "record" ? Object.values(s.fields).flatMap(kept) : s.k === "union" ? s.alts.flatMap(kept) : []);
     const inside = (s: Sort): Sort[] => (s.k === "array" ? [s, ...inside(s.elem)] : s.k === "record" ? [s, ...Object.values(s.fields).flatMap(inside)] : s.k === "union" ? s.alts.flatMap(inside) : []);
-    const slots = [...(callee.fresh ? kept(callee.ret) : []), ...targets.flatMap((i) => { const s = callee.params[i]!.sort; return s.k === "record" && this.g.replaces(callee) ? Object.values(s.fields).flatMap(inside) : kept(s); })].map(shapeOf);
+    const slots = [...(callee.fresh ? kept(ret) : []), ...targets.flatMap((i) => { const s = sorts[i]!; return s.k === "record" && this.g.replaces(callee) ? Object.values(s.fields).flatMap(inside) : kept(s); })].map(shapeOf);
     if (slots.length) args.forEach((a, i) => {
       // What this object held is forgotten below, after checking that nothing else refers to it.
       if (targets.includes(i) && this.g.replaces(callee)) return;
@@ -1208,23 +1247,163 @@ export class Exec {
         throw new Unsupported(given[i]!, `'${callee.name}' could keep this inside an array or object, where later changes to it would go unseen; pass a copy`);
       }
     });
-    const cs: State = { ...st, env, index: undefined, old: undefined, clause: true };
+    // Inside an array items have no identity, but `{ value: T }` could be holding on to an argument.
+    const holds = (s: Sort): boolean => (s.k === "opaque" ? holdsAggregate(types!.get(s.id)!) : s.k === "record" ? Object.values(s.fields).some(holds) : s.k === "union" && s.alts.some(holds));
+    if (types && callee.fresh && holds(callee.ret)) throw new Unsupported(e, `the result of '${callee.name}' would be new, but not the ${showSort([...types.values()].find(holdsAggregate)!)} inside it`);
+    const cs: State = { ...st, env, heap: start.heap, index: undefined, old: undefined, clause: true };
     for (const r of callee.requires) {
       const goal = this.bool(r, cs, CONTRACT);
       this.prove("precondition", `${callee.name} requires ${r.getText()}`, e, goal, st);
     }
-    if (this.g.sameGroup(this.fn, callee) && (this.fn.total || this.fn.decreases)) this.terminates(callee, env, e, st);
+    if (this.g.sameGroup(this.fn, callee) && (this.fn.total || this.fn.decreases)) this.terminates(callee, env, e, st, start.heap);
 
-    const before: Heap = new Map(st.heap);
+    const before: Heap = new Map(start.heap);
     for (const i of targets) this.forget((args[i] as { id: number }).id, undefined, st, e, this.g.replaces(callee));
-    let result = this.freshVal(callee.ret, callee.name.replace(/.*\./, ""), st);
+    let result = this.freshVal(ret, callee.name.replace(/.*\./, ""), st);
     if (callee.fresh) result = this.identifyAll(result, st);
-    else if (holdsAggregate(callee.ret) && args.some((a) => this.refsIn(a, st.heap).size)) {
+    else if (holdsAggregate(ret) && args.some((a) => this.refsIn(a, st.heap).size)) {
       throw new Unsupported(e, `the result of '${callee.name}' might be one of its arguments, which can change; mark '${callee.name}' as fresh() if it returns a new one`);
     }
-    this.assumeEnsures(callee, env, result, st, before);
+    if (types) {
+      const after = sealAll(st.heap).heap, r = this.sealed(result, seal(callee.ret, types), st.heap, after, e);
+      this.assumeEnsures(callee, env, r, { ...st, heap: after }, before);
+    } else this.assumeEnsures(callee, env, result, st, before);
     st.summarized = true;
     return result;
+  }
+
+  /** See a value as a generic contract does. `out` gets the same view of everything it refers to. */
+  private sealed(v: Val, to: Sort, heap: Heap, out: Heap, at: ts.Node): Val {
+    if (v.k === "absent") return { k: "absent", sort: to };
+    if (to.k === "opaque") return { ...to, parts: this.flat(this.coerceSealed(v, to.as!, heap), to.as!, at) };
+    if (v.k === "ref") {
+      const now = this.view(v, heap), next = this.sealed(now, to, heap, out, at) as ArrayVal | RecordVal, had = out.get(v.id);
+      if (had && had !== heap.get(v.id) && !sameSort(this.sortOfVal(had, out), this.sortOfVal(next, out))) throw new Unsupported(at, "this object is given twice, with two different types");
+      out.set(v.id, next);
+      return v;
+    }
+    if (v.k === "array" && to.k === "array") {
+      const same = (a: Sort, b: Sort): boolean => (b.k === "opaque" ? sameSort(a, b.as!) : a.k === "array" && b.k === "array" ? same(a.elem, b.elem)
+        : a.k === "record" && b.k === "record" ? Object.keys(b.fields).every((f) => Object.hasOwn(a.fields, f) && same(a.fields[f]!, b.fields[f]!))
+        : a.k === "union" && b.k === "union" ? a.alts.length === b.alts.length && b.alts.every((x, i) => same(a.alts[i]!, x)) : a.k === b.k);
+      if (!same(v.elem, to.elem) || leaves(v.elem).join() !== leaves(to.elem).join()) throw new Unsupported(at, `this type is too complex to fill in here: ${showSort(v)}`);
+      return { ...v, elem: to.elem };
+    }
+    if (v.k === "record" && to.k === "record") return { ...v, fields: Object.fromEntries(Object.entries(v.fields).map(([f, x]) => [f, this.sealed(x, to.fields[f]!, heap, out, at)])) };
+    if (v.k === "fn" && to.k === "fn") {
+      if (leaves({ ...v, k: "fn" }).join() !== leaves(to).join() || (v.ret.k === "union") !== (to.ret.k === "union") || (v.ret.k === "union" && to.ret.k === "union" && v.ret.alts.length !== to.ret.alts.length)) throw new Unsupported(at, "this function type is too complex to fill in here");
+      return { ...to, ts: v.ts };
+    }
+    if (v.k === "union" && to.k === "union") {
+      if (v.alts.length === to.alts.length) return { ...v, alts: v.alts.map((a, i) => this.sealed(a, to.alts[i]!, heap, out, at)) };
+      // `T | undefined` with a union for T has all its alternatives side by side: gather those that belong to T.
+      const own = to.alts.filter((a) => a.k === "opaque");
+      if (own.length !== 1 || to.alts.some((a) => a.k !== "opaque" && !isNullish(a))) throw new Unsupported(at, `this type is too complex to fill in here: ${showSort(v)}`);
+      const t = own[0] as Extract<Sort, { k: "opaque" }>, of = t.as as Extract<Sort, { k: "union" }>, mine = v.alts.flatMap((a, i) => (isNullish(a) ? [] : [i]));
+      if (of.k !== "union" || mine.length !== of.alts.length) throw new Unsupported(at, `this type is too complex to fill in here: ${showSort(v)}`);
+      const pickTag = (cases: [number, number][]): string => cases.slice(0, -1).reduceRight((rest, [from, k]) => `(ite (= ${v.tag} ${from}) ${k} ${rest})`, String(cases.at(-1)![1]));
+      const inner: Val = { k: "union", name: of.name, tag: pickTag(mine.map((i, k) => [i, k])), alts: mine.map((i) => v.alts[i]!) };
+      const place = to.alts.map((a) => (a.k === "opaque" ? -1 : v.alts.findIndex((x) => x.k === a.k || (x.k === "absent" && x.sort.k === a.k))));
+      const self = place.indexOf(-1);
+      const tag = place.reduce((rest, i, j) => (i < 0 ? rest : `(ite (= ${v.tag} ${i}) ${j} ${rest})`), String(self));
+      return { k: "union", name: to.name, tag, alts: to.alts.map((a): Val => (a.k === "opaque" ? this.sealed(inner, a, heap, out, at) : { k: a.k as "null" | "undefined" })) };
+    }
+    return v;
+  }
+  /** Contents only: whatever a type argument holds is kept as it is now. */
+  private coerceSealed(v: Val, to: Sort, heap: Heap): Val {
+    const now = this.snapshot(v, heap);
+    if (now.k === "absent") return { k: "absent", sort: to };
+    return now;
+  }
+
+  /** Evaluate only to learn something, and leave no trace. */
+  private trial<T>(f: () => T): T | undefined {
+    const { obligations, assumptions, decls } = this.out, n = obligations.length, a = assumptions.length, before = new Map(decls);
+    const { touched, effectful, wanted, asked } = this;
+    this.touched = new Map();
+    this.effectful = this.wanted = this.asked = undefined;
+    try { return f(); } catch (e) {
+      if (!(e instanceof Unsupported)) throw e;
+      return undefined; // Evaluating it for real reports this.
+    } finally {
+      obligations.length = n;
+      assumptions.length = a;
+      for (const d of [...decls.keys()]) if (!before.has(d)) decls.delete(d);
+      Object.assign(this, { touched, effectful, wanted, asked });
+    }
+  }
+
+  /** What each type parameter stands for in this call: written out, or found from the arguments and the wanted result. */
+  private typeArguments(callee: Fn, given: ts.Expression[], isMethod: boolean, e: ts.Expression, st: State, m: Mode, asked?: Sort): Map<number, Sort> {
+    const known = !m.contract && this.inferred.get(e);
+    if (known) return known;
+    const list = callee.node.typeParameters!, types = new Map<number, Sort>();
+    if (ts.isCallExpression(e) && e.typeArguments) e.typeArguments.forEach((t, i) => types.set(i, sortOf(this.checker, t)));
+    else {
+      // Items of an array fix the type exactly; a value on its own only suggests one.
+      const firm = new Map<number, Sort>(), loose = new Map<number, Sort[]>();
+      const match = (p: Sort, a: Sort, exact: boolean): void => {
+        if (p.k === "opaque") { if (exact) { if (!firm.has(p.id)) firm.set(p.id, a); } else loose.set(p.id, [...(loose.get(p.id) ?? []), a]); }
+        else if (p.k === "array" && a.k === "array") match(p.elem, a.elem, true);
+        else if (p.k === "record" && a.k === "record") { for (const [f, x] of Object.entries(p.fields)) if (Object.hasOwn(a.fields, f)) match(x, a.fields[f]!, exact); }
+        else if (p.k === "fn" && a.k === "fn") { p.params.forEach((x, i) => { if (a.params[i]) match(x, a.params[i]!, true); }); match(p.ret, a.ret, true); }
+        else if (p.k === "union") {
+          const own = p.alts.filter(isGeneric), fixed = p.alts.filter((x) => !isGeneric(x)).map((x) => x.k), rest = (a.k === "union" ? a.alts : [a]).filter((x) => !fixed.includes(x.k));
+          if (own.length === 1 && rest.length) match(own[0]!, unionOf(rest), exact);
+        }
+      };
+      const settle = (): void => {
+        for (const [i, a] of loose) if (!firm.has(i)) types.set(i, a.some((s) => s.k === "number") && a.every((s) => s.k === "number" || s.k === "int") ? { k: "number" } : unionOf(a.map((s) => (isScalar(s) ? { k: s.k } : s))));
+        for (const [i, a] of firm) types.set(i, a);
+      };
+      const late: number[] = [];
+      callee.params.forEach((p, i) => {
+        if (!isGeneric(p.sort)) return;
+        const x = strip(given[i]!);
+        if (p.sort.k === "fn" && !(ts.isIdentifier(x) && st.env.has(resolveSymbol(this.checker, x)!))) { late.push(i); return; }
+        if (ts.isArrayLiteralExpression(x) && x.elements.length === 0) return;
+        const s = this.trial(() => { const t = fork(st); return this.sortOfVal(this.eval(x, t, m), t.heap); });
+        if (s) match(p.sort, s, false);
+      });
+      if (asked && isGeneric(callee.ret)) {
+        const from = new Map(firm);
+        match(callee.ret, asked, true);
+        // The wanted type only helps where the arguments leave a choice.
+        for (const [i, a] of from) firm.set(i, a);
+      }
+      settle();
+      for (const i of late) {
+        const p = callee.params[i]!.sort as FnSort, x = strip(given[i]!);
+        if (!ts.isArrowFunction(x)) {
+          const f = ts.isIdentifier(x) ? this.g.p.fns.get(resolveSymbol(this.checker, x)!) : undefined;
+          if (f && !f.error) match(p, { k: "fn", params: f.params.map((q) => q.sort), ret: f.ret }, true);
+          settle();
+          continue;
+        }
+        x.parameters.forEach((q, j) => { if (q.type && p.params[j]) match(p.params[j]!, sortOf(this.checker, q.type), true); });
+        if (x.type) match(p.ret, sortOf(this.checker, x.type), true);
+        settle();
+        const open = (s: Sort): boolean => { let n = false; const go = (y: Sort): void => { if (y.k === "opaque") n ||= !types.has(y.id); else if (y.k === "array") go(y.elem); else if (y.k === "record") Object.values(y.fields).forEach(go); else if (y.k === "union") y.alts.forEach(go); }; go(s); return n; };
+        if (!open(p.ret) || p.params.some(open)) continue;
+        const s = this.trial(() => {
+          const t = fork(st), f = this.callback(x, p.params.length, x);
+          f.params.forEach((q, j) => t.env.set(q, this.freshVal(fill(p.params[j]!, types), "x", t)));
+          return this.sortOfVal(this.eval(f.body, t, m), t.heap);
+        });
+        if (s) match(p.ret, s, false);
+        settle();
+      }
+    }
+    list.forEach((t, i) => {
+      const s = types.get(i), name = t.name.text;
+      if (!s) throw new Unsupported(e, `the type for ${name} is not clear here; write it out, as in ${callee.name}<int>(…)`);
+      const alts = s.k === "union" ? s.alts : [s];
+      if (alts.some((a) => a.k === "null" || a.k === "undefined" || a.k === "void")) throw new Unsupported(e, `${name} would be ${showSort(s)} here, and a type argument cannot include null or undefined`);
+      if (alts.some((a) => a.k === "fn") || leaves(s).length === 0) throw new Unsupported(e, `${name} cannot be ${showSort(s)}`);
+    });
+    if (!m.contract) this.inferred.set(e, types);
+    return types;
   }
 
   /** An object of a child class is fine as the receiver: overrides are held to the parent's contract. */
@@ -1277,14 +1456,14 @@ export class Exec {
   }
 
   /** The callee's measure at these arguments is below ours, and ours is bounded below. */
-  terminates(callee: Fn, env: Map<ts.Symbol, Val>, at: ts.Node, st: State): void {
+  terminates(callee: Fn, env: Map<ts.Symbol, Val>, at: ts.Node, st: State, heap: Heap): void {
     if (!this.fn.decreases || !callee.decreases) {
       throw new Unsupported(at, `recursion needs decreases(...) in '${(this.fn.decreases ? callee : this.fn).name}'`);
     }
     const mode: Mode = this.fn.spec ? { contract: true, quant: false, specBody: true } : CONTRACT;
     const base = { ...st, index: undefined, old: undefined, clause: true };
     const before = this.entryMeasure ?? this.int(this.fn.decreases, { ...base, env: this.entry }, mode);
-    const after = this.int(callee.decreases, { ...base, env }, mode);
+    const after = this.int(callee.decreases, { ...base, env, heap }, mode);
     this.prove("decreases", `recursion measure falls: ${callee.decreases.getText()}`, at, `(and (<= 0 ${before}) (< ${after} ${before}))`, st);
   }
 

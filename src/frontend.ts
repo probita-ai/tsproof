@@ -1,7 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import ts from "typescript";
-import { type Lit, type Scalar, type Sort, Unsupported, unionOf, leaves } from "./values.ts";
+import { type Lit, type Sort, Unsupported, fill, leaves, unionOf } from "./values.ts";
 
 export interface Fn {
   id: number;
@@ -132,6 +132,7 @@ export const baseClass = (checker: ts.TypeChecker, c: ts.ClassLikeDeclaration): 
 /** Data fields of a class, parents first. Methods and accessors are left out, so using one is refused. */
 export const classSort = (checker: ts.TypeChecker, c: ts.ClassLikeDeclaration, symbol: ts.Symbol, depth = 0): Sort => {
   const fields: Record<string, Sort> = {};
+  if (c.typeParameters) throw new Unsupported(c, "generic classes are not supported");
   const parent = baseClass(checker, c);
   if (parent) {
     const p = checker.getSymbolAtLocation(parent.name!);
@@ -212,9 +213,21 @@ export const sortOf = (checker: ts.TypeChecker, t: ts.TypeNode, depth = 0): Sort
     if (!sym || !decl) return bad("cannot be resolved");
     const lib = /[\\/]lib\.[^\\/]*\.d\.ts$/.test(decl.getSourceFile().fileName);
     const arg = t.typeArguments?.[0];
+    if (ts.isTypeParameterDeclaration(decl)) {
+      const list = (decl.parent as ts.SignatureDeclaration | ts.TypeAliasDeclaration | ts.InterfaceDeclaration).typeParameters;
+      const id = list?.indexOf(decl) ?? -1;
+      return id < 0 ? bad("is not supported") : { k: "opaque", name: sym.name, id };
+    }
     if (lib && arg && (sym.name === "Array" || sym.name === "ReadonlyArray")) return array(arg);
     if (lib && arg && sym.name === "Readonly") return sortOf(checker, arg, depth + 1);
-    if (t.typeArguments) return bad("is generic, which is not supported");
+    const generic = (ts.isTypeAliasDeclaration(decl) || ts.isInterfaceDeclaration(decl)) && !lib ? decl.typeParameters : undefined;
+    if (generic?.length !== t.typeArguments?.length) return bad(generic ? "needs all its type arguments" : "is generic, which is not supported");
+    if (generic) {
+      const types = new Map(t.typeArguments!.map((a, i) => [i, sortOf(checker, a, depth + 1)] as const));
+      if (ts.isInterfaceDeclaration(decl) && (decl.heritageClauses || sym.declarations!.length > 1)) return bad("uses extends or declaration merging, which is not supported");
+      const s = fill(ts.isInterfaceDeclaration(decl) ? record(sym.name, decl.members) : sortOf(checker, (decl as ts.TypeAliasDeclaration).type, depth + 1), types);
+      return s.k === "record" || s.k === "union" ? { ...s, name: t.getText() } : s;
+    }
     if (ts.isTypeAliasDeclaration(decl)) {
       if (sym.name === "int" && isContractFile(decl.getSourceFile().fileName)) return { k: "int" };
       const s = sortOf(checker, decl.type, depth + 1);
@@ -241,15 +254,15 @@ const paramSort = (checker: ts.TypeChecker, t: ts.TypeNode): Sort => {
     } else break;
   }
   if (!ts.isFunctionTypeNode(f)) return sortOf(checker, t);
-  const scalar = (x: ts.TypeNode): Scalar => {
+  const part = (x: ts.TypeNode): Sort => {
     const s = sortOf(checker, x);
-    if ((s.k !== "int" && s.k !== "number" && s.k !== "bool" && s.k !== "string") || s.of) throw new Unsupported(x, "a function parameter can take and return only int, number, boolean and string");
-    return s.k;
+    if (leaves(s).length === 0) throw new Unsupported(x, "a function parameter must take and return values here");
+    return s;
   };
   if (f.typeParameters) throw new Unsupported(t, "generic functions are not supported");
   if (f.parameters.length === 0) throw new Unsupported(t, "a function parameter needs at least one parameter of its own; without any, pass its result instead");
   if (f.parameters.some((p) => !p.type || p.questionToken || p.dotDotDotToken || !ts.isIdentifier(p.name) || p.name.text === "this")) throw new Unsupported(t, "the parameters here must be plain, typed and required");
-  return { k: "fn", params: f.parameters.map((p) => scalar(p.type!)), ret: scalar(f.type) };
+  return { k: "fn", params: f.parameters.map((p) => part(p.type!)), ret: part(f.type) };
 };
 
 const isStaticMember = (m: ts.ClassElement): boolean => ts.canHaveModifiers(m) && !!ts.getModifiers(m)?.some((x) => x.kind === ts.SyntaxKind.StaticKeyword);
@@ -315,7 +328,6 @@ export const loadProject = (paths: string[], sources?: Sources): Project => {
         if (node.modifiers?.some((m) => m.kind === ts.SyntaxKind.AsyncKeyword) || node.asteriskToken) {
           throw new Unsupported(name, "async functions and generators are not supported");
         }
-        if (node.typeParameters) throw new Unsupported(name, "generic functions are not supported");
         if (owner && !isStatic) {
           if (owner.typeParameters) throw new Unsupported(name, "generic classes are not supported");
           const c = checker.getSymbolAtLocation(owner.name!)!;

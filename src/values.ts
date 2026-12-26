@@ -11,8 +11,14 @@ export type Sort =
   | { k: "record"; name: string; fields: Record<string, Sort>; cls?: number }
   | { k: "union"; name: string; alts: Sort[] }
   /** A function given as a parameter. */
-  | FnSort;
-export interface FnSort { k: "fn"; params: Scalar[]; ret: Scalar }
+  | FnSort
+  | OpaqueSort;
+export interface FnSort { k: "fn"; params: Sort[]; ret: Sort }
+/**
+ * A type parameter: `id` is its position in the list. Its values can be moved around but not looked into.
+ * `as` is what a caller filled in, so that a generic contract keeps its meaning when it is used.
+ */
+export interface OpaqueSort { k: "opaque"; name: string; id: number; as?: Sort }
 
 /** `cols` has one solver array for each simple part of an item, in the order of `leaves`. */
 export type ArrayVal = { k: "array"; elem: Sort; cols: string[]; len: string };
@@ -24,8 +30,9 @@ export type Val =
   | { k: "void" | "null" | "undefined" }
   | ArrayVal
   | RecordVal
-  /** An unknown but fixed function: the same input always gives the same result. The solver sees an array indexed by the arguments. */
-  | (FnSort & { t: string })
+  /** An unknown but fixed function: the same input always gives the same result. The solver sees arrays indexed by the arguments, one for each simple part of the result. */
+  | (FnSort & { ts: string[] })
+  | (OpaqueSort & { parts: string[] })
   /** `tag` is the index of the alternative that holds. */
   | { k: "union"; name: string; tag: string; alts: Val[] }
   /** An array or object that can change. Its contents are in the state, so every alias sees each write. */
@@ -48,7 +55,6 @@ export const smtString = (s: string): string =>
 
 export const MAX_SAFE = "9007199254740991";
 export const smtScalar = (s: Scalar): string => ({ int: "Int", bool: "Bool", number: "Float64", string: "String" })[s];
-export const smtFn = (f: FnSort): string => `(Array ${[...f.params, f.ret].map(smtScalar).join(" ")})`;
 export const smtInt = (n: number): string => (n < 0 ? `(- ${BigInt(-n)})` : `${BigInt(n)}`);
 export const inRange = (t: string): string => `(and (<= (- ${MAX_SAFE}) ${t}) (<= ${t} ${MAX_SAFE}))`;
 
@@ -67,7 +73,8 @@ export const showSort = (s: Sort | Val): string => {
     case "record": case "union": return s.name;
     case "bool": return "boolean";
     case "ref": return "an array or object";
-    case "fn": return `(${s.params.map((p) => (p === "bool" ? "boolean" : p)).join(", ")}) => ${s.ret === "bool" ? "boolean" : s.ret}`;
+    case "fn": return `(${s.params.map(showSort).join(", ")}) => ${showSort(s.ret)}`;
+    case "opaque": return s.name;
     case "absent": return showSort(s.sort);
     default: return s.k;
   }
@@ -104,7 +111,8 @@ export const leaves = (s: Sort): string[] => {
     case "record": return Object.values(s.fields).flatMap(leaves);
     case "union": return ["Int", ...s.alts.flatMap(leaves)];
     case "void": case "null": case "undefined": return [];
-    case "fn": return [smtFn(s)];
+    case "fn": return leaves(s.ret).map((r) => `(Array ${s.params.flatMap(leaves).join(" ")} ${r})`);
+    case "opaque": return s.as ? leaves(s.as) : ["TsAny"];
     default: return [smtScalar(s.k)];
   }
 };
@@ -117,7 +125,8 @@ export const assemble = (s: Sort, parts: string[]): Val => {
       case "record": return { k: "record", name: x.name, cls: x.cls, fields: Object.fromEntries(Object.entries(x.fields).map(([f, y]) => [f, next(y)])) };
       case "union": { const tag = rest.shift()!; return { k: "union", name: x.name, tag, alts: x.alts.map(next) }; }
       case "void": case "null": case "undefined": return { k: x.k };
-      case "fn": return { ...x, t: rest.shift()! };
+      case "fn": return { ...x, ts: rest.splice(0, leaves(x.ret).length) };
+      case "opaque": return { ...x, parts: rest.splice(0, leaves(x).length) };
       default: return { k: x.k, t: rest.shift()!, of: x.of };
     }
   };
@@ -130,13 +139,50 @@ export const blank = (s: Sort): string[] => {
     case "record": return Object.values(s.fields).flatMap(blank);
     case "union": return ["0", ...s.alts.flatMap(blank)];
     case "void": case "null": case "undefined": return [];
-    case "fn": return [`((as const ${smtFn(s)}) ${blank({ k: s.ret })[0]})`];
+    case "fn": { const l = leaves(s); return blank(s.ret).map((b, i) => `((as const ${l[i]}) ${b})`); }
+    case "opaque": return s.as ? blank(s.as) : ["ts_any"];
     case "int": return [s.of ? smtInt(s.of[0] as number) : "0"];
     case "number": return [smtDouble(s.of ? (s.of[0] as number) : 0)];
     case "bool": return [String(s.of?.[0] ?? false)];
     case "string": return [smtString(String(s.of?.[0] ?? ""))];
   }
 };
+
+/** Fill in type parameters. */
+export const fill = (s: Sort, types: Map<number, Sort>): Sort => {
+  const go = (x: Sort): Sort => fill(x, types);
+  switch (s.k) {
+    case "opaque": return types.get(s.id) ?? s;
+    case "array": return { k: "array", elem: go(s.elem) };
+    case "record": return { ...s, fields: Object.fromEntries(Object.entries(s.fields).map(([f, x]) => [f, go(x)])) };
+    case "union": return isGeneric(s) ? unionOf(s.alts.map(go)) : s;
+    case "fn": return { k: "fn", params: s.params.map(go), ret: go(s.ret) };
+    default: return s;
+  }
+};
+/** Remember what was filled in, but keep it out of reach: a generic contract may not look inside. */
+export const seal = (s: Sort, types: Map<number, Sort>): Sort => {
+  const go = (x: Sort): Sort => seal(x, types);
+  switch (s.k) {
+    case "opaque": return { ...s, as: types.get(s.id)! };
+    case "array": return { k: "array", elem: go(s.elem) };
+    case "record": return { ...s, fields: Object.fromEntries(Object.entries(s.fields).map(([f, x]) => [f, go(x)])) };
+    case "union": return { ...s, alts: s.alts.map(go) };
+    case "fn": return { k: "fn", params: s.params.map(go), ret: go(s.ret) };
+    default: return s;
+  }
+};
+export const isGeneric = (s: Sort): boolean => {
+  switch (s.k) {
+    case "opaque": return true;
+    case "array": return isGeneric(s.elem);
+    case "record": return Object.values(s.fields).some(isGeneric);
+    case "union": return s.alts.some(isGeneric);
+    case "fn": return s.params.some(isGeneric) || isGeneric(s.ret);
+    default: return false;
+  }
+};
+
 export const itemAt = (a: ArrayVal, i: string): Val => assemble(a.elem, a.cols.map((c) => `(select ${c} ${i})`));
 
 export const and = (xs: string[]): string => (xs.length === 0 ? "true" : xs.length === 1 ? xs[0]! : `(and ${xs.join(" ")})`);
@@ -160,6 +206,9 @@ export const PRELUDE = `
 const LETTER = (from: string, to: string, by: string): string =>
   `(ite (and (str.<= "${from}" c) (str.<= c "${to}") (= (str.len c) 1)) (str.from_code (${by} (str.to_code c) 32)) c)`;
 const range = (a: string, b = a): string => `(re.range "\\u{${a}}" "\\u{${b}}")`;
+
+/** Values of a type parameter. Nothing is known about them except whether two are the same. */
+export const ANY = "(declare-sort TsAny 0)\n(declare-const ts_any TsAny)";
 
 /** Everything `trim` removes. */
 export const SPACE = `(re.union ${[range("9", "d"), range("20"), range("a0"), range("1680"), range("2000", "200a"), range("2028", "2029"), range("202f"), range("205f"), range("3000"), range("feff")].join(" ")})`;

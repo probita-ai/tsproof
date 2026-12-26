@@ -30,6 +30,10 @@ export const bad_ensures_either = (c: boolean, f: (x: int) => int, g: (x: int) =
 export const ok_inArrayMethod = (xs: int[], p: (x: int) => boolean): int[] => { total(); ensures((r) => forall(0, r.length, (i) => p(r[i]!))); return xs.filter((x) => p(x)); };
 type Test = (x: int) => boolean;
 export const ok_alias = (p: Test): boolean => { total(); ensures((r) => r === p(0)); return p(0); };
+export const ok_array = (f: (xs: int[]) => int): int => { total(); ensures((r) => r === f([1, 2])); return f([1, 2]); };
+export const bad_ensures_array = (f: (xs: int[]) => int): int => { total(); ensures((r) => r === f([1, 3])); return f([1, 2]); };
+export const ok_object = (f: (p: { x: int; y: int }) => int): int => { total(); ensures((r) => r === f({ x: 1, y: 2 })); return f({ y: 2, x: 1 }); };
+export const ok_gives = (f: (x: int) => { x: int }): int => { total(); ensures((r) => r === f(1).x && r >= Number.MIN_SAFE_INTEGER); return f(1).x; };
 export const ok_kind = (p: Test): string => { total(); ensures((r) => r === "function"); return typeof p; };
 `), []));
 
@@ -55,7 +59,8 @@ const setFirst = (xs: int[], f: (x: int) => int): void => { total(); modifies(xs
 export const no_readsChanged = (xs: int[]): void => { total(); modifies(xs); requires(xs.length > 0); setFirst(xs, (x) => xs.length > 0 ? xs[0]! : x); };
 export const ok_changes = (xs: int[]): void => { total(); modifies(xs); requires(xs.length > 0); ensures(() => xs[0]! === 1); setFirst(xs, (x) => x); };
 export const no_compare = (f: (x: int) => int, g: (x: int) => int): boolean => { total(); return f === g; };
-export const no_array = (f: (xs: int[]) => int): int => { total(); return 1; };
+export const no_nested = (f: (g: (x: int) => int) => int): int => { total(); return 1; };
+export const no_nothing = (f: (x: int) => void): int => { total(); return 1; };
 export const no_none = (f: () => int): int => { total(); return f(); };
 export const no_returned = (f: (x: int) => int): (x: int) => int => { total(); return f; };
 export const no_field = (o: { f: (x: int) => int }): int => { total(); return o.f(1); };

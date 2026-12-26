@@ -1,6 +1,6 @@
 import type { Pool } from "./pool.ts";
 import type { FnGoals, Obligation, SpecDef } from "./vcgen.ts";
-import { PRELUDE, STRINGS, type Val, and, isScalar, itemAt } from "./values.ts";
+import { ANY, PRELUDE, STRINGS, type Val, and, assemble, isScalar, itemAt } from "./values.ts";
 
 export interface Answer {
   status: "proved" | "failed" | "unknown";
@@ -17,7 +17,8 @@ const mentions = (text: string): Set<string> => new Set(text.match(/[A-Za-z0-9_]
 
 /** Self-contained SMT-LIB script. Only definitions the goal can reach are included. */
 export const script = (goals: FnGoals, asserts: string[], specs: Iterable<SpecDef>, timeout: number): string => {
-  const all = [...specs];
+  // Two versions of a program can each bring the same definition.
+  const all = [...new Map([...specs].map((s) => [s.name, s])).values()];
   const need = mentions(asserts.join(" "));
   for (const s of [...all].reverse()) {
     if (need.has(s.name) && s.fn !== goals.fn) for (const n of mentions(s.define)) need.add(n);
@@ -28,7 +29,7 @@ export const script = (goals: FnGoals, asserts: string[], specs: Iterable<SpecDe
   const decls = [...goals.decls].filter(([n]) => need.has(n)).map(([n, s]) => `(declare-const ${n} ${s})`);
   const text = [...defs, ...asserts].join("\n");
   const strings = Object.entries(STRINGS).flatMap(([name, def]) => (text.includes(`(${name} `) ? [def] : []));
-  return [`(set-option :timeout ${timeout})`, PRELUDE.trim(), ...strings, ...defs, ...decls, ...asserts.map((a) => `(assert ${a})`), "(check-sat)"].join("\n");
+  return [`(set-option :timeout ${timeout})`, PRELUDE.trim(), ...([text, ...decls].some((x) => /\bTsAny\b|\bts_any\b/.test(x)) ? [ANY] : []), ...strings, ...defs, ...decls, ...asserts.map((a) => `(assert ${a})`), "(check-sat)"].join("\n");
 };
 
 /** Collects the terms of a value, and later writes it as JavaScript using what the solver found for them. */
@@ -65,6 +66,12 @@ class Reader {
       const tag = this.terms.push(v.tag) - 1;
       const alts = v.alts.map((a) => this.read(a));
       return (short) => alts[Number(this.values[tag])]?.(short) ?? "?";
+    }
+    if (v.k === "opaque") {
+      if (v.as) return this.read(assemble(v.as, v.parts));
+      // The solver calls these TsAny!val!0, TsAny!val!1 and so on. There is no JavaScript for them.
+      const i = this.terms.push(v.parts[0]!) - 1;
+      return (short) => (short ? `${v.name}#${/(\d+)\W*$/.exec(this.values[i] ?? "")?.[1] ?? "?"}` : "?");
     }
     if (v.k === "fn") return (short) => (short ? "a function" : "?");
     return () => (v.k === "null" ? "null" : v.k === "absent" || v.k === "ref" ? "?" : "undefined");
