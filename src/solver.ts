@@ -1,6 +1,6 @@
 import type { Pool } from "./pool.ts";
 import type { FnGoals, Obligation, SpecDef } from "./vcgen.ts";
-import { PRELUDE, STRINGS, type Val, and, isScalar } from "./values.ts";
+import { PRELUDE, STRINGS, type Val, and, isScalar, itemAt } from "./values.ts";
 
 export interface Answer {
   status: "proved" | "failed" | "unknown";
@@ -10,6 +10,8 @@ export interface Answer {
   inputs?: { label: string; source: string }[];
 }
 const PREVIEW = 8;
+/** How many items are shown of an array that holds arrays or objects. */
+const SHOWN = 4;
 
 const mentions = (text: string): Set<string> => new Set(text.match(/[A-Za-z0-9_]+![0-9]+(?:_len)?/g) ?? []);
 
@@ -38,8 +40,16 @@ class Reader {
 
   read(v: Val): (short: boolean) => string {
     if (isScalar(v)) { const i = this.terms.push(v.t) - 1; return () => this.values[i] ?? "?"; }
+    if (v.k === "array" && !isScalar(v.elem)) {
+      const len = this.terms.push(v.len) - 1, first = Array.from({ length: SHOWN }, (_, i) => this.read(itemAt(v, String(i))));
+      return (short) => {
+        const n = Number(this.values[len]);
+        if (!(n >= 0) || (n > SHOWN && !short)) return "?";
+        return `[${first.slice(0, n).map((x) => x(short)).join(", ")}${n > SHOWN ? `, … ${n} items` : ""}]`;
+      };
+    }
     if (v.k === "array") {
-      const i = this.arrays.push({ t: v.t, len: v.len }) - 1;
+      const i = this.arrays.push({ t: v.cols[0]!, len: v.len }) - 1;
       return (short) => {
         const a = this.found[i];
         if (!a || (a.items.length < a.length && !short)) return "?";

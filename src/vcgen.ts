@@ -1,7 +1,7 @@
 import ts from "typescript";
 import { type Fn, type Project, contractName, resolveSymbol } from "./frontend.ts";
 import { COMPOUND, Exec, type State, emptyState, substitutes } from "./exec.ts";
-import { type Val, Unsupported, isScalar, shapeOf, smtFn, smtScalar } from "./values.ts";
+import { type Val, Unsupported, isScalar, leaves, shapeOf, smtFn, smtScalar } from "./values.ts";
 
 export interface Obligation {
   kind: string;
@@ -199,7 +199,7 @@ export class Generator {
           return name;
         };
         if (p.sort.k === "array") {
-          const v: Val = { k: "array", elem: p.sort.elem, t: bind(t, `(Array Int ${smtScalar(p.sort.elem)})`), len: bind(`${t}_len`, "Int") };
+          const v: Val = { k: "array", elem: p.sort.elem, cols: leaves(p.sort.elem).map((l, i) => bind(i ? this.fresh(p.name) : t, `(Array Int ${l})`)), len: bind(`${t}_len`, "Int") };
           st.env.set(p.symbol, v);
         } else if (p.sort.k === "fn") st.env.set(p.symbol, { ...p.sort, t: bind(t, smtFn(p.sort)) });
         else st.env.set(p.symbol, { k: p.sort.k, t: bind(t, smtScalar(p.sort.k)) });

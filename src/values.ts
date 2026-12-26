@@ -6,7 +6,7 @@ export type Sort =
   /** `of` limits a scalar to literal values, as in `"a" | "b"`. */
   | { k: Scalar; of?: Lit[] }
   | { k: "void" | "null" | "undefined" }
-  | { k: "array"; elem: Scalar }
+  | { k: "array"; elem: Sort }
   /** `cls` identifies the class, for class instances. */
   | { k: "record"; name: string; fields: Record<string, Sort>; cls?: number }
   | { k: "union"; name: string; alts: Sort[] }
@@ -14,7 +14,8 @@ export type Sort =
   | FnSort;
 export interface FnSort { k: "fn"; params: Scalar[]; ret: Scalar }
 
-export type ArrayVal = { k: "array"; elem: Scalar; t: string; len: string };
+/** `cols` has one solver array for each simple part of an item, in the order of `leaves`. */
+export type ArrayVal = { k: "array"; elem: Sort; cols: string[]; len: string };
 /** `literal` marks an object literal, whose missing optional fields are certainly undefined. */
 export type RecordVal = { k: "record"; name: string; fields: Record<string, Val>; cls?: number; literal?: boolean };
 /** A symbolic value. Scalars carry one SMT term; records are flattened into their fields. */
@@ -62,7 +63,7 @@ export const smtDouble = (n: number): string => {
 
 export const showSort = (s: Sort | Val): string => {
   switch (s.k) {
-    case "array": return `${s.elem === "bool" ? "boolean" : s.elem}[]`;
+    case "array": return s.elem.k === "union" || s.elem.k === "fn" ? `(${showSort(s.elem)})[]` : `${showSort(s.elem)}[]`;
     case "record": case "union": return s.name;
     case "bool": return "boolean";
     case "ref": return "an array or object";
@@ -74,6 +75,11 @@ export const showSort = (s: Sort | Val): string => {
 
 /** Structure only: names and class numbers differ between programs. */
 export const shapeOf = (s: Sort): string => JSON.stringify(s, (k, v) => (k === "name" || k === "cls" ? undefined : v));
+/** The same type, down to which class it is. */
+export const sameSort = (a: Sort, b: Sort): boolean => {
+  const text = (s: Sort): string => JSON.stringify(s, (k, v) => (k === "name" ? undefined : v));
+  return text(a) === text(b);
+};
 export const isScalar = (v: Val | Sort): v is Extract<Val, { k: Scalar }> => v.k === "int" || v.k === "number" || v.k === "bool" || v.k === "string";
 export const holdsAggregate = (s: Sort): boolean => s.k === "array" || s.k === "record" || (s.k === "union" && s.alts.some(holdsAggregate));
 
@@ -90,6 +96,48 @@ export const unionOf = (parts: Sort[], name?: string): Sort => {
   }
   return alts.length === 1 ? alts[0]! : { k: "union", name: name ?? alts.map(showSort).join(" | "), alts };
 };
+
+/** The solver types that hold a value of this type: one for each simple part. */
+export const leaves = (s: Sort): string[] => {
+  switch (s.k) {
+    case "array": return [...leaves(s.elem).map((l) => `(Array Int ${l})`), "Int"];
+    case "record": return Object.values(s.fields).flatMap(leaves);
+    case "union": return ["Int", ...s.alts.flatMap(leaves)];
+    case "void": case "null": case "undefined": return [];
+    case "fn": return [smtFn(s)];
+    default: return [smtScalar(s.k)];
+  }
+};
+/** Put a value back together from its simple parts. */
+export const assemble = (s: Sort, parts: string[]): Val => {
+  const rest = [...parts];
+  const next = (x: Sort): Val => {
+    switch (x.k) {
+      case "array": { const cols = rest.splice(0, leaves(x.elem).length); return { k: "array", elem: x.elem, cols, len: rest.shift()! }; }
+      case "record": return { k: "record", name: x.name, cls: x.cls, fields: Object.fromEntries(Object.entries(x.fields).map(([f, y]) => [f, next(y)])) };
+      case "union": { const tag = rest.shift()!; return { k: "union", name: x.name, tag, alts: x.alts.map(next) }; }
+      case "void": case "null": case "undefined": return { k: x.k };
+      case "fn": return { ...x, t: rest.shift()! };
+      default: return { k: x.k, t: rest.shift()!, of: x.of };
+    }
+  };
+  return next(s);
+};
+/** Some value of the type, for a part that is never looked at. */
+export const blank = (s: Sort): string[] => {
+  switch (s.k) {
+    case "array": { const l = leaves(s.elem); return [...blank(s.elem).map((b, i) => `((as const (Array Int ${l[i]})) ${b})`), "0"]; }
+    case "record": return Object.values(s.fields).flatMap(blank);
+    case "union": return ["0", ...s.alts.flatMap(blank)];
+    case "void": case "null": case "undefined": return [];
+    case "fn": return [`((as const ${smtFn(s)}) ${blank({ k: s.ret })[0]})`];
+    case "int": return [s.of ? smtInt(s.of[0] as number) : "0"];
+    case "number": return [smtDouble(s.of ? (s.of[0] as number) : 0)];
+    case "bool": return [String(s.of?.[0] ?? false)];
+    case "string": return [smtString(String(s.of?.[0] ?? ""))];
+  }
+};
+export const itemAt = (a: ArrayVal, i: string): Val => assemble(a.elem, a.cols.map((c) => `(select ${c} ${i})`));
 
 export const and = (xs: string[]): string => (xs.length === 0 ? "true" : xs.length === 1 ? xs[0]! : `(and ${xs.join(" ")})`);
 

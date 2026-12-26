@@ -98,7 +98,7 @@ const shape = (x: string, s: Sort): string => {
     case "void": return "true";
     // Array.from turns holes into undefined, which then fails the element test.
     case "fn": return `typeof ${x} === "function"`;
-    case "array": return `Array.isArray(${x}) && Array.from(${x} as any[]).every((e: any) => ${shape("e", { k: s.elem })})`;
+    case "array": return `Array.isArray(${x}) && Array.from(${x} as any[]).every((e: any) => ${shape("e", s.elem)})`;
     case "record": return [`typeof ${x} === "object" && ${x} !== null`, ...Object.entries(s.fields).map(([f, t]) => `(${shape(`(${x} as any).${f}`, t)})`)].join(" && ");
     case "union": return `(${s.alts.map((a) => `(${shape(x, a)})`).join(" || ")})`;
   }
@@ -106,7 +106,8 @@ const shape = (x: string, s: Sort): string => {
 
 /** Paths to every array and object inside a parameter, for checking that a changeable one is not shared. */
 const parts = (x: string, s: Sort): string[] => {
-  if (s.k === "array") return [x];
+  // Objects inside an array are listed too: one of them could be the changeable argument.
+  if (s.k === "array") { const inner = parts("e", s.elem); return inner.length ? [x, `...((${x} as any[]) ?? []).flatMap((e: any) => [${inner.join(", ")}])`] : [x]; }
   if (s.k === "record") return [x, ...Object.entries(s.fields).flatMap(([f, t]) => parts(`(${x} as any)?.${f}`, t))];
   return s.k === "union" ? s.alts.flatMap((a) => parts(x, a)) : [];
 };

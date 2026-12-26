@@ -1,7 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import ts from "typescript";
-import { type Lit, type Scalar, type Sort, Unsupported, unionOf } from "./values.ts";
+import { type Lit, type Scalar, type Sort, Unsupported, unionOf, leaves } from "./values.ts";
 
 export interface Fn {
   id: number;
@@ -189,10 +189,8 @@ export const sortOf = (checker: ts.TypeChecker, t: ts.TypeNode, depth = 0): Sort
   }
   const array = (e: ts.TypeNode): Sort => {
     const s = sortOf(checker, e, depth + 1);
-    if ((s.k !== "int" && s.k !== "number" && s.k !== "bool" && s.k !== "string") || s.of) {
-      return bad("is not supported: arrays may hold int, number, boolean or string");
-    }
-    return { k: "array", elem: s.k as Scalar };
+    if (leaves(s).length === 0) return bad("is not supported: its items hold nothing");
+    return { k: "array", elem: s };
   };
   const record = (name: string, members: ts.NodeArray<ts.TypeElement>): Sort => {
     const fields: [string, Sort][] = [];
