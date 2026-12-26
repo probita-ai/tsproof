@@ -109,4 +109,9 @@ class Child extends Base { touch(): void { total(); modifies(this); ensures(() =
 export const bad_ensures_override = (b: Base): void => { total(); modifies(b); requires(b.xs.length === 3); ensures(() => b.xs.length === 3); b.touch(); };
 const outside = (b: Bag): void => { trusted(); total(); modifies(b); ensures(() => b.size === 0); b.size = 0; };
 export const bad_ensures_trusted = (b: Bag): void => { total(); modifies(b); requires(b.items.length === 3); ensures(() => b.items.length === 3); outside(b); };
+// A plain parameter can be stored, but must stay as it was: the object no longer owns what it holds.
+export const no_storedParam = (xs: int[]): int => { total(); requires(xs.length > 0 && xs[0]! === 1); ensures((r) => r === 1); const b: Bag = { items: [0], inner: { n: 0 }, size: 1 }; b.items = xs; b.items[0] = 5; return xs[0]!; };
+export const no_storedByCall = (xs: int[]): int => { total(); requires(xs.length > 0 && xs[0]! === 1); ensures((r) => r === 1); const b: Bag = { items: [0], inner: { n: 0 }, size: 1 }; put(b, xs); b.items[0] = 5; return xs[0]!; };
+export const no_storedInLoop = (xs: int[], n: int): int => { total(); requires(xs.length > 0 && xs[0]! === 1); ensures((r) => r === 1); const b: Bag = { items: [0], inner: { n: 0 }, size: 1 }; for (let i = 0; i < n; i++) { invariant(b.items.length > 0); decreases(n - i); b.items[0] = 5; b.items = xs; } return xs[0]!; };
+export const no_storedSometimes = (xs: int[], c: boolean): int => { total(); requires(xs.length > 0 && xs[0]! === 1); ensures((r) => r === 1); const b: Bag = { items: [0], inner: { n: 0 }, size: 1 }; if (c) { b.items = xs; } b.items[0] = 5; return xs[0]!; };
 `), []));
