@@ -44,3 +44,15 @@ test("number operators match the engine", async () => {
   }
   await allProved(cases);
 });
+
+test("bitwise operators match the engine", async () => {
+  const M = Number.MAX_SAFE_INTEGER, xs = [0, 1, -1, 5, 255, -256, 2 ** 31 - 1, 2 ** 31, -(2 ** 31), 2 ** 32, 2 ** 32 + 7, -(2 ** 33) - 3, M, -M];
+  const shifts = [0, 1, 7, 31, 32, 33, -1];
+  const cases = xs.flatMap((a) => xs.map((b) => `const a: int = ${a}; const b: int = ${b}; assert((a & b) === ${a & b} && (a | b) === ${a | b} && (a ^ b) === ${a ^ b} && ~a === ${~a});`));
+  for (const a of xs) for (const n of shifts) {
+    cases.push(`const a: int = ${a}; assert((a << ${n}) === ${a << n} && (a >> ${n}) === ${a >> n} && (a >>> ${n}) === ${a >>> n});`);
+    cases.push(`const a: int = ${a}; const n: int = ${n}; let k: int = n; if (a === ${a}) k = n + 0; assert((a << k) === ${a << n} && (a >> k) === ${a >> n} && (a >>> k) === ${a >>> n});`);
+    cases.push(`const a: int = ${a}; assert((a & ${n}) === ${a & n} && (a | ${n}) === ${a | n} && (a ^ ${n}) === ${a ^ n});`);
+  }
+  await allProved(cases);
+});

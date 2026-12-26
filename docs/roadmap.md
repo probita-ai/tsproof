@@ -8,9 +8,7 @@ What tsproof can't do yet and is planned. Nothing here has a date. If one of the
 - [Allow replacing an array or object held in a field](https://github.com/probita-ai/tsproof/issues/14): For example `this.items = next`.
 - [Support array methods that take a function](https://github.com/probita-ai/tsproof/issues/15): `map`, `filter`, `every`, `some`, `find` and `reduce`.
 - [Support generic functions](https://github.com/probita-ai/tsproof/issues/16): Prove a function once for every type.
-- [Support destructuring and optional chaining](https://github.com/probita-ai/tsproof/issues/17): Common syntax that has to be rewritten today.
 - [Let contracts describe when a function throws](https://github.com/probita-ai/tsproof/issues/18): Today every `throw` must be proved unreachable.
-- [Support bitwise operators](https://github.com/probita-ai/tsproof/issues/19): `&`, `|`, `^`, `~`, `<<`, `>>` and `>>>`.
 - [Support Map and Set](https://github.com/probita-ai/tsproof/issues/20): Lookups, counting and removing duplicates.
 - [Allow contracts on constructors, static methods, getters and setters](https://github.com/probita-ai/tsproof/issues/21): Only instance methods can have contracts today.
 - [Support async functions](https://github.com/probita-ai/tsproof/issues/22): Other code can run at every `await`.
@@ -22,7 +20,6 @@ What tsproof can't do yet and is planned. Nothing here has a date. If one of the
 
 ## Trust
 
-- [Test the engine with randomly generated programs](https://github.com/probita-ai/tsproof/issues/25): Look for anything proved that is false when run.
 - [Confirm proofs with a second solver](https://github.com/probita-ai/tsproof/issues/26): So that one Z3 bug can't cause a false pass.
 
 ## Tools

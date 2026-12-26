@@ -92,6 +92,7 @@ export const PRELUDE = `
 (define-fun js_ceildiv ((a Int) (b Int)) Int (- (js_floordiv (- a) b)))
 (define-fun js_truncdiv ((a Int) (b Int)) Int (ite (>= a 0) (div a b) (- (div (- a) b))))
 (define-fun js_rem ((a Int) (b Int)) Int (ite (>= a 0) (mod a b) (- (mod (- a) b))))
+(define-fun js_int32 ((a Int)) Int (- (mod (+ a 2147483648) 4294967296) 2147483648))
 (define-fun js_fmin ((a Float64) (b Float64)) Float64
   (ite (or (fp.isNaN a) (fp.isNaN b)) (_ NaN 11 53)
   (ite (fp.eq a b) (ite (fp.isNegative a) a b) (ite (fp.lt a b) a b))))

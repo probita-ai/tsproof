@@ -49,6 +49,8 @@ const SWAPS: [ts.SyntaxKind, ts.SyntaxKind][] = [
   [K.LessThanToken, K.GreaterThanToken], [K.GreaterThanToken, K.LessThanToken],
   [K.PlusToken, K.MinusToken], [K.MinusToken, K.PlusToken], [K.AsteriskToken, K.PlusToken],
   [K.EqualsEqualsEqualsToken, K.ExclamationEqualsEqualsToken], [K.ExclamationEqualsEqualsToken, K.EqualsEqualsEqualsToken],
+  [K.AmpersandToken, K.BarToken], [K.BarToken, K.AmpersandToken], [K.CaretToken, K.BarToken],
+  [K.LessThanLessThanToken, K.GreaterThanGreaterThanToken], [K.GreaterThanGreaterThanToken, K.LessThanLessThanToken], [K.GreaterThanGreaterThanGreaterThanToken, K.GreaterThanGreaterThanToken],
   [K.AmpersandAmpersandToken, K.BarBarToken], [K.BarBarToken, K.AmpersandAmpersandToken],
 ];
 

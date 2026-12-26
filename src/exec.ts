@@ -30,6 +30,14 @@ const K = ts.SyntaxKind;
 export const COMPOUND = new Map<ts.SyntaxKind, ts.SyntaxKind>([
   [K.PlusEqualsToken, K.PlusToken], [K.MinusEqualsToken, K.MinusToken], [K.AsteriskEqualsToken, K.AsteriskToken],
   [K.SlashEqualsToken, K.SlashToken], [K.PercentEqualsToken, K.PercentToken],
+  [K.AmpersandEqualsToken, K.AmpersandToken], [K.BarEqualsToken, K.BarToken], [K.CaretEqualsToken, K.CaretToken],
+  [K.LessThanLessThanEqualsToken, K.LessThanLessThanToken], [K.GreaterThanGreaterThanEqualsToken, K.GreaterThanGreaterThanToken],
+  [K.GreaterThanGreaterThanGreaterThanEqualsToken, K.GreaterThanGreaterThanGreaterThanToken],
+]);
+/** Operators that work on 32 bits, with the solver's name for each. */
+const BITS = new Map<ts.SyntaxKind, string>([
+  [K.AmpersandToken, "bvand"], [K.BarToken, "bvor"], [K.CaretToken, "bvxor"],
+  [K.LessThanLessThanToken, "bvshl"], [K.GreaterThanGreaterThanToken, "bvashr"], [K.GreaterThanGreaterThanGreaterThanToken, "bvlshr"],
 ]);
 
 /** Without parentheses and `!`, for places where only the shape of the code matters. */
@@ -541,6 +549,10 @@ export class Exec {
         if (v.k === "int") return v.lit !== undefined ? { k: "int", t: smtInt(-v.lit), lit: -v.lit } : { k: "int", t: `(- ${v.t})` };
         if (v.k === "number") return { k: "number", t: `(fp.neg ${v.t})` };
       }
+      if (e.operator === K.TildeToken) {
+        const v = this.as(this.eval(e.operand, st, m), (x) => x.k === "int", e.operand, st, m);
+        if (v.k === "int") return { k: "int", t: `(- (- (js_int32 ${v.t})) 1)` };
+      }
       throw new Unsupported(e, `'${e.getText()}' is not supported here`);
     }
     if (ts.isConditionalExpression(e)) {
@@ -551,17 +563,39 @@ export class Exec {
       return this.ite(c, a, b, e, st, m);
     }
     if (ts.isBinaryExpression(e)) return this.binary(e, st, m);
+    if (ts.isOptionalChain(e)) return this.chain(e, st, m, (v) => v);
     if (ts.isPropertyAccessExpression(e)) return this.property(e, st, m);
-    if (ts.isElementAccessExpression(e)) {
-      if (e.questionDotToken) throw new Unsupported(e, "optional chaining is not supported");
-      const a = this.as(this.eval(e.expression, st, m), (x) => x.k === "array", e.expression, st, m);
-      if (a.k !== "array") throw new Unsupported(e, "only arrays can be indexed");
-      return this.item(a, this.int(e.argumentExpression, st, m), e, st, m);
-    }
+    if (ts.isElementAccessExpression(e)) return this.element(this.eval(e.expression, st, m), e, st, m);
     if (ts.isObjectLiteralExpression(e)) return this.object(e, st, m);
     if (ts.isArrayLiteralExpression(e)) return this.arrayLiteral(e, st, m);
     if (ts.isCallExpression(e)) return this.call(e, st, m);
     throw new Unsupported(e, `${K[e.kind]} is not in the verified subset`);
+  }
+
+  /**
+   * `a?.b.c` is undefined as soon as `a` is null or undefined, and nothing after it runs.
+   * `rest` is what the chain does with the value of `e`.
+   */
+  private chain(e: ts.Expression, st: State, m: Mode, rest: (v: Val, st: State) => Val): Val {
+    if (!ts.isOptionalChain(e)) return rest(this.eval(e, st, m), st);
+    if (ts.isNonNullExpression(e)) return this.chain(e.expression, st, m, rest);
+    if (!ts.isPropertyAccessExpression(e) && !ts.isElementAccessExpression(e)) throw new Unsupported(e, "calls in optional chains are not supported");
+    const access = (o: Val, s: State): Val => rest(ts.isPropertyAccessExpression(e) ? this.field(o, e.name.text, e, e.expression, s, m) : this.element(o, e, s, m), s);
+    return this.chain(e.expression, st, m, (o, s) => {
+      if (!e.questionDotToken) return access(o, s);
+      if (isNullish(o)) return { k: "undefined" };
+      const none = o.k === "union" ? nullishAlts(o) : [];
+      if (o.k !== "union" || none.length === 0) return access(o, s);
+      const c = anyOf(none.map((i) => `(= ${o.tag} ${i})`));
+      const v = this.under(`(not ${c})`, s, (s2) => access(this.pick(o, o.alts.flatMap((_, i) => (none.includes(i) ? [] : [i])), e.expression, s2, m), s2));
+      return this.ite(c, { k: "undefined" }, v, e, s, m);
+    });
+  }
+
+  private element(o: Val, e: ts.ElementAccessExpression, st: State, m: Mode): Val {
+    const a = this.as(o, (x) => x.k === "array", e.expression, st, m);
+    if (a.k !== "array") throw new Unsupported(e, "only arrays can be indexed");
+    return this.item(a, this.int(e.argumentExpression, st, m), e, st, m);
   }
 
   private item(a: ArrayVal, i: string, at: ts.Node, st: State, m: Mode): Val {
@@ -583,11 +617,14 @@ export class Exec {
   }
 
   property(e: ts.PropertyAccessExpression, st: State, m: Mode): Val {
-    if (e.questionDotToken) throw new Unsupported(e, "optional chaining is not supported");
     const name = e.name.text;
     if (this.isGlobal(e.expression, "Number") && (name === "MAX_SAFE_INTEGER" || name === "MIN_SAFE_INTEGER")) {
       return name[1] === "A" ? { k: "int", t: MAX_SAFE, lit: Number(MAX_SAFE) } : { k: "int", t: `(- ${MAX_SAFE})`, lit: -Number(MAX_SAFE) };
     }
+    return this.field(this.eval(e.expression, st, m), name, e, e.expression, st, m);
+  }
+
+  private field(o0: Val, name: string, e: ts.Node, owner: ts.Node, st: State, m: Mode): Val {
     const has = (v: Val): boolean => (v.k === "record" ? Object.hasOwn(v.fields, name) : name === "length" && (v.k === "array" || v.k === "string"));
     const read = (v: Val): Val => {
       if (!has(v)) throw new Unsupported(e, `property '${name}' of ${showSort(v)} is not supported`);
@@ -597,13 +634,13 @@ export class Exec {
       if (!m.quant && !m.specBody) st.facts.push(`(<= ${t} ${MAX_SAFE})`);
       return { k: "int", t };
     };
-    const o = this.view(this.eval(e.expression, st, m), st.heap);
+    const o = this.view(o0, st.heap);
     if (o.k !== "union") return read(o);
     // Read the field from whichever alternative holds; the ones without it must be impossible.
     const real = o.alts.map((a) => (a.k === "absent" ? this.freshVal(a.sort, "missing", st) : this.view(a, st.heap)));
     const kept = real.flatMap((a, i) => (has(a) ? [i] : []));
     if (kept.length === 0) throw new Unsupported(e, `property '${name}' of ${o.name} is not supported`);
-    this.require(o, kept, e.expression, st, m);
+    this.require(o, kept, owner, st, m);
     const parts = kept.map((i) => read(real[i]!));
     return parts.slice(0, -1).reduceRight((rest, p, i) => this.ite(`(= ${o.tag} ${kept[i]})`, p, rest, e, st, m), parts.at(-1)!);
   }
@@ -688,6 +725,7 @@ export class Exec {
     }
     if (a.k === "int" && b.k === "int") {
       const x = a.t, y = b.t;
+      if (BITS.has(op)) return this.bits(op, a, b, st, m);
       const ranged = (t: string): Val => {
         if (!m.contract) this.prove("overflow", `stays a safe integer: ${at.getText()}`, at, inRange(t), st);
         return { k: "int", t };
@@ -721,6 +759,35 @@ export class Exec {
       }
     }
     throw new Unsupported(at, `'${text}' on ${showSort(a)} and ${showSort(b)} is not in the verified subset`);
+  }
+
+  /** JavaScript turns both sides into 32 bits first, so the result always fits. Plain arithmetic is used where it can be: solvers mix it badly with bits. */
+  private bits(op: ts.SyntaxKind, a: { t: string; lit?: Lit }, b: { t: string; lit?: Lit }, st: State, m: Mode): Val {
+    const int = (t: string): Val => ({ k: "int", t });
+    const x = `(js_int32 ${a.t})`, y = `(js_int32 ${b.t})`;
+    if (op === K.LessThanLessThanToken || op === K.GreaterThanGreaterThanToken || op === K.GreaterThanGreaterThanGreaterThanToken) {
+      if (b.lit !== undefined) {
+        const by = 2 ** (Number(b.lit) & 31);
+        return int(op === K.LessThanLessThanToken ? `(js_int32 (* ${a.t} ${by}))` : op === K.GreaterThanGreaterThanToken ? `(div ${x} ${by})` : `(div (mod ${a.t} 4294967296) ${by})`);
+      }
+      const t = `(bv2int (${BITS.get(op)} ((_ int2bv 32) ${a.t}) ((_ int2bv 32) (mod ${b.t} 32))))`;
+      return int(op === K.GreaterThanGreaterThanGreaterThanToken ? t : `(js_int32 ${t})`);
+    }
+    for (const [v, w] of [[a, b], [b, a]] as const) {
+      if (w.lit === undefined) continue;
+      const n = Number(w.lit) | 0;
+      if (n === 0) return int(op === K.AmpersandToken ? "0" : `(js_int32 ${v.t})`);
+      // A run of low bits, such as 255, keeps the remainder.
+      if (op === K.AmpersandToken && n > 0 && Number.isInteger(Math.log2(n + 1))) return int(`(mod ${v.t} ${n + 1})`);
+    }
+    const t = `(js_int32 (bv2int (${BITS.get(op)} ((_ int2bv 32) ${a.t}) ((_ int2bv 32) ${b.t}))))`;
+    if (!m.quant && !m.specBody) {
+      const both = `(and (<= 0 ${x}) (<= 0 ${y}))`;
+      st.facts.push(...(op === K.AmpersandToken ? [`(=> (<= 0 ${x}) (<= 0 ${t} ${x}))`, `(=> (<= 0 ${y}) (<= 0 ${t} ${y}))`]
+        : op === K.BarToken ? [`(=> ${both} (and (<= ${x} ${t}) (<= ${y} ${t}) (<= ${t} (+ ${x} ${y}))))`]
+        : [`(=> ${both} (<= 0 ${t} (+ ${x} ${y})))`]));
+    }
+    return int(t);
   }
 
   divisor(y: string, at: ts.Node, st: State, m: Mode): void {
@@ -1122,12 +1189,50 @@ export class Exec {
   declare(list: ts.VariableDeclarationList, st: State): void {
     if (!(list.flags & ts.NodeFlags.BlockScoped)) throw new Unsupported(list, "use let or const instead of var");
     for (const d of list.declarations) {
-      if (!ts.isIdentifier(d.name)) throw new Unsupported(d, "destructuring is not supported");
       if (!d.initializer) throw new Unsupported(d, "variables need an initial value");
       this.effectful = strip(d.initializer);
       const v = d.type ? this.evalAs(d.initializer, sortOf(this.checker, d.type), st, CODE) : this.eval(d.initializer, st, CODE);
-      st.env.set(this.checker.getSymbolAtLocation(d.name)!, v);
+      this.bind(d.name, v, st);
     }
+  }
+
+  /** Give names to a value or, with `{ x, y }` and `[a, b]`, to its parts. */
+  private bind(name: ts.BindingName, v: Val, st: State): void {
+    if (ts.isIdentifier(name)) { st.env.set(this.checker.getSymbolAtLocation(name)!, v); return; }
+    name.elements.forEach((x, i) => {
+      if (ts.isOmittedExpression(x)) return;
+      if (x.dotDotDotToken) throw new Unsupported(x, "'...' is not supported when destructuring");
+      const otherwise = x.initializer;
+      let part: Val;
+      if (ts.isObjectBindingPattern(name)) {
+        const key = x.propertyName ?? x.name;
+        if (!ts.isIdentifier(key)) throw new Unsupported(x, "only plain property names are supported when destructuring");
+        part = this.field(v, key.text, x, name, st, CODE);
+      } else {
+        const xs = this.as(v, (a) => a.k === "array", name, st, CODE);
+        if (xs.k !== "array") throw new Unsupported(name, `only arrays can be destructured with [ ], not ${showSort(xs)}`);
+        if (otherwise) {
+          const inside = `(< ${i} ${xs.len})`;
+          const there = this.under(inside, st, (s) => this.item(xs, String(i), x, s, CODE));
+          const missing = this.under(`(not ${inside})`, st, (s) => this.evalAs(otherwise, { k: xs.elem }, s, CODE));
+          this.bind(x.name, this.ite(inside, there, missing, x, st, CODE), st);
+          return;
+        }
+        part = this.item(xs, String(i), x, st, CODE);
+      }
+      this.bind(x.name, otherwise ? this.orElse(part, otherwise, x, st) : part, st);
+    });
+  }
+
+  /** A default is used for undefined only, not for null. */
+  private orElse(v: Val, otherwise: ts.Expression, at: ts.Node, st: State): Val {
+    if (v.k === "undefined") return this.eval(otherwise, st, CODE);
+    const none = v.k === "union" ? v.alts.flatMap((a, i) => (a.k === "undefined" || (a.k === "absent" && a.sort.k === "undefined") ? [i] : [])) : [];
+    if (v.k !== "union" || none.length === 0) return v;
+    const c = anyOf(none.map((i) => `(= ${v.tag} ${i})`));
+    const b = this.under(c, st, (s) => this.eval(otherwise, s, CODE));
+    const kept = this.under(`(not ${c})`, st, (s) => this.pick(v, v.alts.flatMap((_, i) => (none.includes(i) ? [] : [i])), at, s, CODE));
+    return this.ite(c, b, kept, at, st, CODE);
   }
 
   /** Assignments, ++/-- and calls made for their contract. */

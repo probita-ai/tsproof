@@ -78,7 +78,7 @@ Without `total()`, a postcondition means "if this returns, then…".
 ### `int` and `number`
 
 - `number` is a real IEEE double, so `NaN`, infinities and rounding all count. `r >= a` is false when `a` is `NaN`, and the proof will say so.
-- `int` is an integer that doubles hold exactly. Every `+`, `-` and `*` must be proved to stay within ±(2^53 - 1), and divisors must be proved non-zero. Divide with `Math.floor(a / b)`, `Math.trunc` or `Math.ceil`.
+- `int` is an integer that doubles hold exactly. Every `+`, `-` and `*` must be proved to stay within ±(2^53 - 1), and divisors must be proved non-zero. Divide with `Math.floor(a / b)`, `Math.trunc` or `Math.ceil`. Bitwise operators work on `int` and cut it to 32 bits first, as JavaScript does, so `a | 0` changes large values.
 
 The two don't mix, apart from literals. Inside contracts, `int` arithmetic is exact and unbounded.
 
@@ -162,14 +162,15 @@ The [VS Code extension](editors/vscode) shows which functions are proved, and wh
 ## What is supported
 
 - **Values:** `int`, `number`, `boolean`, `string`, arrays of those, plain records, optional fields, `null` and `undefined`, literal types, unions, and class instances.
-- **Statements:** `let` and `const`, `if`, `switch`, `while`, `for`, `for...of` over arrays and `array.entries()`, `break`, `continue`, and assignment to variables, array items and fields.
+- **Operators:** arithmetic, comparison, `&&`, `||`, `!`, `??`, `?.`, `? :`, `typeof`, and `&`, `|`, `^`, `~`, `<<`, `>>` and `>>>` on `int`.
+- **Statements:** `let` and `const`, `if`, `switch`, `while`, `for`, `for...of` over arrays and `array.entries()`, `break`, `continue`, destructuring with defaults, and assignment to variables, array items and fields.
 - **Calls:** recursion, functions and methods with contracts, some `Math` and `Number` functions, `slice`, `push` and `pop` on arrays, and `includes`, `startsWith`, `endsWith`, `indexOf`, `charAt` and `slice` on strings.
 
-Not supported, and reported as an error if used in a verified function: arrays of objects or of arrays, putting a different array or object into an existing object's field, closures, async code, generics, destructuring, optional chaining, exceptions used for control flow, bitwise operators, and calls to functions with no contract. The [roadmap](docs/roadmap.md) lists what is planned.
+Not supported, and reported as an error if used in a verified function: arrays of objects or of arrays, putting a different array or object into an existing object's field, closures, async code, generics, `...rest` when destructuring, calls in optional chains, exceptions used for control flow, bitwise operators on `number`, and calls to functions with no contract. The [roadmap](docs/roadmap.md) lists what is planned.
 
 ## What a pass relies on
 
-- tsproof's model of JavaScript. The tests compare its operators with the real engine, but the translation itself is not proved.
+- tsproof's model of JavaScript. The tests compare its operators with the real engine, and random programs with what it proves about them, but the translation itself is not proved.
 - Z3, the TypeScript compiler and your JavaScript engine.
 - Your contracts. A proof shows that code meets its contract, not that the contract says what you meant.
 - Everything listed as `assume` or `trusted`. A trusted function must list everything it changes in `modifies`.
@@ -184,7 +185,7 @@ npm install
 npm test
 ```
 
-`src/frontend.ts` reads contracts, `src/exec.ts` runs functions symbolically, `src/vcgen.ts` collects the goals, and `src/solver.ts` asks Z3. `npm run docs` and `npm run site` write the documentation from the source. `npm run test:vscode` tries the extension in your own VS Code. `test/soundness.test.ts` holds wrong programs that must never pass; add one whenever you extend the subset.
+`src/frontend.ts` reads contracts, `src/exec.ts` runs functions symbolically, `src/vcgen.ts` collects the goals, and `src/solver.ts` asks Z3. `npm run docs` and `npm run site` write the documentation from the source. `npm run test:vscode` tries the extension in your own VS Code. `test/soundness.test.ts` holds wrong programs that must never pass; add one whenever you extend the subset. `npm run fuzz` writes random functions, runs them, and reports any proof or counterexample that the real run contradicts. It prints a seed, and `node scripts/fuzz.ts --seed N` repeats a run. When you add syntax, teach it to `scripts/fuzz.ts` too.
 
 To release, run `npm version minor` (or `patch`) on a branch without tagging (`--no-git-tag-version`), merge it, then push a tag such as `v0.3.0` from `main`. A workflow runs the tests and publishes that version to npm.
 
