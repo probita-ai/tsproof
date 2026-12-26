@@ -249,7 +249,7 @@ export const loadProject = (paths: string[], sources?: Sources): Project => {
   // Users' compilers see plain declarations for tsproof/std. The verifier needs the contracts, so it reads the source.
   const cache = ts.createModuleResolutionCache(process.cwd(), (f) => f, options);
   host.resolveModuleNameLiterals = (names, from, redirect, opts, file) => names.map((n) => {
-    const std = /^tsproof\/std(?:\/(int|array|sorted))?$/.exec(n.text);
+    const std = /^tsproof\/std(?:\/([a-z]+))?$/.exec(n.text);
     if (std) return { resolvedModule: { resolvedFileName: `${STD}${std[1] ?? "index"}.ts`, extension: ts.Extension.Ts, isExternalLibraryImport: false } };
     return ts.resolveModuleName(n.text, from, opts, host, cache, redirect, ts.getModeForUsageLocation(file, n, opts));
   });

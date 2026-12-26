@@ -90,6 +90,17 @@ export const unsorted = (xs: int[]): int => { total(); return sortedIndexOf(xs, 
   for (const n of ["unmet", "unsorted"]) assert.ok(fn(r, n).goals.some((g) => g.kind === "precondition" && g.status !== "proved"));
 });
 
+test("every group can be imported on its own, with its contracts", async () => {
+  const groups = Object.keys(JSON.parse(fs.readFileSync(path.join(root, "package.json"), "utf8")).exports).flatMap((k) => /^\.\/std\/(\w+)$/.exec(k)?.[1] ?? []);
+  assert.deepEqual(groups.sort(), fs.readdirSync(path.join(root, "std")).filter((f) => f.endsWith(".ts") && f !== "index.ts").map((f) => path.basename(f, ".ts")).sort());
+  const calls: Record<string, string> = { array: "count([n], 0)", int: "clamp(n, 0, 5)", sorted: "sortedIndex([1], n)", string: 'truncate("contract", 5).length' };
+  for (const g of groups) {
+    const r = await check(`import { ${/^\w+/.exec(calls[g]!)![0]} } from "tsproof/std/${g}";
+export const f = (n: int): int => { total(); ensures((r) => r >= 0 && r <= 5); return ${calls[g]}; };`);
+    assert.equal(fn(r, "f").status, "verified", `${g} ${JSON.stringify(r)}`);
+  }
+});
+
 test("the library docs match the source", () => {
   assert.equal(fs.readFileSync(path.join(root, "std/README.md"), "utf8"), render(), "run npm run docs");
 });
