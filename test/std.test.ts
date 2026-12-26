@@ -37,6 +37,23 @@ test("shipped code agrees with plain JavaScript on random input", () => {
     eq(std.sortedIndex(up, t), up.filter((x) => x < t).length, "sortedIndex");
     eq(std.sortedLastIndex(up, t), up.filter((x) => x <= t).length, "sortedLastIndex");
     eq(std.sortedIndexOf(up, t), up.indexOf(t), "sortedIndexOf");
+    eq(std.take(xs, size), xs.slice(0, size), "take");
+    eq(std.drop(xs, size), xs.slice(size), "drop");
+    eq(std.concat(xs, up), [...xs, ...up], "concat");
+    eq(std.unique(xs), [...new Set(xs)], "unique");
+    const filled = [...xs], swapped = [...xs], from = random(0, xs.length - 1), to = random(0, xs.length - 1);
+    std.fill(filled, t);
+    eq(filled, xs.map(() => t), "fill");
+    std.swap(swapped, from, to);
+    eq(swapped, xs.map((x, k) => (k === from ? xs[to] : k === to ? xs[from] : x)), "swap");
+    const s = Array.from({ length: random(0, 8) }, () => "ab="[random(0, 2)]).join(""), part = s.slice(random(0, 3), random(3, 5)) || ["", "a", "=b"][random(0, 2)]!;
+    const [head, ...rest] = part ? s.split(part) : ["", s];
+    const same = (a: string, b: string, what: string): void => assert.equal(a, b, `${what} ${JSON.stringify({ s, part, size })}`);
+    same(std.before(s, part), head!, "before");
+    same(std.after(s, part), rest.join(part), "after");
+    same(std.removePrefix(s, part), s.startsWith(part) ? s.substring(part.length) : s, "removePrefix");
+    same(std.removeSuffix(s, part), s.endsWith(part) ? s.substring(0, s.length - part.length) : s, "removeSuffix");
+    same(std.truncate(s, size), s.substring(0, size), "truncate");
     eq(std.clamp(t, lo, hi), Math.max(lo, Math.min(t, hi)), "clamp");
     eq(std.inRange(t, lo, hi), t >= lo && t < hi, "inRange");
     eq(std.sign(t) + 0, Math.sign(t) + 0, "sign");
@@ -71,6 +88,17 @@ export const unsorted = (xs: int[]): int => { total(); return sortedIndexOf(xs, 
   assert.deepEqual(r.functions.map((f) => f.name), ["good", "top", "viaSpec", "unmet", "unsorted"]);
   for (const n of ["good", "top", "viaSpec"]) assert.equal(fn(r, n).status, "verified", JSON.stringify(fn(r, n)));
   for (const n of ["unmet", "unsorted"]) assert.ok(fn(r, n).goals.some((g) => g.kind === "precondition" && g.status !== "proved"));
+});
+
+test("every group can be imported on its own, with its contracts", async () => {
+  const groups = Object.keys(JSON.parse(fs.readFileSync(path.join(root, "package.json"), "utf8")).exports).flatMap((k) => /^\.\/std\/(\w+)$/.exec(k)?.[1] ?? []);
+  assert.deepEqual(groups.sort(), fs.readdirSync(path.join(root, "std")).filter((f) => f.endsWith(".ts") && f !== "index.ts").map((f) => path.basename(f, ".ts")).sort());
+  const calls: Record<string, string> = { array: "count([n], 0)", int: "clamp(n, 0, 5)", sorted: "sortedIndex([1], n)", string: 'truncate("contract", 5).length' };
+  for (const g of groups) {
+    const r = await check(`import { ${/^\w+/.exec(calls[g]!)![0]} } from "tsproof/std/${g}";
+export const f = (n: int): int => { total(); ensures((r) => r >= 0 && r <= 5); return ${calls[g]}; };`);
+    assert.equal(fn(r, "f").status, "verified", `${g} ${JSON.stringify(r)}`);
+  }
 });
 
 test("the library docs match the source", () => {

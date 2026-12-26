@@ -1,6 +1,6 @@
 {
   "name": "tsproof",
-  "version": "0.2.1",
+  "version": "0.2.2",
   "description": "Prove your TypeScript functions correct. Write contracts in plain TypeScript, and tsproof proves them for every input or shows one that breaks them.",
   "type": "module",
   "bin": {
@@ -27,6 +27,10 @@
       "types": "./dist/std/sorted.d.ts",
       "default": "./dist/std/sorted.js"
     },
+    "./std/string": {
+      "types": "./dist/std/string.d.ts",
+      "default": "./dist/std/string.js"
+    },
     "./api": {
       "types": "./dist/api.d.ts",
       "default": "./dist/api.js"
@@ -50,6 +54,7 @@
     "build:std": "node dist/cli.js build std --out dist/std --no-cache && tsc -p tsconfig.std.json",
     "docs": "node scripts/docs.ts",
     "site": "node scripts/site.ts",
+    "fuzz": "npm run build && node scripts/fuzz.ts",
     "test:vscode": "node scripts/vscode-test.ts"
   },
   "dependencies": {

@@ -92,6 +92,7 @@ export const PRELUDE = `
 (define-fun js_ceildiv ((a Int) (b Int)) Int (- (js_floordiv (- a) b)))
 (define-fun js_truncdiv ((a Int) (b Int)) Int (ite (>= a 0) (div a b) (- (div (- a) b))))
 (define-fun js_rem ((a Int) (b Int)) Int (ite (>= a 0) (mod a b) (- (mod (- a) b))))
+(define-fun js_int32 ((a Int)) Int (- (mod (+ a 2147483648) 4294967296) 2147483648))
 (define-fun js_fmin ((a Float64) (b Float64)) Float64
   (ite (or (fp.isNaN a) (fp.isNaN b)) (_ NaN 11 53)
   (ite (fp.eq a b) (ite (fp.isNegative a) a b) (ite (fp.lt a b) a b))))
@@ -99,6 +100,4 @@ export const PRELUDE = `
   (ite (or (fp.isNaN a) (fp.isNaN b)) (_ NaN 11 53)
   (ite (fp.eq a b) (ite (fp.isNegative a) b a) (ite (fp.gt a b) a b))))
 (define-fun js_clip ((i Int) (n Int)) Int (ite (< i 0) (ite (< (+ n i) 0) 0 (+ n i)) (ite (> i n) n i)))
-(define-fun js_slice ((s String) (a Int) (b Int)) String
-  (str.substr s (js_clip a (str.len s)) (- (js_clip b (str.len s)) (js_clip a (str.len s)))))
 `;

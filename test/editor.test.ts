@@ -16,7 +16,7 @@ const { fromReport } = createRequire(import.meta.url)(path.join(import.meta.dirn
 test("the editor shows every kind of result where it belongs", async () => {
   const r = await check(`export const good = (a: int): int => { total(); ensures((r) => r === a); return a; };
 export const wrong = (a: int): int => { total(); ensures((r) => r > a); return a; };
-export const odd = (a: int): int => { total(); return a | 1; };
+export const odd = (a: int): int => { total(); const g = () => a; return g(); };
 export const leans = (a: int): int => { total(); return wrong(a); };
 export const given = (a: int): int => { total(); trusted(); return a; };
 export const guess = (a: int): int => { total(); assume(a > 0); return a; };`);

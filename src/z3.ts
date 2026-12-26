@@ -3,7 +3,14 @@ import { init } from "z3-solver/build/node.js";
 type Api = Awaited<ReturnType<typeof init>>;
 let api: Api | undefined;
 
-export const loadZ3 = async (): Promise<Api> => (api ??= await init());
+export const loadZ3 = async (): Promise<Api> => {
+  if (!api) {
+    api = await init();
+    // Characters are UTF-16 code units here. By default Z3 also has larger ones, which no JavaScript string can hold as one unit.
+    api.Z3.global_param_set("encoding", "bmp");
+  }
+  return api;
+};
 
 /**
  * Run SMT-LIB text in a Z3 context.

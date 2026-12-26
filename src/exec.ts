@@ -30,6 +30,16 @@ const K = ts.SyntaxKind;
 export const COMPOUND = new Map<ts.SyntaxKind, ts.SyntaxKind>([
   [K.PlusEqualsToken, K.PlusToken], [K.MinusEqualsToken, K.MinusToken], [K.AsteriskEqualsToken, K.AsteriskToken],
   [K.SlashEqualsToken, K.SlashToken], [K.PercentEqualsToken, K.PercentToken],
+  [K.AmpersandEqualsToken, K.AmpersandToken], [K.BarEqualsToken, K.BarToken], [K.CaretEqualsToken, K.CaretToken],
+  [K.LessThanLessThanEqualsToken, K.LessThanLessThanToken], [K.GreaterThanGreaterThanEqualsToken, K.GreaterThanGreaterThanToken],
+  [K.GreaterThanGreaterThanGreaterThanEqualsToken, K.GreaterThanGreaterThanGreaterThanToken],
+]);
+/** Array methods that take a function. */
+const EACH = new Set(["every", "some", "map", "filter", "find", "findIndex", "reduce"]);
+/** Operators that work on 32 bits, with the solver's name for each. */
+const BITS = new Map<ts.SyntaxKind, string>([
+  [K.AmpersandToken, "bvand"], [K.BarToken, "bvor"], [K.CaretToken, "bvxor"],
+  [K.LessThanLessThanToken, "bvshl"], [K.GreaterThanGreaterThanToken, "bvashr"], [K.GreaterThanGreaterThanGreaterThanToken, "bvlshr"],
 ]);
 
 /** Without parentheses and `!`, for places where only the shape of the code matters. */
@@ -68,6 +78,8 @@ export class Exec {
   private touched = new Map<number, Set<string>>();
   /** Outer variables reassigned by an enclosing loop. */
   private loopVars = new Set<ts.Symbol>();
+  /** Names for the arbitrary item in `each`. They are always bound again, so they never leak out of it. */
+  private positions = new Set<string>();
   /** The one call that may change its arguments: it stands alone, so evaluation order cannot matter. */
   private effectful?: ts.Node;
 
@@ -425,6 +437,128 @@ export class Exec {
   str(e: ts.Expression, st: State, m: Mode): string { return (this.coerce(this.eval(e, st, m), { k: "string" }, e, st, m) as { t: string }).t; }
 
   /** Evaluate under a condition; facts learned inside only hold when it does. */
+  /** An inline function given to an array method, with any invariants it opens with. */
+  private callback(e: ts.Expression | undefined, most: number, at: ts.Node): { params: ts.Symbol[]; invariants: ts.Expression[]; body: ts.Expression } {
+    const f = e && strip(e);
+    const no = (why: string): never => { throw new Unsupported(f ?? at, why); };
+    if (!f || !ts.isArrowFunction(f)) return no("write the function here, as in xs.map((x) => x + 1)");
+    if (f.modifiers?.length || f.typeParameters?.length) no("async and generic functions are not supported here");
+    if (f.parameters.length > most) no(`this function can take at most ${most} parameters`);
+    const params = f.parameters.map((p) => (ts.isIdentifier(p.name) && !p.initializer && !p.dotDotDotToken ? this.checker.getSymbolAtLocation(p.name)! : no("parameters here must be plain names")));
+    if (!ts.isBlock(f.body)) return { params, invariants: [], body: f.body };
+    const stmts = [...f.body.statements], invariants: ts.Expression[] = [];
+    while (stmts[0] && ts.isExpressionStatement(stmts[0]) && contractName(this.checker, stmts[0].expression) === "invariant") {
+      invariants.push((stmts.shift() as ts.ExpressionStatement & { expression: ts.CallExpression }).expression.arguments[0]!);
+    }
+    const last = stmts[0];
+    if (stmts.length !== 1 || !last || !ts.isReturnStatement(last) || !last.expression) return no("the function here must be a single expression or return; use a loop for more");
+    return { params, invariants, body: last.expression };
+  }
+
+  /**
+   * The function is checked for one arbitrary item. What it gives for that item is a term about its
+   * position, and the result of the whole call is described by saying the same of every position.
+   */
+  private each(e: ts.CallExpression, name: string, xs: ArrayVal, st: State, m: Mode): Val {
+    if (m.contract && name !== "every" && name !== "some") throw new Unsupported(e, `${name} is not supported in contracts; use forall or exists`);
+    if (name === "reduce") return this.reduce(e, xs, st);
+    if (e.arguments.length !== 1) throw new Unsupported(e, `${name} takes one function here`);
+    const f = this.callback(e.arguments[0], 2, e);
+    if (f.invariants.length) throw new Unsupported(f.invariants[0]!, "invariant(...) is only for loops and reduce");
+    const i = this.g.fresh("at");
+    this.positions.add(i);
+    this.out.decls.set(i, "Int");
+    const inside = `(and (<= 0 ${i}) (< ${i} ${xs.len}))`, item = `(select ${xs.t} ${i})`;
+    const s = fork(st);
+    if (!m.contract) s.facts.push(inside, ...(xs.elem === "int" ? [inRange(item)] : []));
+    if (f.params[0]) s.env.set(f.params[0], { k: xs.elem, t: item });
+    if (f.params[1]) s.env.set(f.params[1], { k: "int", t: i });
+    const goals = this.out.obligations.length, known = new Set(this.out.decls.keys());
+    const inner: Mode = { ...m, quant: m.contract };
+    let elem: Scalar = "bool", value: string;
+    if (name === "map") {
+      const v = this.view(this.eval(f.body, s, inner), s.heap);
+      if (!isScalar(v)) throw new Unsupported(f.body, `map can make arrays of int, number, boolean or string, not of ${showSort(v)}`);
+      elem = v.k;
+      value = v.t;
+    } else value = this.bool(f.body, s, inner);
+    // A value invented for this one item, such as the result of a call, cannot stand for all of them.
+    if ([...this.out.decls.keys()].some((d) => !known.has(d) && !this.positions.has(d))) throw new Unsupported(f.body, "this is too complex for a function given to an array method; use a loop");
+
+    const all = (range: string, p: string): string => `(forall ((${i} Int)) (=> ${range} ${p}))`;
+    const at = (where: string, p: string): string => `(let ((${i} ${where})) ${p})`;
+    const upTo = (end: string): string => `(and (<= 0 ${i}) (< ${i} ${end}))`;
+    if (name === "every" || name === "some" || name === "find" || name === "findIndex") {
+      const miss = name === "every" ? value : `(not ${value})`;
+      // These stop early, so an item is reached only if none before it settled the answer.
+      const here = this.g.fresh("here");
+      this.positions.add(here);
+      this.out.decls.set(here, "Int");
+      for (const o of this.out.obligations.slice(goals)) o.facts = [...o.facts, `(= ${here} ${i})`, all(upTo(here), miss)];
+      if (name === "every") return { k: "bool", t: all(inside, value) };
+      if (name === "some") return { k: "bool", t: `(exists ((${i} Int)) (and ${inside} ${value}))` };
+      const found = this.g.fresh("found"), j = this.g.fresh("first");
+      this.out.decls.set(found, "Bool");
+      this.out.decls.set(j, "Int");
+      st.facts.push(`(=> ${found} (and (<= 0 ${j}) (< ${j} ${xs.len}) ${at(j, value)} ${all(upTo(j), miss)}))`, `(=> (not ${found}) ${all(inside, miss)})`);
+      if (name === "findIndex") return { k: "int", t: `(ite ${found} ${j} (- 1))` };
+      const hit = `(select ${xs.t} ${j})`;
+      if (xs.elem === "int") st.facts.push(`(=> ${found} ${inRange(hit)})`);
+      return { k: "union", name: `${showSort({ k: xs.elem })} | undefined`, tag: `(ite ${found} 0 1)`, alts: [{ k: xs.elem, t: hit }, { k: "undefined" }] };
+    }
+    const out = this.freshVal({ k: "array", elem: name === "map" ? elem : xs.elem }, name, st) as ArrayVal;
+    if (name === "map") {
+      st.facts.push(`(= ${out.len} ${xs.len})`, `(forall ((${i} Int)) (! (=> ${inside} (= (select ${out.t} ${i}) ${value})) :pattern ((select ${out.t} ${i}))))`);
+      return this.made(out, st, m);
+    }
+    // filter: `from` says where each kept item came from, and `to` where each item that passes went.
+    const [from, to, source] = ["from", "to", "source"].map((n) => this.g.fresh(n)) as [string, string, string];
+    this.out.decls.set(from, "(Array Int Int)");
+    this.out.decls.set(to, "(Array Int Int)");
+    this.out.decls.set(source, `(Array Int ${smtScalar(xs.elem)})`);
+    const q = this.g.fresh("q"), p = this.g.fresh("p"), was = `(select ${from} ${q})`, went = `(select ${to} ${i})`;
+    st.facts.push(
+      `(= ${source} ${xs.t})`, `(<= ${out.len} ${xs.len})`,
+      `(forall ((${q} Int)) (! (=> (and (<= 0 ${q}) (< ${q} ${out.len})) (and (<= ${q} ${was}) (< ${was} ${xs.len}) (= (select ${out.t} ${q}) (select ${source} ${was})) ${at(was, value)})) :pattern ((select ${out.t} ${q})) :pattern (${was})))`,
+      `(forall ((${p} Int) (${q} Int)) (! (=> (and (<= 0 ${p}) (< ${p} ${q}) (< ${q} ${out.len})) (< (select ${from} ${p}) ${was})) :pattern ((select ${from} ${p}) ${was})))`,
+      `(forall ((${i} Int)) (! (=> (and ${inside} ${value}) (and (<= 0 ${went}) (< ${went} ${out.len}) (= (select ${from} ${went}) ${i}))) :pattern ((select ${source} ${i})) :pattern (${went})))`,
+    );
+    return this.made(out, st, m);
+  }
+
+  /** Like a loop: only the invariants say what the running value is. */
+  private reduce(e: ts.CallExpression, xs: ArrayVal, st: State): Val {
+    if (e.arguments.length !== 2) throw new Unsupported(e, "reduce needs a function and a starting value here");
+    const f = this.callback(e.arguments[0], 3, e);
+    const start = this.view(this.eval(e.arguments[1]!, st, CODE), st.heap);
+    if (!isScalar(start)) throw new Unsupported(e.arguments[1]!, "reduce can build an int, number, boolean or string");
+    const sort: Sort = { k: start.k };
+    const [total, item, position] = f.params;
+    const holds = (c: ts.Expression, s: State, v: Val, i: string): string => {
+      const env = new Map(s.env);
+      if (total) env.set(total, v);
+      if (position) env.set(position, { k: "int", t: i });
+      return this.bool(c, { ...s, env, index: i }, CONTRACT);
+    };
+    for (const c of f.invariants) this.prove("invariant", `holds on entry: ${c.getText()}`, c, holds(c, st, start, "0"), st);
+    const s = fork(st);
+    s.summarized = true;
+    const now = this.freshVal(sort, total?.name ?? "total", s), i = (this.freshVal({ k: "int" }, "index", s) as { t: string }).t, x = `(select ${xs.t} ${i})`;
+    s.facts.push(`(<= 0 ${i})`, `(< ${i} ${xs.len})`, ...(xs.elem === "int" ? [inRange(x)] : []));
+    for (const c of f.invariants) s.facts.push(holds(c, s, now, i));
+    if (total) s.env.set(total, now);
+    if (item) s.env.set(item, { k: xs.elem, t: x });
+    if (position) s.env.set(position, { k: "int", t: i });
+    const next = this.coerce(this.eval(f.body, s, CODE), sort, f.body, s, CODE);
+    if (item) s.env.delete(item);
+    for (const c of f.invariants) this.prove("invariant", `kept by each iteration: ${c.getText()}`, c, holds(c, s, next, `(+ ${i} 1)`), s);
+    const result = this.freshVal(sort, "reduced", st) as { t: string };
+    st.facts.push(`(=> (= ${xs.len} 0) (= ${result.t} ${start.t}))`);
+    for (const c of f.invariants) st.facts.push(holds(c, st, result as Val, xs.len));
+    st.summarized = true;
+    return result as Val;
+  }
+
   under<T>(cond: string, st: State, f: (s: State) => T): T {
     const s = fork(st);
     s.facts.push(cond);
@@ -541,6 +675,10 @@ export class Exec {
         if (v.k === "int") return v.lit !== undefined ? { k: "int", t: smtInt(-v.lit), lit: -v.lit } : { k: "int", t: `(- ${v.t})` };
         if (v.k === "number") return { k: "number", t: `(fp.neg ${v.t})` };
       }
+      if (e.operator === K.TildeToken) {
+        const v = this.as(this.eval(e.operand, st, m), (x) => x.k === "int", e.operand, st, m);
+        if (v.k === "int") return { k: "int", t: `(- (- (js_int32 ${v.t})) 1)` };
+      }
       throw new Unsupported(e, `'${e.getText()}' is not supported here`);
     }
     if (ts.isConditionalExpression(e)) {
@@ -551,17 +689,39 @@ export class Exec {
       return this.ite(c, a, b, e, st, m);
     }
     if (ts.isBinaryExpression(e)) return this.binary(e, st, m);
+    if (ts.isOptionalChain(e)) return this.chain(e, st, m, (v) => v);
     if (ts.isPropertyAccessExpression(e)) return this.property(e, st, m);
-    if (ts.isElementAccessExpression(e)) {
-      if (e.questionDotToken) throw new Unsupported(e, "optional chaining is not supported");
-      const a = this.as(this.eval(e.expression, st, m), (x) => x.k === "array", e.expression, st, m);
-      if (a.k !== "array") throw new Unsupported(e, "only arrays can be indexed");
-      return this.item(a, this.int(e.argumentExpression, st, m), e, st, m);
-    }
+    if (ts.isElementAccessExpression(e)) return this.element(this.eval(e.expression, st, m), e, st, m);
     if (ts.isObjectLiteralExpression(e)) return this.object(e, st, m);
     if (ts.isArrayLiteralExpression(e)) return this.arrayLiteral(e, st, m);
     if (ts.isCallExpression(e)) return this.call(e, st, m);
     throw new Unsupported(e, `${K[e.kind]} is not in the verified subset`);
+  }
+
+  /**
+   * `a?.b.c` is undefined as soon as `a` is null or undefined, and nothing after it runs.
+   * `rest` is what the chain does with the value of `e`.
+   */
+  private chain(e: ts.Expression, st: State, m: Mode, rest: (v: Val, st: State) => Val): Val {
+    if (!ts.isOptionalChain(e)) return rest(this.eval(e, st, m), st);
+    if (ts.isNonNullExpression(e)) return this.chain(e.expression, st, m, rest);
+    if (!ts.isPropertyAccessExpression(e) && !ts.isElementAccessExpression(e)) throw new Unsupported(e, "calls in optional chains are not supported");
+    const access = (o: Val, s: State): Val => rest(ts.isPropertyAccessExpression(e) ? this.field(o, e.name.text, e, e.expression, s, m) : this.element(o, e, s, m), s);
+    return this.chain(e.expression, st, m, (o, s) => {
+      if (!e.questionDotToken) return access(o, s);
+      if (isNullish(o)) return { k: "undefined" };
+      const none = o.k === "union" ? nullishAlts(o) : [];
+      if (o.k !== "union" || none.length === 0) return access(o, s);
+      const c = anyOf(none.map((i) => `(= ${o.tag} ${i})`));
+      const v = this.under(`(not ${c})`, s, (s2) => access(this.pick(o, o.alts.flatMap((_, i) => (none.includes(i) ? [] : [i])), e.expression, s2, m), s2));
+      return this.ite(c, { k: "undefined" }, v, e, s, m);
+    });
+  }
+
+  private element(o: Val, e: ts.ElementAccessExpression, st: State, m: Mode): Val {
+    const a = this.as(o, (x) => x.k === "array", e.expression, st, m);
+    if (a.k !== "array") throw new Unsupported(e, "only arrays can be indexed");
+    return this.item(a, this.int(e.argumentExpression, st, m), e, st, m);
   }
 
   private item(a: ArrayVal, i: string, at: ts.Node, st: State, m: Mode): Val {
@@ -583,11 +743,14 @@ export class Exec {
   }
 
   property(e: ts.PropertyAccessExpression, st: State, m: Mode): Val {
-    if (e.questionDotToken) throw new Unsupported(e, "optional chaining is not supported");
     const name = e.name.text;
     if (this.isGlobal(e.expression, "Number") && (name === "MAX_SAFE_INTEGER" || name === "MIN_SAFE_INTEGER")) {
       return name[1] === "A" ? { k: "int", t: MAX_SAFE, lit: Number(MAX_SAFE) } : { k: "int", t: `(- ${MAX_SAFE})`, lit: -Number(MAX_SAFE) };
     }
+    return this.field(this.eval(e.expression, st, m), name, e, e.expression, st, m);
+  }
+
+  private field(o0: Val, name: string, e: ts.Node, owner: ts.Node, st: State, m: Mode): Val {
     const has = (v: Val): boolean => (v.k === "record" ? Object.hasOwn(v.fields, name) : name === "length" && (v.k === "array" || v.k === "string"));
     const read = (v: Val): Val => {
       if (!has(v)) throw new Unsupported(e, `property '${name}' of ${showSort(v)} is not supported`);
@@ -597,13 +760,13 @@ export class Exec {
       if (!m.quant && !m.specBody) st.facts.push(`(<= ${t} ${MAX_SAFE})`);
       return { k: "int", t };
     };
-    const o = this.view(this.eval(e.expression, st, m), st.heap);
+    const o = this.view(o0, st.heap);
     if (o.k !== "union") return read(o);
     // Read the field from whichever alternative holds; the ones without it must be impossible.
     const real = o.alts.map((a) => (a.k === "absent" ? this.freshVal(a.sort, "missing", st) : this.view(a, st.heap)));
     const kept = real.flatMap((a, i) => (has(a) ? [i] : []));
     if (kept.length === 0) throw new Unsupported(e, `property '${name}' of ${o.name} is not supported`);
-    this.require(o, kept, e.expression, st, m);
+    this.require(o, kept, owner, st, m);
     const parts = kept.map((i) => read(real[i]!));
     return parts.slice(0, -1).reduceRight((rest, p, i) => this.ite(`(= ${o.tag} ${kept[i]})`, p, rest, e, st, m), parts.at(-1)!);
   }
@@ -688,6 +851,7 @@ export class Exec {
     }
     if (a.k === "int" && b.k === "int") {
       const x = a.t, y = b.t;
+      if (BITS.has(op)) return this.bits(op, a, b, st, m);
       const ranged = (t: string): Val => {
         if (!m.contract) this.prove("overflow", `stays a safe integer: ${at.getText()}`, at, inRange(t), st);
         return { k: "int", t };
@@ -721,6 +885,35 @@ export class Exec {
       }
     }
     throw new Unsupported(at, `'${text}' on ${showSort(a)} and ${showSort(b)} is not in the verified subset`);
+  }
+
+  /** JavaScript turns both sides into 32 bits first, so the result always fits. Plain arithmetic is used where it can be: solvers mix it badly with bits. */
+  private bits(op: ts.SyntaxKind, a: { t: string; lit?: Lit }, b: { t: string; lit?: Lit }, st: State, m: Mode): Val {
+    const int = (t: string): Val => ({ k: "int", t });
+    const x = `(js_int32 ${a.t})`, y = `(js_int32 ${b.t})`;
+    if (op === K.LessThanLessThanToken || op === K.GreaterThanGreaterThanToken || op === K.GreaterThanGreaterThanGreaterThanToken) {
+      if (b.lit !== undefined) {
+        const by = 2 ** (Number(b.lit) & 31);
+        return int(op === K.LessThanLessThanToken ? `(js_int32 (* ${a.t} ${by}))` : op === K.GreaterThanGreaterThanToken ? `(div ${x} ${by})` : `(div (mod ${a.t} 4294967296) ${by})`);
+      }
+      const t = `(bv2int (${BITS.get(op)} ((_ int2bv 32) ${a.t}) ((_ int2bv 32) (mod ${b.t} 32))))`;
+      return int(op === K.GreaterThanGreaterThanGreaterThanToken ? t : `(js_int32 ${t})`);
+    }
+    for (const [v, w] of [[a, b], [b, a]] as const) {
+      if (w.lit === undefined) continue;
+      const n = Number(w.lit) | 0;
+      if (n === 0) return int(op === K.AmpersandToken ? "0" : `(js_int32 ${v.t})`);
+      // A run of low bits, such as 255, keeps the remainder.
+      if (op === K.AmpersandToken && n > 0 && Number.isInteger(Math.log2(n + 1))) return int(`(mod ${v.t} ${n + 1})`);
+    }
+    const t = `(js_int32 (bv2int (${BITS.get(op)} ((_ int2bv 32) ${a.t}) ((_ int2bv 32) ${b.t}))))`;
+    if (!m.quant && !m.specBody) {
+      const both = `(and (<= 0 ${x}) (<= 0 ${y}))`;
+      st.facts.push(...(op === K.AmpersandToken ? [`(=> (<= 0 ${x}) (<= 0 ${t} ${x}))`, `(=> (<= 0 ${y}) (<= 0 ${t} ${y}))`]
+        : op === K.BarToken ? [`(=> ${both} (and (<= ${x} ${t}) (<= ${y} ${t}) (<= ${t} (+ ${x} ${y}))))`]
+        : [`(=> ${both} (<= 0 ${t} (+ ${x} ${y})))`]));
+    }
+    return int(t);
   }
 
   divisor(y: string, at: ts.Node, st: State, m: Mode): void {
@@ -1010,11 +1203,16 @@ export class Exec {
         if (name === "charAt") return { k: "string", t: `(str.at ${s} ${this.int(args[0]!, st, m)})` };
       }
       if (name === "slice" && (args.length === 1 || args.length === 2)) {
-        return { k: "string", t: `(js_slice ${s} ${this.int(args[0]!, st, m)} ${args[1] ? this.int(args[1], st, m) : `(str.len ${s})`})` };
+        // A literal or a length is never negative, and str.substr already stops at the end, so clipping would only slow the solver.
+        const place = (t: string) => (/^(\d+|\(str\.len [^\s()]+\))$/.test(t) ? t : `(js_clip ${t} (str.len ${s}))`);
+        const from = place(this.int(args[0]!, st, m));
+        const to = args[1] ? place(this.int(args[1], st, m)) : `(str.len ${s})`;
+        return { k: "string", t: `(str.substr ${s} ${from} (- ${to} ${from}))` };
       }
       return no();
     }
     if (o.k !== "array") return no();
+    if (EACH.has(name)) return this.each(e, name, o, st, m);
     if (name === "slice" && args.length <= 2) {
       const from = args[0] ? `(js_clip ${this.int(args[0], st, m)} ${o.len})` : "0";
       const to = args[1] ? `(js_clip ${this.int(args[1], st, m)} ${o.len})` : o.len;
@@ -1122,12 +1320,50 @@ export class Exec {
   declare(list: ts.VariableDeclarationList, st: State): void {
     if (!(list.flags & ts.NodeFlags.BlockScoped)) throw new Unsupported(list, "use let or const instead of var");
     for (const d of list.declarations) {
-      if (!ts.isIdentifier(d.name)) throw new Unsupported(d, "destructuring is not supported");
       if (!d.initializer) throw new Unsupported(d, "variables need an initial value");
       this.effectful = strip(d.initializer);
       const v = d.type ? this.evalAs(d.initializer, sortOf(this.checker, d.type), st, CODE) : this.eval(d.initializer, st, CODE);
-      st.env.set(this.checker.getSymbolAtLocation(d.name)!, v);
+      this.bind(d.name, v, st);
     }
+  }
+
+  /** Give names to a value or, with `{ x, y }` and `[a, b]`, to its parts. */
+  private bind(name: ts.BindingName, v: Val, st: State): void {
+    if (ts.isIdentifier(name)) { st.env.set(this.checker.getSymbolAtLocation(name)!, v); return; }
+    name.elements.forEach((x, i) => {
+      if (ts.isOmittedExpression(x)) return;
+      if (x.dotDotDotToken) throw new Unsupported(x, "'...' is not supported when destructuring");
+      const otherwise = x.initializer;
+      let part: Val;
+      if (ts.isObjectBindingPattern(name)) {
+        const key = x.propertyName ?? x.name;
+        if (!ts.isIdentifier(key)) throw new Unsupported(x, "only plain property names are supported when destructuring");
+        part = this.field(v, key.text, x, name, st, CODE);
+      } else {
+        const xs = this.as(v, (a) => a.k === "array", name, st, CODE);
+        if (xs.k !== "array") throw new Unsupported(name, `only arrays can be destructured with [ ], not ${showSort(xs)}`);
+        if (otherwise) {
+          const inside = `(< ${i} ${xs.len})`;
+          const there = this.under(inside, st, (s) => this.item(xs, String(i), x, s, CODE));
+          const missing = this.under(`(not ${inside})`, st, (s) => this.evalAs(otherwise, { k: xs.elem }, s, CODE));
+          this.bind(x.name, this.ite(inside, there, missing, x, st, CODE), st);
+          return;
+        }
+        part = this.item(xs, String(i), x, st, CODE);
+      }
+      this.bind(x.name, otherwise ? this.orElse(part, otherwise, x, st) : part, st);
+    });
+  }
+
+  /** A default is used for undefined only, not for null. */
+  private orElse(v: Val, otherwise: ts.Expression, at: ts.Node, st: State): Val {
+    if (v.k === "undefined") return this.eval(otherwise, st, CODE);
+    const none = v.k === "union" ? v.alts.flatMap((a, i) => (a.k === "undefined" || (a.k === "absent" && a.sort.k === "undefined") ? [i] : [])) : [];
+    if (v.k !== "union" || none.length === 0) return v;
+    const c = anyOf(none.map((i) => `(= ${v.tag} ${i})`));
+    const b = this.under(c, st, (s) => this.eval(otherwise, s, CODE));
+    const kept = this.under(`(not ${c})`, st, (s) => this.pick(v, v.alts.flatMap((_, i) => (none.includes(i) ? [] : [i])), at, s, CODE));
+    return this.ite(c, b, kept, at, st, CODE);
   }
 
   /** Assignments, ++/-- and calls made for their contract. */

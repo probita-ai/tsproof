@@ -1,4 +1,4 @@
-import { decreases, ensures, exists, forall, implies, index, type int, invariant, requires, spec, total } from "tsproof";
+import { decreases, ensures, exists, forall, fresh, implies, index, type int, invariant, modifies, old, requires, spec, total } from "tsproof";
 
 /** Sum of the first `n` items. */
 export const sumTo = (xs: readonly int[], n: int): int => {
@@ -244,4 +244,105 @@ export const isUnique = (xs: readonly int[]): boolean => {
     }
   }
   return true;
+};
+
+/**
+ * A new array with the first `n` items, or all of them if there are fewer.
+ * @example take([4, 7, 9], 2)
+ */
+export const take = (xs: readonly int[], n: int): int[] => {
+  total();
+  fresh();
+  requires(n >= 0);
+  ensures((r) => r.length === Math.min(n, xs.length));
+  ensures((r) => forall(0, r.length, (i) => r[i]! === xs[i]!));
+  return xs.slice(0, n);
+};
+
+/**
+ * A new array without the first `n` items.
+ * @example drop([4, 7, 9], 2)
+ */
+export const drop = (xs: readonly int[], n: int): int[] => {
+  total();
+  fresh();
+  requires(n >= 0);
+  ensures((r) => r.length === Math.max(xs.length - n, 0));
+  ensures((r) => forall(0, r.length, (i) => r[i]! === xs[n + i]!));
+  return xs.slice(n);
+};
+
+/**
+ * A new array with the items of `xs` and then those of `ys`.
+ * @example concat([1, 2], [3])
+ */
+export const concat = (xs: readonly int[], ys: readonly int[]): int[] => {
+  total();
+  fresh();
+  requires(xs.length + ys.length <= 4_294_967_295);
+  ensures((r) => r.length === xs.length + ys.length);
+  ensures((r) => forall(0, xs.length, (i) => r[i]! === xs[i]!));
+  ensures((r) => forall(0, ys.length, (i) => r[xs.length + i]! === ys[i]!));
+  const out = xs.slice();
+  for (const y of ys) {
+    invariant(out.length === xs.length + index());
+    invariant(forall(0, xs.length, (i) => out[i]! === xs[i]!));
+    invariant(forall(0, index(), (i) => out[xs.length + i]! === ys[i]!));
+    out.push(y);
+  }
+  return out;
+};
+
+/**
+ * A new array with each value once, in the order they first appear. Compares every pair, so it suits short arrays.
+ * @example unique([5, 8, 5, 2])
+ */
+export const unique = (xs: readonly int[]): int[] => {
+  total();
+  fresh();
+  ensures((r) => forall(0, r.length, (j) => forall(0, j, (i) => r[i]! !== r[j]!)));
+  ensures((r) => forall(0, r.length, (i) => exists(0, xs.length, (k) => xs[k]! === r[i]!)));
+  ensures((r) => forall(0, xs.length, (k) => exists(0, r.length, (i) => r[i]! === xs[k]!)));
+  const out: int[] = [];
+  for (const x of xs) {
+    invariant(out.length <= index());
+    invariant(forall(0, out.length, (j) => forall(0, j, (i) => out[i]! !== out[j]!)));
+    invariant(forall(0, out.length, (i) => exists(0, index(), (k) => xs[k]! === out[i]!)));
+    invariant(forall(0, index(), (k) => exists(0, out.length, (i) => out[i]! === xs[k]!)));
+    if (!includes(out, x)) out.push(x);
+  }
+  return out;
+};
+
+/**
+ * Sets every item to `value`, changing the array itself.
+ * @example const xs = [4, 7, 9]; fill(xs, 0); xs
+ */
+export const fill = (xs: int[], value: int): void => {
+  total();
+  modifies(xs);
+  ensures(() => xs.length === old(xs).length);
+  ensures(() => forall(0, xs.length, (i) => xs[i]! === value));
+  for (let i = 0; i < xs.length; i++) {
+    invariant(0 <= i && i <= xs.length && xs.length === old(xs).length);
+    invariant(forall(0, i, (k) => xs[k]! === value));
+    decreases(xs.length - i);
+    xs[i] = value;
+  }
+};
+
+/**
+ * Exchanges the items at `i` and `j`, changing the array itself.
+ * @example const xs = [4, 7, 9]; swap(xs, 0, 2); xs
+ */
+export const swap = (xs: int[], i: int, j: int): void => {
+  total();
+  modifies(xs);
+  requires(0 <= i && i < xs.length && 0 <= j && j < xs.length);
+  ensures(() => xs.length === old(xs).length);
+  ensures(() => xs[i]! === old(xs)[j]! && xs[j]! === old(xs)[i]!);
+  ensures(() => forall(0, xs.length, (k) => k === i || k === j || xs[k]! === old(xs)[k]!));
+  const held = xs[i]!;
+  xs[i] = xs[j]!;
+  xs[j] = held;
 };

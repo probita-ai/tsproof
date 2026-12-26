@@ -44,6 +44,35 @@ Nearly every index loop also needs the range of the index: `invariant(0 <= i && 
 
 Everything a loop changes is forgotten unless an invariant mentions it, including the contents of arrays and objects.
 
+## Array methods that take a function
+
+`every`, `some`, `find`, `findIndex`, `map` and `filter` need no invariant. Write the function in place, as one expression:
+
+```ts
+export const positive = (xs: readonly int[]): int[] => {
+  total();
+  fresh();
+  ensures((r) => forall(0, r.length, (i) => r[i]! > 0));
+  ensures((r) => forall(0, xs.length, (i) => implies(xs[i]! > 0, exists(0, r.length, (j) => r[j]! === xs[i]!))));
+  return xs.filter((x) => x > 0);
+};
+```
+
+`every` and `some` also work in contracts, for example `requires(xs.every((x) => x < 100))`. After `filter`, tsproof knows which values are kept, but not how many times each appears.
+
+`reduce` is a loop, so what you need about the total goes in an `invariant` at the start of its function. There, `index()` is the number of items done:
+
+```ts
+export const highest = (xs: readonly int[]): int => {
+  total();
+  ensures((r) => forall(0, xs.length, (i) => xs[i]! <= r));
+  return xs.reduce((m, x) => {
+    invariant(forall(0, index(), (i) => xs[i]! <= m));
+    return Math.max(m, x);
+  }, 0);
+};
+```
+
 ## When a proof fails
 
 Each failed goal has a `kind`, often a `counterexample`, and a `hint`.
