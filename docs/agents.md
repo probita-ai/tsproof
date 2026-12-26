@@ -88,6 +88,7 @@ Each failed goal has a `kind`, often a `counterexample`, and a `hint`.
 | `type` | The value may be null, undefined or another type | Test for it first |
 | `decreases` | The loop or recursion may not end | Choose a measure that falls every time and never goes below 0 |
 | `alias` | A changed argument is also passed as another argument | Pass a copy |
+| `argument` | A built-in method would throw, or do something special, with this argument | Rule the value out with a check or `requires` |
 | `length` | An array could get an invalid length | Bound the number of items |
 | `throw` | A `throw` can be reached | Rule the case out |
 | `override` | A method breaks the contract of the one it replaces | Accept as much and promise as much |

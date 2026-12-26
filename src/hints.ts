@@ -10,6 +10,7 @@ const FAILED: Record<string, string> = {
   invariant: "Either the loop breaks this fact, or another invariant is needed to show that it is kept.",
   decreases: "Pick a whole number that falls on every pass and never goes below 0, such as the items left.",
   alias: "Pass a copy, such as xs.slice(), so that a change to one argument cannot affect another.",
+  argument: "Rule this value out before the call. Use requires only if every caller can promise it.",
   length: "Bound the number of items added, for example with an invariant that ties the length to the loop position.",
   throw: "Handle this case without throwing, or show that it cannot happen. Use requires only if every caller can promise it.",
   override: "A method that replaces another must accept every call the original accepts and promise at least as much.",

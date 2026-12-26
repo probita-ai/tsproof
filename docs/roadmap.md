@@ -11,7 +11,7 @@ What tsproof can't do yet and is planned. Nothing here has a date. If one of the
 - [Support Map and Set](https://github.com/probita-ai/tsproof/issues/20): Lookups, counting and removing duplicates.
 - [Allow contracts on constructors, static methods, getters and setters](https://github.com/probita-ai/tsproof/issues/21): Only instance methods can have contracts today.
 - [Support async functions](https://github.com/probita-ai/tsproof/issues/22): Other code can run at every `await`.
-- [Support more string methods](https://github.com/probita-ai/tsproof/issues/39): For example `replace`, `trim` and `toUpperCase`.
+- [Support more string methods](https://github.com/probita-ai/tsproof/issues/39): `split`, `join`, and helpers such as `capitalize` and `camelCase`. `trim`, `replace`, padding and others are done.
 - [Support functions that take a function as a parameter](https://github.com/probita-ai/tsproof/issues/40): So that you can write and prove helpers such as `takeWhile`.
 - [Support objects used as dictionaries](https://github.com/probita-ai/tsproof/issues/42): `Record<string, T>` and keys held in a variable.
 - [Support functions that return functions and keep state](https://github.com/probita-ai/tsproof/issues/44): For example `once` and `memoize`.
@@ -23,7 +23,6 @@ What tsproof can't do yet and is planned. Nothing here has a date. If one of the
 [The full list of functions](https://github.com/probita-ai/tsproof/issues/49) shows which are done, which are planned and which are not.
 
 - [Prove that sorting keeps the original items](https://github.com/probita-ai/tsproof/issues/23): The sort example proves order and length only.
-- [Add padding, repeating and trimming](https://github.com/probita-ai/tsproof/issues/38): `trim` itself. `trimStart`, `trimEnd`, `padStart`, `padEnd`, `pad` and `repeat` are done.
 - [Add functions that split and combine arrays](https://github.com/probita-ai/tsproof/issues/41): `chunk`, `zip` and `flatten`. Needs nested arrays first.
 - [Add number functions](https://github.com/probita-ai/tsproof/issues/43): `mean`, and rounding to a number of decimals.
 - [Add copying, comparing and merging objects](https://github.com/probita-ai/tsproof/issues/48): For example `clone`, `isEqual` and `merge`.

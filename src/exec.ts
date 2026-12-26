@@ -1,7 +1,7 @@
 import ts from "typescript";
 import { type Fn, THIS, contractName, resolveSymbol, sortOf } from "./frontend.ts";
 import {
-  type ArrayVal, type Lit, MAX_SAFE, type RecordVal, type Scalar, type Sort, Unsupported, type Val, holdsAggregate, inRange, isScalar,
+  ASCII, type ArrayVal, type Lit, MAX_SAFE, SPACE, type RecordVal, type Scalar, type Sort, Unsupported, type Val, holdsAggregate, inRange, isScalar,
   shapeOf, showSort, smtDouble, smtInt, smtScalar, smtString, unionOf,
 } from "./values.ts";
 import type { FnGoals, Generator, Obligation } from "./vcgen.ts";
@@ -842,8 +842,13 @@ export class Exec {
     }
     const kindOf = (v0: Val): string => { const v = this.view(v0, st.heap); return v.k === "union" ? "" : v.k; };
     const wantText = op === K.PlusToken && (kindOf(a0) === "string" || kindOf(b0) === "string");
-    const usable = (v: Val): boolean => (wantText ? v.k === "string" : v.k === "int" || v.k === "number");
+    const ordered = (op === K.LessThanToken || op === K.LessThanEqualsToken || op === K.GreaterThanToken || op === K.GreaterThanEqualsToken) && kindOf(a0) === "string" && kindOf(b0) === "string";
+    const usable = (v: Val): boolean => (wantText || ordered ? v.k === "string" : v.k === "int" || v.k === "number");
     let [a, b] = this.unify(this.as(a0, usable, at, st, m), this.as(b0, usable, at, st, m), at, st, m) as [Exclude<Val, { k: "ref" }>, Exclude<Val, { k: "ref" }>];
+    if (a.k === "string" && b.k === "string" && ordered) {
+      const [x, y] = op === K.LessThanToken || op === K.LessThanEqualsToken ? [a.t, b.t] : [b.t, a.t];
+      return { k: "bool", t: `(${op === K.LessThanToken || op === K.GreaterThanToken ? "str.<" : "str.<="} ${x} ${y})` };
+    }
     if (a.k === "string" && b.k === "string" && op === K.PlusToken) return { k: "string", t: `(str.++ ${a.t} ${b.t})` };
     if (op === K.SlashToken && a.k === "int" && b.k === "int" && a.lit !== undefined && b.lit !== undefined) {
       a = { k: "number", t: smtDouble(a.lit as number) };
@@ -1209,7 +1214,7 @@ export class Exec {
         const to = args[1] ? place(this.int(args[1], st, m)) : `(str.len ${s})`;
         return { k: "string", t: `(str.substr ${s} ${from} (- ${to} ${from}))` };
       }
-      return no();
+      return this.text(e, name, s, st, m) ?? no();
     }
     if (o.k !== "array") return no();
     if (EACH.has(name)) return this.each(e, name, o, st, m);
@@ -1246,6 +1251,74 @@ export class Exec {
       }
     }
     return no();
+  }
+  /** String methods that the solver has no exact match for. */
+  private text(e: ts.CallExpression, name: string, s: string, st: State, m: Mode): Val | undefined {
+    const args = e.arguments;
+    const plain = (why: string): void => { if (m.quant || m.specBody) throw new Unsupported(e, `${name} is not supported inside forall, exists or a spec function${why}`); };
+    const need = (message: string, goal: string): void => { if (!m.contract) this.prove("argument", `${message}: ${e.getText()}`, e, goal, st); };
+    if (name === "lastIndexOf" && args.length === 1) {
+      plain("");
+      const p = this.str(args[0]!, st, m), t = `(js_lastindex ${s} ${p})`;
+      st.facts.push(`(ite (= ${p} "") (= ${t} (str.len ${s})) (ite (str.contains ${s} ${p}) (and (<= 0 ${t}) (<= (+ ${t} (str.len ${p})) (str.len ${s})) (= (str.substr ${s} ${t} (str.len ${p})) ${p}) (not (str.contains (str.substr ${s} (+ ${t} 1) (- (str.len ${s}) (+ ${t} 1))) ${p}))) (= ${t} (- 1))))`);
+      return { k: "int", t };
+    }
+    if ((name === "replace" || name === "replaceAll") && args.length === 2) {
+      const from = this.eval(args[0]!, st, m), to = this.eval(args[1]!, st, m);
+      if (from.k !== "string" || to.k !== "string") throw new Unsupported(e, `${name} takes two strings here`);
+      // `$&` and similar have a meaning of their own in the new text.
+      if (to.lit === undefined || String(to.lit).includes("$")) {
+        if (m.contract) throw new Unsupported(e, `in a contract, the new text for ${name} must be a literal without '$'`);
+        need("the new text has no '$', which has a special meaning", `(not (str.contains ${to.t} "\\u{24}"))`);
+      }
+      if (name === "replace") return { k: "string", t: `(str.replace ${s} ${from.t} ${to.t})` };
+      if (!from.lit) {
+        if (m.contract) throw new Unsupported(e, "in a contract, the text to look for must be a literal that is not empty");
+        need("the text to look for is not empty", `(not (= ${from.t} ""))`);
+      }
+      return { k: "string", t: `(str.replace_all ${s} ${from.t} ${to.t})` };
+    }
+    if (name === "charCodeAt" && args.length === 1) {
+      plain("; compare charAt(i) instead");
+      const i = this.int(args[0]!, st, m), inside = `(and (<= 0 ${i}) (< ${i} (str.len ${s})))`, t = `(str.to_code (str.at ${s} ${i}))`;
+      if (m.contract) throw new Unsupported(e, "charCodeAt is not supported in contracts; compare charAt(i) instead");
+      this.prove("bounds", `index in range: ${e.getText()}`, e, inside, st);
+      st.facts.push(`(<= 0 ${t} 65535)`);
+      return { k: "int", t };
+    }
+    if (name === "repeat" && args.length === 1) {
+      const n = this.int(args[0]!, st, m);
+      need("the count is not negative", `(<= 0 ${n})`);
+      return { k: "string", t: `(js_repeat ${s} ${n})` };
+    }
+    if ((name === "padStart" || name === "padEnd") && (args.length === 1 || args.length === 2)) {
+      const missing = `(- ${this.int(args[0]!, st, m)} (str.len ${s}))`, fill = args[1] ? this.str(args[1], st, m) : smtString(" ");
+      const extra = `(str.substr (js_repeat ${fill} ${missing}) 0 ${missing})`;
+      return { k: "string", t: name === "padStart" ? `(str.++ ${extra} ${s})` : `(str.++ ${s} ${extra})` };
+    }
+    if ((name === "trim" || name === "trimStart" || name === "trimEnd") && args.length === 0) {
+      plain("");
+      const cut = (x: string, start: boolean): string => {
+        const t = `(${start ? "js_trimstart" : "js_trimend"} ${x})`, gone = `(- (str.len ${x}) (str.len ${t}))`;
+        const edge = `(str.at ${t} ${start ? "0" : `(- (str.len ${t}) 1)`})`, off = start ? `(str.substr ${x} 0 ${gone})` : `(str.substr ${x} (str.len ${t}) ${gone})`;
+        st.facts.push(`(= ${x} ${start ? `(str.++ ${off} ${t})` : `(str.++ ${t} ${off})`})`, `(str.in_re ${off} (re.* ${SPACE}))`, `(not (str.in_re ${edge} ${SPACE}))`, `(<= (str.len ${t}) (str.len ${x}))`);
+        return t;
+      };
+      if (name !== "trim") return { k: "string", t: cut(s, name === "trimStart") };
+      const t = cut(cut(s, true), false);
+      // Both follow from the two cuts, but take the solver several steps.
+      st.facts.push(`(str.contains ${s} ${t})`, `(not (str.in_re (str.at ${t} 0) ${SPACE}))`);
+      return { k: "string", t };
+    }
+    if ((name === "toUpperCase" || name === "toLowerCase") && args.length === 0) {
+      plain("");
+      // Outside ASCII one character can become several, by rules the solver does not know.
+      const ascii = `(str.in_re ${s} ${ASCII})`, up = name === "toUpperCase", t = `(${up ? "js_upper" : "js_lower"} ${s})`, i = this.g.fresh("i");
+      need("the text is ASCII", ascii);
+      st.facts.push(`(=> ${ascii} (and (= (str.len ${t}) (str.len ${s})) (forall ((${i} Int)) (! (=> (and (<= 0 ${i}) (< ${i} (str.len ${s}))) (= (str.at ${t} ${i}) (${up ? "js_up1" : "js_low1"} (str.at ${s} ${i})))) :pattern ((str.at ${t} ${i}))))))`);
+      return { k: "string", t };
+    }
+    return undefined;
   }
   private constant(k: Scalar, t: string): string { return `((as const (Array Int ${smtScalar(k)})) ${t})`; }
 

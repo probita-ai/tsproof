@@ -101,3 +101,24 @@ export const PRELUDE = `
   (ite (fp.eq a b) (ite (fp.isNegative a) b a) (ite (fp.gt a b) a b))))
 (define-fun js_clip ((i Int) (n Int)) Int (ite (< i 0) (ite (< (+ n i) 0) 0 (+ n i)) (ite (> i n) n i)))
 `;
+
+const LETTER = (from: string, to: string, by: string): string =>
+  `(ite (and (str.<= "${from}" c) (str.<= c "${to}") (= (str.len c) 1)) (str.from_code (${by} (str.to_code c) 32)) c)`;
+const range = (a: string, b = a): string => `(re.range "\\u{${a}}" "\\u{${b}}")`;
+
+/** Everything `trim` removes. */
+export const SPACE = `(re.union ${[range("9", "d"), range("20"), range("a0"), range("1680"), range("2000", "200a"), range("2028", "2029"), range("202f"), range("205f"), range("3000"), range("feff")].join(" ")})`;
+export const ASCII = `(re.* ${range("0", "7f")})`;
+
+/** Definitions for some string methods. Only goals that use one get it, because extra definitions slow the others. */
+export const STRINGS: Record<string, string> = {
+  js_repeat: `(define-fun-rec js_repeat ((s String) (n Int)) String (ite (<= n 0) "" (str.++ (js_repeat s (- n 1)) s)))`,
+  // These have no definition in the solver. Each use states exactly what the result is.
+  js_lastindex: "(declare-fun js_lastindex (String String) Int)",
+  js_trimstart: "(declare-fun js_trimstart (String) String)",
+  js_trimend: "(declare-fun js_trimend (String) String)",
+  js_upper: "(declare-fun js_upper (String) String)",
+  js_lower: "(declare-fun js_lower (String) String)",
+  js_up1: `(define-fun js_up1 ((c String)) String ${LETTER("a", "z", "-")})`,
+  js_low1: `(define-fun js_low1 ((c String)) String ${LETTER("A", "Z", "+")})`,
+};

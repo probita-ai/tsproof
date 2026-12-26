@@ -114,12 +114,13 @@ class Writer {
       if (kind === "string") {
         choices.push(two("string", same("+"), true));
         choices.push(() => { const a = sub("string", true), i = sub("int"), j = sub("int"); return { ts: `${a.ts}.slice(${i.ts}, ${j.ts})`, js: `${a.js}.slice(${i.js}, ${j.js})` }; });
+        choices.push(() => { const a = sub("string", true), f = this.pick(["trim()", "trimStart()", "trimEnd()", 'replace("a", "xy")', 'replaceAll("a", "")', "padStart(3)", 'padEnd(4, "ab")', "repeat(2)"]); return { ts: `${a.ts}.${f}`, js: `${a.js}.${f}` }; });
         choices.push(() => { const a = sub("string", true), i = sub("int"); return { ts: `${a.ts}.charAt(${i.ts})`, js: `${a.js}.charAt(${i.js})` }; });
       }
       if (kind === "bool") {
         choices.push(two("int", same(this.pick(["<", "<=", ">", ">=", "===", "!=="])), true));
         if (this.has("number").length) choices.push(two("number", same(this.pick(["<", "<=", ">", ">=", "===", "!=="])), true));
-        if (this.has("string").length) choices.push(two("string", same("==="), true));
+        if (this.has("string").length) choices.push(two("string", same(this.pick(["===", "<", "<=", ">", ">="])), true));
         if (this.has("string").length) choices.push(() => { const a = sub("string", true), b = sub("string"), f = this.pick(["includes", "startsWith", "endsWith"]); return { ts: `${a.ts}.${f}(${b.ts})`, js: `${a.js}.${f}(${b.js})` }; });
         for (const v of this.has("maybe")) choices.push(() => ({ ts: `(${v.name} === undefined)`, js: `(${v.name} === undefined)` }));
         choices.push(two("bool", same(this.pick(["&&", "||"])), true));
@@ -266,7 +267,7 @@ interface Case { name: string; line: string; what: "same" | "other" | "guess"; p
 /** Each function has to use one of these, in turn, so that nothing is left to luck. */
 const FEATURES = [
   / \+ /, / - /, / \* /, / % /, /Math\.floor/, /Math\.ceil/, /Math\.trunc/, /Math\.m(in|ax)/, / & /, / \| /, / \^ /, /~/, / << /, / >> /, / >>> /, / (<<|>>|>>>) [a-d]/, /[a-d] << \(\d/, /[a-d] >> \(\d/, /[a-d] >>> \(\d/, /[a-d] [&|^] \(-?\d/,
-  /\.length\]!/, /\[\(-1\)\]!/, /\]!/, /\?\./, /!\.x/, /\.slice/, /\.slice\(\(-\d/, /\.slice\([^,]*, \(-\d/, /(v\d+) = \w+\.map.*\1\.length/, /\.charAt/, /includes|With/, / \? /, /&&|\|\|/, / (===|!==) /, / (<|<=|>|>=) /,
+  /\.length\]!/, /\[\(-1\)\]!/, /\]!/, /\?\./, /!\.x/, /\.slice/, /\.slice\(\(-\d/, /\.(trim|trimStart|trimEnd)\(/, /\.replace/, /\.(pad|repeat)/, /\.slice\([^,]*, \(-\d/, /(v\d+) = \w+\.map.*\1\.length/, /\.charAt/, /includes|With/, / \? /, /&&|\|\|/, / (===|!==) /, / (<|<=|>|>=) /,
   /switch \(a\).*case -?\d+: \{[^{}]*\} (case -?\d+|default): \{ if \([^{}]*return/, /default: .*case/, /entries/, /entries.*(break|continue)/, /\.every/, /\.some/, /\.findIndex/, /\.find\(/, /\.reduce/, /(v\d+) = \w+\.map.*\1[.[]/, /(v\d+) = \w+\.filter.*\1\[/, /(v\d+) = \w+\.filter.*\1\.length/, /\.push/, /\] = [^m]/, /\.[xy] = /, /const v\d+ = [a-dv]\d*;.*(\] = |\.[xy] = )/, /const \{/, /const \[v\d+ = /, /\+= /, /if \(.*return.*return/,
 ];
 

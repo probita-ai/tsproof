@@ -1,6 +1,6 @@
 import type { Pool } from "./pool.ts";
 import type { FnGoals, Obligation, SpecDef } from "./vcgen.ts";
-import { PRELUDE, type Val, and, isScalar } from "./values.ts";
+import { PRELUDE, STRINGS, type Val, and, isScalar } from "./values.ts";
 
 export interface Answer {
   status: "proved" | "failed" | "unknown";
@@ -24,7 +24,9 @@ export const script = (goals: FnGoals, asserts: string[], specs: Iterable<SpecDe
     // While proving that a spec function terminates, nothing about its value may be assumed.
     .map((s) => (s.fn === goals.fn ? s.declare : s.define));
   const decls = [...goals.decls].filter(([n]) => need.has(n)).map(([n, s]) => `(declare-const ${n} ${s})`);
-  return [`(set-option :timeout ${timeout})`, PRELUDE.trim(), ...defs, ...decls, ...asserts.map((a) => `(assert ${a})`), "(check-sat)"].join("\n");
+  const text = [...defs, ...asserts].join("\n");
+  const strings = Object.entries(STRINGS).flatMap(([name, def]) => (text.includes(`(${name} `) ? [def] : []));
+  return [`(set-option :timeout ${timeout})`, PRELUDE.trim(), ...strings, ...defs, ...decls, ...asserts.map((a) => `(assert ${a})`), "(check-sat)"].join("\n");
 };
 
 /** Collects the terms of a value, and later writes it as JavaScript using what the solver found for them. */
