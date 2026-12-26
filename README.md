@@ -106,7 +106,7 @@ Methods can have contracts that mention `this`. A method that overrides one with
 
 ## Proved utilities
 
-`tsproof/std` has 37 small functions for integers, integer arrays and strings. Each one is proved to do what its contract says, for every allowed input.
+`tsproof/std` has 63 small functions for integers, integer arrays and strings. Each one is proved to do what its contract says, for every allowed input.
 
 ```ts
 import { clamp, indexOf, sortedIndex, sum } from "tsproof/std";

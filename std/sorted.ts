@@ -1,4 +1,4 @@
-import { decreases, ensures, forall, implies, type int, invariant, requires, total } from "tsproof";
+import { decreases, ensures, exists, forall, fresh, implies, index, type int, invariant, requires, total } from "tsproof";
 import { midpoint } from "./int.ts";
 
 /**
@@ -77,4 +77,40 @@ export const sortedIndexOf = (xs: readonly int[], target: int): int => {
   ensures((r) => implies(r === -1, forall(0, xs.length, (i) => xs[i]! !== target)));
   const i = sortedIndex(xs, target);
   return i < xs.length && xs[i]! === target ? i : -1;
+};
+
+/**
+ * Position of the last item equal to `target` in a sorted array, or -1. Uses binary search.
+ * @example sortedLastIndexOf([10, 20, 20, 30], 20)
+ */
+export const sortedLastIndexOf = (xs: readonly int[], target: int): int => {
+  total();
+  requires(forall(0, xs.length, (j) => forall(0, j, (i) => xs[i]! <= xs[j]!)));
+  ensures((r) => -1 <= r && r < xs.length);
+  ensures((r) => implies(r >= 0, xs[r]! === target && forall(r + 1, xs.length, (i) => xs[i]! !== target)));
+  ensures((r) => implies(r === -1, forall(0, xs.length, (i) => xs[i]! !== target)));
+  const i = sortedLastIndex(xs, target) - 1;
+  return i >= 0 && xs[i]! === target ? i : -1;
+};
+
+/**
+ * A new array with each value of a sorted array once. Looks at each item only once, unlike `unique`.
+ * @example sortedUnique([1, 1, 2, 5, 5])
+ */
+export const sortedUnique = (xs: readonly int[]): int[] => {
+  total();
+  fresh();
+  requires(forall(0, xs.length, (j) => forall(0, j, (i) => xs[i]! <= xs[j]!)));
+  ensures((r) => forall(0, r.length, (j) => forall(0, j, (i) => r[i]! < r[j]!)));
+  ensures((r) => forall(0, r.length, (i) => exists(0, xs.length, (k) => xs[k]! === r[i]!)));
+  ensures((r) => forall(0, xs.length, (k) => exists(0, r.length, (i) => r[i]! === xs[k]!)));
+  const out: int[] = [];
+  for (const x of xs) {
+    invariant(out.length <= index() && (index() === 0 || (out.length > 0 && out[out.length - 1]! === xs[index() - 1]!)));
+    invariant(forall(0, out.length, (j) => forall(0, j, (i) => out[i]! < out[j]!)));
+    invariant(forall(0, out.length, (i) => exists(0, index(), (k) => xs[k]! === out[i]!)));
+    invariant(forall(0, index(), (k) => exists(0, out.length, (i) => out[i]! === xs[k]!)));
+    if (out.length === 0 || out[out.length - 1]! !== x) out.push(x);
+  }
+  return out;
 };

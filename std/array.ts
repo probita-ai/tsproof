@@ -1,4 +1,4 @@
-import { decreases, ensures, exists, forall, fresh, implies, index, type int, invariant, modifies, old, requires, spec, total } from "tsproof";
+import { assert, decreases, ensures, exists, forall, fresh, implies, index, type int, invariant, modifies, old, requires, spec, total } from "tsproof";
 
 /** Sum of the first `n` items. */
 export const sumTo = (xs: readonly int[], n: int): int => {
@@ -300,6 +300,7 @@ export const concat = (xs: readonly int[], ys: readonly int[]): int[] => {
 export const unique = (xs: readonly int[]): int[] => {
   total();
   fresh();
+  ensures((r) => r.length <= xs.length);
   ensures((r) => forall(0, r.length, (j) => forall(0, j, (i) => r[i]! !== r[j]!)));
   ensures((r) => forall(0, r.length, (i) => exists(0, xs.length, (k) => xs[k]! === r[i]!)));
   ensures((r) => forall(0, xs.length, (k) => exists(0, r.length, (i) => r[i]! === xs[k]!)));
@@ -345,4 +346,322 @@ export const swap = (xs: int[], i: int, j: int): void => {
   const held = xs[i]!;
   xs[i] = xs[j]!;
   xs[j] = held;
+};
+
+/**
+ * A new array with everything but the first item. Empty if there is nothing left.
+ * @example tail([4, 7, 9])
+ */
+export const tail = (xs: readonly int[]): int[] => {
+  total();
+  fresh();
+  ensures((r) => r.length === Math.max(xs.length - 1, 0));
+  ensures((r) => forall(0, r.length, (i) => r[i]! === xs[i + 1]!));
+  return xs.slice(1);
+};
+
+/**
+ * A new array with everything but the last item. Empty if there is nothing left.
+ * @example initial([4, 7, 9])
+ */
+export const initial = (xs: readonly int[]): int[] => {
+  total();
+  fresh();
+  ensures((r) => r.length === Math.max(xs.length - 1, 0));
+  ensures((r) => forall(0, r.length, (i) => r[i]! === xs[i]!));
+  return dropRight(xs, 1);
+};
+
+/**
+ * A new array with the last `n` items, or all of them if there are fewer.
+ * @example takeRight([4, 7, 9], 2)
+ */
+export const takeRight = (xs: readonly int[], n: int): int[] => {
+  total();
+  fresh();
+  requires(n >= 0);
+  ensures((r) => r.length === Math.min(n, xs.length));
+  ensures((r) => forall(0, r.length, (i) => r[i]! === xs[xs.length - r.length + i]!));
+  return xs.slice(Math.max(xs.length - n, 0));
+};
+
+/**
+ * A new array without the last `n` items.
+ * @example dropRight([4, 7, 9], 2)
+ */
+export const dropRight = (xs: readonly int[], n: int): int[] => {
+  total();
+  fresh();
+  requires(n >= 0);
+  ensures((r) => r.length === Math.max(xs.length - n, 0));
+  ensures((r) => forall(0, r.length, (i) => r[i]! === xs[i]!));
+  return xs.slice(0, Math.max(xs.length - n, 0));
+};
+
+/**
+ * A new array without the items equal to `value`.
+ * @example without([5, 8, 5, 2], 5)
+ */
+export const without = (xs: readonly int[], value: int): int[] => {
+  total();
+  fresh();
+  ensures((r) => r.length === xs.length - countTo(xs, value, xs.length));
+  ensures((r) => forall(0, r.length, (i) => r[i]! !== value && exists(0, xs.length, (k) => xs[k]! === r[i]!)));
+  ensures((r) => forall(0, xs.length, (k) => xs[k]! === value || exists(0, r.length, (i) => r[i]! === xs[k]!)));
+  const out: int[] = [];
+  for (const x of xs) {
+    invariant(out.length === index() - countTo(xs, value, index()) && out.length <= index());
+    invariant(forall(0, out.length, (i) => out[i]! !== value && exists(0, index(), (k) => xs[k]! === out[i]!)));
+    invariant(forall(0, index(), (k) => implies(xs[k]! !== value, exists(0, out.length, (i) => out[i]! === xs[k]!))));
+    if (x === value) continue;
+    out.push(x);
+    assert(out[out.length - 1]! === x);
+    assert(exists(0, out.length, (i) => out[i]! === x));
+    assert(forall(0, index(), (k) => implies(xs[k]! !== value, exists(0, out.length, (i) => out[i]! === xs[k]!))));
+  }
+  return out;
+};
+
+/**
+ * A new array without the zeros.
+ * @example compact([0, 4, 0, 7])
+ */
+export const compact = (xs: readonly int[]): int[] => {
+  total();
+  fresh();
+  ensures((r) => r.length === xs.length - countTo(xs, 0, xs.length));
+  ensures((r) => forall(0, r.length, (i) => r[i]! !== 0 && exists(0, xs.length, (k) => xs[k]! === r[i]!)));
+  ensures((r) => forall(0, xs.length, (k) => xs[k]! === 0 || exists(0, r.length, (i) => r[i]! === xs[k]!)));
+  return without(xs, 0);
+};
+
+/**
+ * A new array with the items of `xs` that are not in `ys`.
+ * @example difference([1, 2, 3, 2], [2])
+ */
+export const difference = (xs: readonly int[], ys: readonly int[]): int[] => {
+  total();
+  fresh();
+  ensures((r) => r.length <= xs.length);
+  ensures((r) => forall(0, r.length, (i) => exists(0, xs.length, (k) => xs[k]! === r[i]!)));
+  ensures((r) => forall(0, r.length, (i) => forall(0, ys.length, (k) => ys[k]! !== r[i]!)));
+  ensures((r) => forall(0, xs.length, (k) => exists(0, ys.length, (j) => ys[j]! === xs[k]!) || exists(0, r.length, (i) => r[i]! === xs[k]!)));
+  const out: int[] = [];
+  for (const x of xs) {
+    invariant(out.length <= index());
+    invariant(forall(0, out.length, (i) => exists(0, index(), (k) => xs[k]! === out[i]!)));
+    invariant(forall(0, out.length, (i) => forall(0, ys.length, (k) => ys[k]! !== out[i]!)));
+    invariant(forall(0, index(), (k) => exists(0, ys.length, (j) => ys[j]! === xs[k]!) || exists(0, out.length, (i) => out[i]! === xs[k]!)));
+    if (!includes(ys, x)) out.push(x);
+  }
+  return out;
+};
+
+/**
+ * A new array with each value that is in both `xs` and `ys`, once.
+ * @example intersection([2, 1, 2], [2, 3])
+ */
+export const intersection = (xs: readonly int[], ys: readonly int[]): int[] => {
+  total();
+  fresh();
+  ensures((r) => forall(0, r.length, (j) => forall(0, j, (i) => r[i]! !== r[j]!)));
+  ensures((r) => forall(0, r.length, (i) => exists(0, xs.length, (k) => xs[k]! === r[i]!)));
+  ensures((r) => forall(0, r.length, (i) => exists(0, ys.length, (k) => ys[k]! === r[i]!)));
+  ensures((r) => forall(0, xs.length, (k) => forall(0, ys.length, (j) => implies(xs[k]! === ys[j]!, exists(0, r.length, (i) => r[i]! === xs[k]!)))));
+  const out: int[] = [];
+  for (const x of xs) {
+    invariant(out.length <= index());
+    invariant(forall(0, out.length, (j) => forall(0, j, (i) => out[i]! !== out[j]!)));
+    invariant(forall(0, out.length, (i) => exists(0, index(), (k) => xs[k]! === out[i]!)));
+    invariant(forall(0, out.length, (i) => exists(0, ys.length, (k) => ys[k]! === out[i]!)));
+    invariant(forall(0, index(), (k) => forall(0, ys.length, (j) => implies(xs[k]! === ys[j]!, exists(0, out.length, (i) => out[i]! === xs[k]!)))));
+    if (includes(ys, x) && !includes(out, x)) out.push(x);
+  }
+  return out;
+};
+
+/**
+ * A new array with each value that is in `xs`, in `ys` or in both, once.
+ * @example union([2, 1], [2, 3])
+ */
+export const union = (xs: readonly int[], ys: readonly int[]): int[] => {
+  total();
+  fresh();
+  requires(xs.length + ys.length <= 4_294_967_295);
+  ensures((r) => forall(0, r.length, (j) => forall(0, j, (i) => r[i]! !== r[j]!)));
+  ensures((r) => forall(0, r.length, (i) => exists(0, xs.length, (k) => xs[k]! === r[i]!) || exists(0, ys.length, (k) => ys[k]! === r[i]!)));
+  ensures((r) => forall(0, xs.length, (k) => exists(0, r.length, (i) => r[i]! === xs[k]!)));
+  ensures((r) => forall(0, ys.length, (k) => exists(0, r.length, (i) => r[i]! === ys[k]!)));
+  const all = concat(xs, ys);
+  assert(forall(0, xs.length, (k) => all[k]! === xs[k]!));
+  assert(forall(0, ys.length, (k) => all[xs.length + k]! === ys[k]!));
+  const out = unique(all);
+  assert(forall(0, all.length, (k) => exists(0, out.length, (i) => out[i]! === all[k]!)));
+  return out;
+};
+
+/**
+ * A new array with each value that is in only one of `xs` and `ys`, once.
+ * @example xor([2, 1], [2, 3])
+ */
+export const xor = (xs: readonly int[], ys: readonly int[]): int[] => {
+  total();
+  fresh();
+  requires(xs.length + ys.length <= 4_294_967_295);
+  ensures((r) => forall(0, r.length, (j) => forall(0, j, (i) => r[i]! !== r[j]!)));
+  ensures((r) => forall(0, r.length, (i) => exists(0, xs.length, (k) => xs[k]! === r[i]!) !== exists(0, ys.length, (k) => ys[k]! === r[i]!)));
+  ensures((r) => forall(0, xs.length, (k) => exists(0, ys.length, (j) => ys[j]! === xs[k]!) || exists(0, r.length, (i) => r[i]! === xs[k]!)));
+  ensures((r) => forall(0, ys.length, (k) => exists(0, xs.length, (j) => xs[j]! === ys[k]!) || exists(0, r.length, (i) => r[i]! === ys[k]!)));
+  return union(difference(xs, ys), difference(ys, xs));
+};
+
+/**
+ * Integers from `start` up to but not including `end`.
+ * @example range(2, 6)
+ */
+export const range = (start: int, end: int): int[] => {
+  total();
+  fresh();
+  requires(end - start <= 4_294_967_295);
+  ensures((r) => r.length === Math.max(end - start, 0));
+  ensures((r) => forall(0, r.length, (i) => r[i]! === start + i));
+  const out: int[] = [];
+  for (let x = start; x < end; x++) {
+    invariant(x >= start && (x <= end || x === start));
+    invariant(out.length === x - start);
+    invariant(forall(0, out.length, (i) => out[i]! === start + i));
+    decreases(end - x);
+    out.push(x);
+  }
+  return out;
+};
+
+/**
+ * Puts the items in the opposite order, changing the array itself.
+ * @example const xs = [4, 7, 9]; reverse(xs); xs
+ */
+export const reverse = (xs: int[]): void => {
+  total();
+  modifies(xs);
+  ensures(() => xs.length === old(xs).length);
+  ensures(() => forall(0, xs.length, (i) => xs[i]! === old(xs)[xs.length - 1 - i]!));
+  let lo = 0;
+  let hi = xs.length - 1;
+  while (lo < hi) {
+    invariant(xs.length === old(xs).length && 0 <= lo && lo + hi === xs.length - 1 && lo <= hi + 1);
+    invariant(forall(0, xs.length, (i) => xs[i]! === (lo <= i && i <= hi ? old(xs)[i]! : old(xs)[xs.length - 1 - i]!)));
+    decreases(hi - lo + 1);
+    const held = xs[lo]!;
+    xs[lo] = xs[hi]!;
+    xs[hi] = held;
+    lo++;
+    hi--;
+  }
+};
+
+/**
+ * Integers from `end - 1` down to `start`.
+ * @example rangeRight(2, 6)
+ */
+export const rangeRight = (start: int, end: int): int[] => {
+  total();
+  fresh();
+  requires(end - start <= 4_294_967_295);
+  ensures((r) => r.length === Math.max(end - start, 0));
+  ensures((r) => forall(0, r.length, (i) => r[i]! === end - 1 - i));
+  const out = range(start, end);
+  reverse(out);
+  return out;
+};
+
+/**
+ * A new array with the items at the given positions, in that order.
+ * @example at([4, 7, 9], [2, 0])
+ */
+export const at = (xs: readonly int[], positions: readonly int[]): int[] => {
+  total();
+  fresh();
+  requires(forall(0, positions.length, (i) => 0 <= positions[i]! && positions[i]! < xs.length));
+  ensures((r) => r.length === positions.length);
+  ensures((r) => forall(0, r.length, (i) => r[i]! === xs[positions[i]!]!));
+  return positions.map((p) => xs[p]!);
+};
+
+/**
+ * Replaces everything in `xs` with the items of `next`, changing the array itself.
+ * @example const xs = [4, 7, 9]; replaceAll(xs, [1, 2]); xs
+ */
+export const replaceAll = (xs: int[], next: readonly int[]): void => {
+  total();
+  modifies(xs);
+  ensures(() => xs.length === next.length);
+  ensures(() => forall(0, xs.length, (i) => xs[i]! === next[i]!));
+  while (xs.length > next.length) {
+    decreases(xs.length);
+    xs.pop();
+  }
+  for (let i = 0; i < xs.length; i++) {
+    invariant(0 <= i && i <= xs.length && xs.length <= next.length);
+    invariant(forall(0, i, (k) => xs[k]! === next[k]!));
+    decreases(xs.length - i);
+    xs[i] = next[i]!;
+  }
+  while (xs.length < next.length) {
+    invariant(xs.length <= next.length);
+    invariant(forall(0, xs.length, (k) => xs[k]! === next[k]!));
+    decreases(next.length - xs.length);
+    xs.push(next[xs.length]!);
+  }
+};
+
+/**
+ * Removes the items equal to `value`, changing the array itself.
+ * @example const xs = [5, 8, 5, 2]; pull(xs, 5); xs
+ */
+export const pull = (xs: int[], value: int): void => {
+  total();
+  modifies(xs);
+  ensures(() => xs.length === old(xs).length - countTo(old(xs), value, old(xs).length));
+  ensures(() => forall(0, xs.length, (i) => xs[i]! !== value && exists(0, old(xs).length, (k) => old(xs)[k]! === xs[i]!)));
+  ensures(() => forall(0, old(xs).length, (k) => old(xs)[k]! === value || exists(0, xs.length, (i) => xs[i]! === old(xs)[k]!)));
+  replaceAll(xs, without(xs, value));
+};
+
+/**
+ * Removes the items that are in `values`, changing the array itself.
+ * @example const xs = [5, 8, 5, 2]; pullAll(xs, [5, 2]); xs
+ */
+export const pullAll = (xs: int[], values: readonly int[]): void => {
+  total();
+  modifies(xs);
+  ensures(() => xs.length <= old(xs).length);
+  ensures(() => forall(0, xs.length, (i) => exists(0, old(xs).length, (k) => old(xs)[k]! === xs[i]!)));
+  ensures(() => forall(0, xs.length, (i) => forall(0, values.length, (k) => values[k]! !== xs[i]!)));
+  ensures(() => forall(0, old(xs).length, (k) => exists(0, values.length, (j) => values[j]! === old(xs)[k]!) || exists(0, xs.length, (i) => xs[i]! === old(xs)[k]!)));
+  replaceAll(xs, difference(xs, values));
+};
+
+/**
+ * Removes the item at `position` and returns it, changing the array itself.
+ * @example removeAt([4, 7, 9], 1)
+ */
+export const removeAt = (xs: int[], position: int): int => {
+  total();
+  modifies(xs);
+  requires(0 <= position && position < xs.length);
+  ensures((r) => r === old(xs)[position]!);
+  ensures(() => xs.length === old(xs).length - 1);
+  ensures(() => forall(0, position, (i) => xs[i]! === old(xs)[i]!));
+  ensures(() => forall(position, xs.length, (i) => xs[i]! === old(xs)[i + 1]!));
+  const removed = xs[position]!;
+  for (let i = position; i < xs.length - 1; i++) {
+    invariant(position <= i && i < xs.length && xs.length === old(xs).length);
+    invariant(forall(0, position, (k) => xs[k]! === old(xs)[k]!));
+    invariant(forall(position, i, (k) => xs[k]! === old(xs)[k + 1]!));
+    invariant(forall(i, xs.length, (k) => xs[k]! === old(xs)[k]!));
+    decreases(xs.length - i);
+    xs[i] = xs[i + 1]!;
+  }
+  xs.pop();
+  return removed;
 };

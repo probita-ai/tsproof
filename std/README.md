@@ -359,6 +359,7 @@ unique([5, 8, 5, 2]); // [5,8,2]
 ```
 
 Proved about the result `r`:
+- `r.length <= xs.length`
 - `forall(0, r.length, (j) => forall(0, j, (i) => r[i] !== r[j]))`
 - `forall(0, r.length, (i) => exists(0, xs.length, (k) => xs[k] === r[i]))`
 - `forall(0, xs.length, (k) => exists(0, r.length, (i) => r[i] === xs[k]))`
@@ -390,6 +391,261 @@ Proved about the array afterwards:
 - `xs.length === old(xs).length`
 - `xs[i] === old(xs)[j] && xs[j] === old(xs)[i]`
 - `forall(0, xs.length, (k) => k === i || k === j || xs[k] === old(xs)[k])`
+
+### `tail(xs: readonly int[]): int[]`
+
+A new array with everything but the first item. Empty if there is nothing left.
+
+```ts
+tail([4, 7, 9]); // [7,9]
+```
+
+Proved about the result `r`:
+- `r.length === Math.max(xs.length - 1, 0)`
+- `forall(0, r.length, (i) => r[i] === xs[i + 1])`
+
+### `initial(xs: readonly int[]): int[]`
+
+A new array with everything but the last item. Empty if there is nothing left.
+
+```ts
+initial([4, 7, 9]); // [4,7]
+```
+
+Proved about the result `r`:
+- `r.length === Math.max(xs.length - 1, 0)`
+- `forall(0, r.length, (i) => r[i] === xs[i])`
+
+### `takeRight(xs: readonly int[], n: int): int[]`
+
+A new array with the last `n` items, or all of them if there are fewer.
+
+```ts
+takeRight([4, 7, 9], 2); // [7,9]
+```
+
+Requires:
+- `n >= 0`
+
+Proved about the result `r`:
+- `r.length === Math.min(n, xs.length)`
+- `forall(0, r.length, (i) => r[i] === xs[xs.length - r.length + i])`
+
+### `dropRight(xs: readonly int[], n: int): int[]`
+
+A new array without the last `n` items.
+
+```ts
+dropRight([4, 7, 9], 2); // [4]
+```
+
+Requires:
+- `n >= 0`
+
+Proved about the result `r`:
+- `r.length === Math.max(xs.length - n, 0)`
+- `forall(0, r.length, (i) => r[i] === xs[i])`
+
+### `without(xs: readonly int[], value: int): int[]`
+
+A new array without the items equal to `value`.
+
+```ts
+without([5, 8, 5, 2], 5); // [8,2]
+```
+
+Proved about the result `r`:
+- `r.length === xs.length - countTo(xs, value, xs.length)`
+- `forall(0, r.length, (i) => r[i] !== value && exists(0, xs.length, (k) => xs[k] === r[i]))`
+- `forall(0, xs.length, (k) => xs[k] === value || exists(0, r.length, (i) => r[i] === xs[k]))`
+
+### `compact(xs: readonly int[]): int[]`
+
+A new array without the zeros.
+
+```ts
+compact([0, 4, 0, 7]); // [4,7]
+```
+
+Proved about the result `r`:
+- `r.length === xs.length - countTo(xs, 0, xs.length)`
+- `forall(0, r.length, (i) => r[i] !== 0 && exists(0, xs.length, (k) => xs[k] === r[i]))`
+- `forall(0, xs.length, (k) => xs[k] === 0 || exists(0, r.length, (i) => r[i] === xs[k]))`
+
+### `difference(xs: readonly int[], ys: readonly int[]): int[]`
+
+A new array with the items of `xs` that are not in `ys`.
+
+```ts
+difference([1, 2, 3, 2], [2]); // [1,3]
+```
+
+Proved about the result `r`:
+- `r.length <= xs.length`
+- `forall(0, r.length, (i) => exists(0, xs.length, (k) => xs[k] === r[i]))`
+- `forall(0, r.length, (i) => forall(0, ys.length, (k) => ys[k] !== r[i]))`
+- `forall(0, xs.length, (k) => exists(0, ys.length, (j) => ys[j] === xs[k]) || exists(0, r.length, (i) => r[i] === xs[k]))`
+
+### `intersection(xs: readonly int[], ys: readonly int[]): int[]`
+
+A new array with each value that is in both `xs` and `ys`, once.
+
+```ts
+intersection([2, 1, 2], [2, 3]); // [2]
+```
+
+Proved about the result `r`:
+- `forall(0, r.length, (j) => forall(0, j, (i) => r[i] !== r[j]))`
+- `forall(0, r.length, (i) => exists(0, xs.length, (k) => xs[k] === r[i]))`
+- `forall(0, r.length, (i) => exists(0, ys.length, (k) => ys[k] === r[i]))`
+- `forall(0, xs.length, (k) => forall(0, ys.length, (j) => implies(xs[k] === ys[j], exists(0, r.length, (i) => r[i] === xs[k]))))`
+
+### `union(xs: readonly int[], ys: readonly int[]): int[]`
+
+A new array with each value that is in `xs`, in `ys` or in both, once.
+
+```ts
+union([2, 1], [2, 3]); // [2,1,3]
+```
+
+Requires:
+- `xs.length + ys.length <= 4_294_967_295`
+
+Proved about the result `r`:
+- `forall(0, r.length, (j) => forall(0, j, (i) => r[i] !== r[j]))`
+- `forall(0, r.length, (i) => exists(0, xs.length, (k) => xs[k] === r[i]) || exists(0, ys.length, (k) => ys[k] === r[i]))`
+- `forall(0, xs.length, (k) => exists(0, r.length, (i) => r[i] === xs[k]))`
+- `forall(0, ys.length, (k) => exists(0, r.length, (i) => r[i] === ys[k]))`
+
+### `xor(xs: readonly int[], ys: readonly int[]): int[]`
+
+A new array with each value that is in only one of `xs` and `ys`, once.
+
+```ts
+xor([2, 1], [2, 3]); // [1,3]
+```
+
+Requires:
+- `xs.length + ys.length <= 4_294_967_295`
+
+Proved about the result `r`:
+- `forall(0, r.length, (j) => forall(0, j, (i) => r[i] !== r[j]))`
+- `forall(0, r.length, (i) => exists(0, xs.length, (k) => xs[k] === r[i]) !== exists(0, ys.length, (k) => ys[k] === r[i]))`
+- `forall(0, xs.length, (k) => exists(0, ys.length, (j) => ys[j] === xs[k]) || exists(0, r.length, (i) => r[i] === xs[k]))`
+- `forall(0, ys.length, (k) => exists(0, xs.length, (j) => xs[j] === ys[k]) || exists(0, r.length, (i) => r[i] === ys[k]))`
+
+### `range(start: int, end: int): int[]`
+
+Integers from `start` up to but not including `end`.
+
+```ts
+range(2, 6); // [2,3,4,5]
+```
+
+Requires:
+- `end - start <= 4_294_967_295`
+
+Proved about the result `r`:
+- `r.length === Math.max(end - start, 0)`
+- `forall(0, r.length, (i) => r[i] === start + i)`
+
+### `reverse(xs: int[]): void`
+
+Puts the items in the opposite order, changing the array itself.
+
+```ts
+const xs = [4, 7, 9]; reverse(xs); xs; // [9,7,4]
+```
+
+Proved about the array afterwards:
+- `xs.length === old(xs).length`
+- `forall(0, xs.length, (i) => xs[i] === old(xs)[xs.length - 1 - i])`
+
+### `rangeRight(start: int, end: int): int[]`
+
+Integers from `end - 1` down to `start`.
+
+```ts
+rangeRight(2, 6); // [5,4,3,2]
+```
+
+Requires:
+- `end - start <= 4_294_967_295`
+
+Proved about the result `r`:
+- `r.length === Math.max(end - start, 0)`
+- `forall(0, r.length, (i) => r[i] === end - 1 - i)`
+
+### `at(xs: readonly int[], positions: readonly int[]): int[]`
+
+A new array with the items at the given positions, in that order.
+
+```ts
+at([4, 7, 9], [2, 0]); // [9,4]
+```
+
+Requires:
+- `forall(0, positions.length, (i) => 0 <= positions[i] && positions[i] < xs.length)`
+
+Proved about the result `r`:
+- `r.length === positions.length`
+- `forall(0, r.length, (i) => r[i] === xs[positions[i]])`
+
+### `replaceAll(xs: int[], next: readonly int[]): void`
+
+Replaces everything in `xs` with the items of `next`, changing the array itself.
+
+```ts
+const xs = [4, 7, 9]; replaceAll(xs, [1, 2]); xs; // [1,2]
+```
+
+Proved about the array afterwards:
+- `xs.length === next.length`
+- `forall(0, xs.length, (i) => xs[i] === next[i])`
+
+### `pull(xs: int[], value: int): void`
+
+Removes the items equal to `value`, changing the array itself.
+
+```ts
+const xs = [5, 8, 5, 2]; pull(xs, 5); xs; // [8,2]
+```
+
+Proved about the array afterwards:
+- `xs.length === old(xs).length - countTo(old(xs), value, old(xs).length)`
+- `forall(0, xs.length, (i) => xs[i] !== value && exists(0, old(xs).length, (k) => old(xs)[k] === xs[i]))`
+- `forall(0, old(xs).length, (k) => old(xs)[k] === value || exists(0, xs.length, (i) => xs[i] === old(xs)[k]))`
+
+### `pullAll(xs: int[], values: readonly int[]): void`
+
+Removes the items that are in `values`, changing the array itself.
+
+```ts
+const xs = [5, 8, 5, 2]; pullAll(xs, [5, 2]); xs; // [8]
+```
+
+Proved about the array afterwards:
+- `xs.length <= old(xs).length`
+- `forall(0, xs.length, (i) => exists(0, old(xs).length, (k) => old(xs)[k] === xs[i]))`
+- `forall(0, xs.length, (i) => forall(0, values.length, (k) => values[k] !== xs[i]))`
+- `forall(0, old(xs).length, (k) => exists(0, values.length, (j) => values[j] === old(xs)[k]) || exists(0, xs.length, (i) => xs[i] === old(xs)[k]))`
+
+### `removeAt(xs: int[], position: int): int`
+
+Removes the item at `position` and returns it, changing the array itself.
+
+```ts
+removeAt([4, 7, 9], 1); // 7
+```
+
+Requires:
+- `0 <= position && position < xs.length`
+
+Proved about the result `r`:
+- `r === old(xs)[position]`
+- `xs.length === old(xs).length - 1`
+- `forall(0, position, (i) => xs[i] === old(xs)[i])`
+- `forall(position, xs.length, (i) => xs[i] === old(xs)[i + 1])`
 
 ## Sorted arrays
 
@@ -454,9 +710,55 @@ Proved about the result `r`:
 - `implies(r >= 0, xs[r] === target && forall(0, r, (i) => xs[i] !== target))`
 - `implies(r === -1, forall(0, xs.length, (i) => xs[i] !== target))`
 
+### `sortedLastIndexOf(xs: readonly int[], target: int): int`
+
+Position of the last item equal to `target` in a sorted array, or -1. Uses binary search.
+
+```ts
+sortedLastIndexOf([10, 20, 20, 30], 20); // 2
+```
+
+Requires:
+- `forall(0, xs.length, (j) => forall(0, j, (i) => xs[i] <= xs[j]))`
+
+Proved about the result `r`:
+- `-1 <= r && r < xs.length`
+- `implies(r >= 0, xs[r] === target && forall(r + 1, xs.length, (i) => xs[i] !== target))`
+- `implies(r === -1, forall(0, xs.length, (i) => xs[i] !== target))`
+
+### `sortedUnique(xs: readonly int[]): int[]`
+
+A new array with each value of a sorted array once. Looks at each item only once, unlike `unique`.
+
+```ts
+sortedUnique([1, 1, 2, 5, 5]); // [1,2,5]
+```
+
+Requires:
+- `forall(0, xs.length, (j) => forall(0, j, (i) => xs[i] <= xs[j]))`
+
+Proved about the result `r`:
+- `forall(0, r.length, (j) => forall(0, j, (i) => r[i] < r[j]))`
+- `forall(0, r.length, (i) => exists(0, xs.length, (k) => xs[k] === r[i]))`
+- `forall(0, xs.length, (k) => exists(0, r.length, (i) => r[i] === xs[k]))`
+
 ## Strings
 
 `import { … } from "tsproof/std/string"`
+
+### `repeat(s: string, n: int): string`
+
+`s` written `n` times in a row.
+
+```ts
+repeat("ab", 3); // "ababab"
+```
+
+Requires:
+- `n >= 0`
+
+Proved about the result `r`:
+- `r === repeatTo(s, n)`
 
 ### `removePrefix(s: string, prefix: string): string`
 
@@ -521,6 +823,83 @@ Proved about the result `r`:
 - `s.startsWith(r)`
 - `r.length === Math.min(s.length, max)`
 
+### `padStart(s: string, length: int, fill: string): string`
+
+`s` with `fill` added at the start until it is `length` long. `fill` must be one UTF-16 unit.
+
+```ts
+padStart("42", 5, "0"); // "00042"
+```
+
+Requires:
+- `fill.length === 1`
+
+Proved about the result `r`:
+- `r.length === Math.max(s.length, length)`
+- `r === repeatTo(fill, length - s.length) + s`
+
+### `padEnd(s: string, length: int, fill: string): string`
+
+`s` with `fill` added at the end until it is `length` long. `fill` must be one UTF-16 unit.
+
+```ts
+padEnd("42", 5, "."); // "42..."
+```
+
+Requires:
+- `fill.length === 1`
+
+Proved about the result `r`:
+- `r.length === Math.max(s.length, length)`
+- `r === s + repeatTo(fill, length - s.length)`
+
+### `trimStart(s: string, unit: string): string`
+
+`s` without any `unit` at the start. `unit` must be one UTF-16 unit.
+
+```ts
+trimStart("007", "0"); // "7"
+```
+
+Requires:
+- `unit.length === 1`
+
+Proved about the result `r`:
+- `s.endsWith(r)`
+- `r.charAt(0) !== unit`
+- `forall(0, s.length - r.length, (i) => s.charAt(i) === unit)`
+
+### `trimEnd(s: string, unit: string): string`
+
+`s` without any `unit` at the end. `unit` must be one UTF-16 unit.
+
+```ts
+trimEnd("1.500", "0"); // "1.5"
+```
+
+Requires:
+- `unit.length === 1`
+
+Proved about the result `r`:
+- `s.startsWith(r)`
+- `r.charAt(r.length - 1) !== unit`
+- `forall(r.length, s.length, (i) => s.charAt(i) === unit)`
+
+### `pad(s: string, length: int, fill: string): string`
+
+`s` with `fill` added on both sides until it is `length` long. If the sides differ, the end gets one more.
+
+```ts
+pad("42", 5, "*"); // "*42**"
+```
+
+Requires:
+- `fill.length === 1`
+
+Proved about the result `r`:
+- `r.length === Math.max(s.length, length)`
+- `r === (length <= s.length ? s : repeatTo(fill, Math.floor((length - s.length) / 2)) + s + repeatTo(fill, length - s.length - Math.floor((length - s.length) / 2)))`
+
 ## For contracts only
 
 These define what totals and counts mean. Calling them in running code throws an error.
@@ -536,3 +915,9 @@ Defined as `n <= 0 ? 0 : sumTo(xs, n - 1) + xs[n - 1]`.
 How many of the first `n` items equal `target`.
 
 Defined as `n <= 0 ? 0 : countTo(xs, target, n - 1) + (xs[n - 1] === target ? 1 : 0)`.
+
+### `repeatTo(s: string, n: int): string`
+
+`s` written `n` times in a row.
+
+Defined as `n <= 0 ? "" : repeatTo(s, n - 1) + s`.
