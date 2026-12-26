@@ -11,6 +11,7 @@ export {
 export {
   clamp, inRange, isEven, isOdd, midpoint, sign, wrap,
 } from "./int.ts";
+export { chunk, column, flatten, sizeTo, unzip, zip, zipWith } from "./nested.ts";
 export {
   isSorted, sortedIndex, sortedIndexOf, sortedLastIndex, sortedLastIndexOf, sortedUnique,
 } from "./sorted.ts";

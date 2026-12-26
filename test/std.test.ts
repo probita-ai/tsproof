@@ -104,6 +104,14 @@ test("shipped code agrees with plain JavaScript on random input", () => {
     eq(std.uniqueBy(xs, abs), kept, "uniqueBy");
     eq(std.uniqueWith(xs, alike), kept, "uniqueWith");
     eq(std.sortedIndexBy(byAbs, t, abs), byAbs.filter((x) => abs(x) < abs(t)).length, "sortedIndexBy");
+    const rows = Array.from({ length: random(0, 4) }, () => Array.from({ length: random(0, 3) }, () => random(-6, 6)));
+    eq(std.chunk(xs, size), Array.from({ length: Math.ceil(xs.length / size) }, (_, k) => xs.slice(k * size, (k + 1) * size)), "chunk");
+    const pairs = xs.slice(0, ys.length).map((x, k) => [x, ys[k]]);
+    eq(std.zip(xs, ys), pairs, "zip");
+    eq(std.zipWith(xs, ys, (x, y) => Math.max(x, y)), pairs.map((p) => Math.max(...(p as number[]))), "zipWith");
+    eq(std.unzip(std.zip(xs, ys), 2), [xs.slice(0, pairs.length), ys.slice(0, pairs.length)], "unzip");
+    eq(std.column(std.zip(xs, ys), 1), ys.slice(0, pairs.length), "column");
+    eq(std.flatten(rows), rows.flat(), "flatten");
     const missing = Math.max(size - s.length, 0);
     same(std.pad(s, size, "="), "=".repeat(Math.floor(missing / 2)) + s + "=".repeat(Math.ceil(missing / 2)), "pad");
     same(std.trimStart(s, "a"), s.replace(/^a+/, ""), "trimStart");
@@ -148,7 +156,7 @@ export const unsorted = (xs: int[]): int => { total(); return sortedIndexOf(xs, 
 test("every group can be imported on its own, with its contracts", async () => {
   const groups = Object.keys(JSON.parse(fs.readFileSync(path.join(root, "package.json"), "utf8")).exports).flatMap((k) => /^\.\/std\/(\w+)$/.exec(k)?.[1] ?? []);
   assert.deepEqual(groups.sort(), fs.readdirSync(path.join(root, "std")).filter((f) => f.endsWith(".ts") && f !== "index.ts").map((f) => path.basename(f, ".ts")).sort());
-  const calls: Record<string, string> = { callback: "countIf([n], (x) => x > 0)", array: "count([n], 0)", int: "clamp(n, 0, 5)", sorted: "sortedIndex([1], n)", string: 'truncate("contract", 5).length' };
+  const calls: Record<string, string> = { nested: "chunk([n], 1).length", callback: "countIf([n], (x) => x > 0)", array: "count([n], 0)", int: "clamp(n, 0, 5)", sorted: "sortedIndex([1], n)", string: 'truncate("contract", 5).length' };
   for (const g of groups) {
     const r = await check(`import { ${/^\w+/.exec(calls[g]!)![0]} } from "tsproof/std/${g}";
 export const f = (n: int): int => { total(); ensures((r) => r >= 0 && r <= 5); return ${calls[g]}; };`);

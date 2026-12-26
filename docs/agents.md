@@ -149,4 +149,21 @@ export const clear = (xs: int[]): void => {
 
 Say what stays the same as well as what changes: callers know nothing about a changed array beyond the `ensures`. Mark a function `fresh()` when it returns a new array or object, so that callers may change the result.
 
+## Arrays of objects and arrays
+
+Items that are objects or arrays can be read, added and replaced, but not changed in place:
+
+```ts
+export const discount = (items: { price: int; name: string }[], i: int): void => {
+  total();
+  modifies(items);
+  requires(0 <= i && i < items.length && items[i]!.price > 0);
+  ensures(() => items.length === old(items).length);
+  ensures(() => items[i]!.price === old(items)[i]!.price - 1);
+  items[i] = { ...items[i]!, price: items[i]!.price - 1 };
+};
+```
+
+What you put in an array must be new or unchangeable. `items.push(item)` is refused if `item` was made in this function and could change later; `items.push({ ...item })` works. A `fresh()` array is new, but objects in it may be shared.
+
 The JSON format is described in [json.md](json.md).

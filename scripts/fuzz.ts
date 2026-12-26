@@ -14,12 +14,12 @@ import { parseArgs } from "node:util";
 import { type FunctionReport, verify } from "../dist/api.js";
 
 type Value = number | boolean | string | undefined | Value[] | { [k: string]: Value };
-type Kind = "int" | "bool" | "number" | "string" | "ints" | "point" | "maybe";
+type Kind = "int" | "bool" | "number" | "string" | "ints" | "point" | "maybe" | "points";
 /** The same piece of code, for tsproof and for the real run. */
 interface Code { ts: string; js: string }
 interface Variable { name: string; kind: Kind; param?: boolean; writable?: boolean; literal?: boolean }
 
-const TYPES: Record<Kind, string> = { int: "int", bool: "boolean", number: "number", string: "string", ints: "int[]", point: "Point", maybe: "Point | undefined" };
+const TYPES: Record<Kind, string> = { int: "int", bool: "boolean", number: "number", string: "string", ints: "int[]", point: "Point", maybe: "Point | undefined", points: "Point[]" };
 const HEAD = `import { ensures, fresh, type int, invariant, decreases, modifies, old, requires, total } from "tsproof";
 interface Point { x: int; y: int }`;
 
@@ -27,8 +27,8 @@ class Trap extends Error {}
 const trap = (why: string): never => { throw new Trap(why); };
 const RUNTIME = {
   $int: (n: number): number => (Number.isSafeInteger(n) ? n : trap("overflow")),
-  $at: (xs: number[], i: number): number => (i >= 0 && i < xs.length ? xs[i]! : trap("bounds")),
-  $put: (xs: number[], i: number, v: number): void => { if (i < 0 || i >= xs.length) trap("bounds"); xs[i] = v; },
+  $at: <T>(xs: T[], i: number): T => (i >= 0 && i < xs.length ? xs[i]! : trap("bounds")),
+  $put: <T>(xs: T[], i: number, v: T): void => { if (i < 0 || i >= xs.length) trap("bounds"); xs[i] = v; },
   $by: (n: number): number => (n === 0 ? trap("divisor") : n),
   $some: <T>(v: T | undefined): T => (v === undefined ? trap("type") : v),
 };
@@ -63,6 +63,7 @@ class Writer {
       case "number": return this.pick([0, -0, 0.1, 0.5, -1.5, 3, 1e308, -1e308, 5e-324, NaN, Infinity, -Infinity]);
       case "string": return this.pick(["", "a", "ab", "ba", "aab", "é", "\ud83d\ude00", "\"\\"]);
       case "ints": return Array.from({ length: this.int(0, 4) }, () => this.literal("int"));
+      case "points": return Array.from({ length: this.int(0, 3) }, () => this.literal("point"));
       case "point": return { x: this.literal("int"), y: this.literal("int") };
       case "maybe": return this.chance(0.4) ? undefined : this.literal("point");
     }
@@ -80,6 +81,12 @@ class Writer {
       for (const v of this.has("ints")) choices.push(() => ({ ts: `${v.name}.length`, js: `${v.name}.length` }));
       for (const v of this.has("string")) choices.push(() => ({ ts: `${v.name}.length`, js: `${v.name}.length` }));
       for (const v of this.has("point")) choices.push(() => { const f = this.pick(["x", "y"]); return { ts: `${v.name}.${f}`, js: `${v.name}.${f}` }; });
+      for (const v of this.has("points")) {
+        const f = this.pick(["x", "y"]);
+        choices.push(() => ({ ts: `${v.name}.length`, js: `${v.name}.length` }));
+        choices.push(() => { const i = this.index(v.name, 0); return { ts: `${v.name}[${i.ts}]!.${f}`, js: `$at(${v.name}, ${i.js}).${f}` }; });
+        choices.push(() => { const t = `(${v.name}.find((p) => p.${f} > a)?.y ?? 0)`; return { ts: t, js: t }; });
+      }
       for (const v of this.has("maybe")) {
         choices.push(() => { const f = this.pick(["x", "y"]); const d = sub("int"); return { ts: `(${v.name}?.${f} ?? ${d.ts})`, js: `(${v.name}?.${f} ?? ${d.js})` }; });
         choices.push(() => ({ ts: `${v.name}!.x`, js: `$some(${v.name}).x` }));
@@ -153,7 +160,7 @@ class Writer {
   /** Something of this kind that is not a plain literal. Every function has an int parameter `a`. */
   private fallback(kind: Kind): Code {
     const c = source(this.literal(kind));
-    if (kind === "ints" || kind === "point" || kind === "maybe") return { ts: `(${c})`, js: `(${c})` };
+    if (kind === "ints" || kind === "point" || kind === "maybe" || kind === "points") return { ts: `(${c})`, js: `(${c})` };
     const d = source(this.literal(kind));
     return { ts: `(a > 0 ? ${c} : ${d})`, js: `(a > 0 ? ${c} : ${d})` };
   }
@@ -169,8 +176,8 @@ class Writer {
 
   statement(depth: number, ret: Kind): Code {
     const declare = (): Code => {
-      const kind = this.pick<Kind>(["int", "int", "int", "bool", "string", "number", "ints", "point"]);
-      const made = kind === "ints" || kind === "point";
+      const kind = this.pick<Kind>(["int", "int", "int", "bool", "string", "number", "ints", "point", "points"]);
+      const made = kind === "ints" || kind === "point" || kind === "points";
       const v = made ? { ts: source(this.literal(kind)), js: "" } : this.expr(kind, 2);
       if (made) v.js = v.ts;
       const name = this.name();
@@ -185,9 +192,19 @@ class Writer {
       choices.push(() => { const i = this.index(v.name, 1), e = this.expr("int", 1); return { ts: `${v.name}[${i.ts}] = ${e.ts};`, js: `$put(${v.name}, ${i.js}, ${e.js});` }; });
       if (!v.param && !this.inLoop) choices.push(() => { const e = this.expr("int", 1); return { ts: `${v.name}.push(${e.ts});`, js: `${v.name}.push(${e.js});` }; });
     }
+    for (const v of writable("points")) {
+      const item = (): Code => { const x = this.expr("int", 1), y = this.expr("int", 0); return { ts: `{ x: ${x.ts}, y: ${y.ts} }`, js: `{ x: ${x.js}, y: ${y.js} }` }; };
+      choices.push(() => { const i = this.index(v.name, 0), e = item(); return { ts: `${v.name}[${i.ts}] = ${e.ts};`, js: `$put(${v.name}, ${i.js}, ${e.js});` }; });
+      if (!v.param && !this.inLoop) choices.push(() => { const e = item(); return { ts: `${v.name}.push(${e.ts});`, js: `${v.name}.push(${e.js});` }; });
+    }
+    for (const v of this.has("points")) choices.push(() => {
+      const name = this.name(), [m, t] = this.pick([["filter", "p.x > a"], ["map", "({ x: p.y, y: p.x })"], ["slice", ""]] as const), text = `${v.name}.${m}(${m === "slice" ? "1" : `(p) => ${t}`})`;
+      this.vars.push({ name, kind: "points", writable: true });
+      return { ts: `const ${name}: Point[] = ${text};`, js: `const ${name} = ${text};` };
+    });
     for (const v of writable("point")) choices.push(() => { const f = this.pick(["x", "y"]), e = this.expr("int", 1); return { ts: `${v.name}.${f} = ${e.ts};`, js: `${v.name}.${f} = ${e.js};` }; });
     // Another name for the same object: writes through either must show in both.
-    for (const v of [...writable("ints"), ...writable("point")]) if (!this.inLoop) choices.push(() => {
+    for (const v of [...writable("ints"), ...writable("point"), ...writable("points")]) if (!this.inLoop) choices.push(() => {
       const name = this.name();
       this.vars.push({ name, kind: v.kind, param: v.param, writable: true });
       return { ts: `const ${name} = ${v.name};`, js: `const ${name} = ${v.name};` };
@@ -251,7 +268,7 @@ const source = (v: Value): string => {
 
 /** A condition saying that `e` is exactly this value. */
 const equals = (e: string, kind: Kind, v: Value): string => {
-  if (Array.isArray(v)) return `(${[`${e}.length === ${v.length}`, ...v.map((x, i) => `${e}[${i}]! === ${source(x)}`)].join(" && ")})`;
+  if (Array.isArray(v)) return `(${[`${e}.length === ${v.length}`, ...v.map((x, i) => equals(`${e}[${i}]!`, kind === "points" ? "point" : "int", x))].join(" && ")})`;
   if (kind === "maybe") return v === undefined ? `(${e} === undefined)` : `(${e} !== undefined && ${equals(e, "point", v)})`;
   if (kind === "point") { const p = v as { x: number; y: number }; return `(${e}.x === ${source(p.x)} && ${e}.y === ${source(p.y)})`; }
   if (kind === "number") return Number.isNaN(v) ? `Number.isNaN(${e})` : v === 0 ? `(${e} === 0 && 1 / ${e} === ${Object.is(v, -0) ? "-Infinity" : "Infinity"})` : `(${e} === ${source(v)})`;
@@ -268,7 +285,7 @@ interface Case { name: string; line: string; what: "same" | "other" | "guess"; p
 const FEATURES = [
   / \+ /, / - /, / \* /, / % /, /Math\.floor/, /Math\.ceil/, /Math\.trunc/, /Math\.m(in|ax)/, / & /, / \| /, / \^ /, /~/, / << /, / >> /, / >>> /, / (<<|>>|>>>) [a-d]/, /[a-d] << \(\d/, /[a-d] >> \(\d/, /[a-d] >>> \(\d/, /[a-d] [&|^] \(-?\d/,
   /\.length\]!/, /\[\(-1\)\]!/, /\]!/, /\?\./, /!\.x/, /\.slice/, /\.slice\(\(-\d/, /\.(trim|trimStart|trimEnd)\(/, /\.replace/, /\.(pad|repeat)/, /\.slice\([^,]*, \(-\d/, /(v\d+) = \w+\.map.*\1\.length/, /\.charAt/, /includes|With/, / \? /, /&&|\|\|/, / (===|!==) /, / (<|<=|>|>=) /,
-  /switch \(a\).*case -?\d+: \{[^{}]*\} (case -?\d+|default): \{ if \([^{}]*return/, /default: .*case/, /entries/, /entries.*(break|continue)/, /\.every/, /\.some/, /\.findIndex/, /\.find\(/, /\.reduce/, /(v\d+) = \w+\.map.*\1[.[]/, /(v\d+) = \w+\.filter.*\1\[/, /(v\d+) = \w+\.filter.*\1\.length/, /\.push/, /\] = [^m]/, /\.[xy] = /, /const v\d+ = [a-dv]\d*;.*(\] = |\.[xy] = )/, /const \{/, /const \[v\d+ = /, /\+= /, /if \(.*return.*return/,
+  /switch \(a\).*case -?\d+: \{[^{}]*\} (case -?\d+|default): \{ if \([^{}]*return/, /default: .*case/, /\]!\.[xy]/, /\] = \{/, /push\(\{/, /Point\[\] = \w+\.(map|filter|slice)/, /find\(\(p\)/, /entries/, /entries.*(break|continue)/, /\.every/, /\.some/, /\.findIndex/, /\.find\(/, /\.reduce/, /(v\d+) = \w+\.map.*\1[.[]/, /(v\d+) = \w+\.filter.*\1\[/, /(v\d+) = \w+\.filter.*\1\.length/, /\.push/, /\] = [^m]/, /\.[xy] = /, /const v\d+ = [a-dv]\d*;.*(\] = |\.[xy] = )/, /const \{/, /const \[v\d+ = /, /\+= /, /if \(.*return.*return/,
 ];
 
 const generate = (rand: () => number, id: number): Case[] => {
@@ -278,8 +295,8 @@ const generate = (rand: () => number, id: number): Case[] => {
     w = new Writer(rand);
     params = [{ name: "a", kind: "int", param: true }];
     for (const name of ["b", "c", "d"].slice(0, w.int(1, 3))) {
-      const kind = w.pick<Kind>(["int", "bool", "number", "string", "ints", "ints", "point", "maybe"]);
-      params.push({ name, kind, param: true, writable: (kind === "ints" || kind === "point") && w.chance(0.5) });
+      const kind = w.pick<Kind>(["int", "bool", "number", "string", "ints", "ints", "point", "maybe", "points"]);
+      params.push({ name, kind, param: true, writable: (kind === "ints" || kind === "point" || kind === "points") && w.chance(0.5) });
     }
     w.vars = [...params];
     ret = w.pick<Kind>(["int", "int", "int", "bool", "string", "number"]);
@@ -313,13 +330,13 @@ const generate = (rand: () => number, id: number): Case[] => {
   }
   // A promise about the result, as an expression over the parameters and `r`.
   const g = new Writer(rand);
-  g.vars = [...params.filter((p) => !p.writable && p.kind !== "ints" && p.kind !== "maybe"), { name: "r", kind: ret }];
+  g.vars = [...params.filter((p) => !p.writable && p.kind !== "ints" && p.kind !== "maybe" && p.kind !== "points"), { name: "r", kind: ret }];
   const small = g.pick([`r === ${ret === "int" ? g.pick(["a", "0"]) : "r"}`, ""]);
   const promise = small || g.expr("bool", 1, true).ts;
   // Contract arithmetic is exact, so promises that calculate are left out: running them would round.
   const usable = !/[-+*/%]|Math|<<|>>|[&|^~](?![&|])/.test(promise.replace(/\(-/g, "("));
   if (usable) {
-    const limits = params.map((p) => (p.kind === "int" ? `requires(${p.name} >= -1000 && ${p.name} <= 1000);` : p.kind === "ints" ? `requires(${p.name}.length <= 4);` : "")).join(" ");
+    const limits = params.map((p) => (p.kind === "int" ? `requires(${p.name} >= -1000 && ${p.name} <= 1000);` : p.kind === "ints" || p.kind === "points" ? `requires(${p.name}.length <= 4);` : "")).join(" ");
     const judge = new Function(...params.map((p) => p.name), "r", `return ${promise.replace(/!(?=[.\s)])/g, "")};`) as (...a: Value[]) => boolean;
     out.push({ ...shared, name: `guess${id}`, what: "guess", line: line(`guess${id}`, `${limits} ensures((r) => ${promise});`), holds: (args, x) => judge(...args.map((v, i) => (params[i]!.writable ? x.after[i] : v)), x.result) });
   }

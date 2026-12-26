@@ -1005,6 +1005,95 @@ Proved about the result `r`:
 - `forall(0, r, (i) => key(xs[i]) < key(item))`
 - `forall(r, xs.length, (i) => key(xs[i]) >= key(item))`
 
+## Arrays of arrays
+
+`import { … } from "tsproof/std/nested"`
+
+### `chunk(xs: readonly int[], size: int): int[][]`
+
+Splits an array into parts of `size` items. The last part has what is left.
+
+```ts
+chunk([1, 2, 3, 4, 5], 2); // [[1,2],[3,4],[5]]
+```
+
+Requires:
+- `size > 0`
+
+Proved about the result `r`:
+- `xs.length <= r.length * size && (r.length === 0 || (r.length - 1) * size < xs.length)`
+- `forall(0, r.length, (i) => r[i].length === Math.min(size, xs.length - i * size))`
+- `forall(0, r.length, (i) => forall(0, r[i].length, (j) => r[i]![j] === xs[i * size + j]))`
+
+### `zip(xs: readonly int[], ys: readonly int[]): int[][]`
+
+Pairs up items at the same position. Stops at the end of the shorter array.
+
+```ts
+zip([1, 2, 3], [4, 5]); // [[1,4],[2,5]]
+```
+
+Proved about the result `r`:
+- `r.length === Math.min(xs.length, ys.length)`
+- `forall(0, r.length, (i) => r[i].length === 2 && r[i]![0] === xs[i] && r[i]![1] === ys[i])`
+
+### `zipWith(xs: readonly int[], ys: readonly int[], join: (x: int, y: int) => int): int[]`
+
+Like `zip`, but gives what `join` makes of each pair.
+
+```ts
+zipWith([1, 2, 3], [4, 5, 0], (x, y) => Math.max(x, y)); // [4,5,3]
+```
+
+Proved about the result `r`:
+- `r.length === Math.min(xs.length, ys.length)`
+- `forall(0, r.length, (i) => r[i] === join(xs[i], ys[i]))`
+
+### `column(rows: readonly (readonly int[])[], position: int): int[]`
+
+One column of a table: the item at `position` in each row.
+
+```ts
+column([[1, 4], [2, 5]], 1); // [4,5]
+```
+
+Requires:
+- `position >= 0 && forall(0, rows.length, (i) => position < rows[i].length)`
+
+Proved about the result `r`:
+- `r.length === rows.length`
+- `forall(0, r.length, (i) => r[i] === rows[i]![position])`
+
+### `unzip(rows: readonly (readonly int[])[], width: int): int[][]`
+
+Turns rows of `width` items into `width` columns. Undoes `zip` when `width` is 2.
+
+```ts
+unzip([[1, 4], [2, 5], [3, 6]], 2); // [[1,2,3],[4,5,6]]
+```
+
+Requires:
+- `0 <= width && width <= 4_294_967_295 && forall(0, rows.length, (i) => rows[i].length === width)`
+
+Proved about the result `r`:
+- `r.length === width`
+- `forall(0, r.length, (j) => r[j].length === rows.length && forall(0, rows.length, (i) => r[j]![i] === rows[i]![j]))`
+
+### `flatten(xss: readonly (readonly int[])[]): int[]`
+
+Joins arrays into one, in order.
+
+```ts
+flatten([[1, 2], [], [3]]); // [1,2,3]
+```
+
+Requires:
+- `forall(0, xss.length + 1, (n) => sizeTo(xss, n) <= 4_294_967_295)`
+
+Proved about the result `r`:
+- `r.length === sizeTo(xss, xss.length)`
+- `forall(0, xss.length, (i) => forall(0, xss[i].length, (j) => r[sizeTo(xss, i) + j] === xss[i]![j]))`
+
 ## Strings
 
 `import { … } from "tsproof/std/string"`
@@ -1190,6 +1279,12 @@ Defined as `n <= 0 ? 0 : countIfTo(xs, test, n - 1) + (test(xs[n - 1]) ? 1 : 0)`
 Sum of what `value` gives for the first `n` items.
 
 Defined as `n <= 0 ? 0 : sumByTo(xs, value, n - 1) + value(xs[n - 1])`.
+
+### `sizeTo(xss: readonly (readonly int[])[], n: int): int`
+
+How many items the first `n` arrays hold together.
+
+Defined as `n <= 0 ? 0 : sizeTo(xss, n - 1) + xss[n - 1].length`.
 
 ### `repeatTo(s: string, n: int): string`
 

@@ -23,6 +23,10 @@
       "types": "./dist/std/array.d.ts",
       "default": "./dist/std/array.js"
     },
+    "./std/nested": {
+      "types": "./dist/std/nested.d.ts",
+      "default": "./dist/std/nested.js"
+    },
     "./std/sorted": {
       "types": "./dist/std/sorted.d.ts",
       "default": "./dist/std/sorted.js"
