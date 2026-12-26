@@ -44,7 +44,7 @@ export const no_freshShared = (): { a: int[]; b: int[] } => { total(); fresh(); 
 export const no_freshHoldsParameter = (xs: int[]): { a: int[] } => { total(); fresh(); return { a: xs }; };
 export const no_choose = (c: boolean): int => { total(); const xs = [1], ys = [2]; const zs = c ? xs : ys; xs[0] = 3; return zs[0]!; };
 export const no_nested = (): int => { total(); const xs = [1, 2]; return xs.pop()! + xs.length; };
-export const no_store = (o: { a: int[] }, xs: int[]): void => { total(); modifies(o); o.a = xs; };
+export const ok_store = (o: { a: int[] }, xs: int[]): void => { total(); modifies(o); o.a = xs; };
 
 export const ok_fill = (n: int): int[] => { total(); fresh(); requires(n >= 0 && n < 100); ensures((r) => r.length === n && forall(0, n, (i) => r[i]! === 7)); return new Array<int>(n).fill(7); };
 export const bad_length_negative = (n: int): int[] => { total(); fresh(); requires(n < 100); return new Array<int>(n).fill(7); };

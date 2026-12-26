@@ -166,4 +166,6 @@ export const discount = (items: { price: int; name: string }[], i: int): void =>
 
 What you put in an array must be new or unchangeable. `items.push(item)` is refused if `item` was made in this function and could change later; `items.push({ ...item })` works. A `fresh()` array is new, but objects in it may be shared.
 
+The same goes for replacing an array or object in a field: `this.items = []` and `this.items = items.slice()` work, and `this.items = items` is refused if `items` could change later. After calling a function that may replace a field, you know only what its `ensures` says about that field.
+
 The JSON format is described in [json.md](json.md).

@@ -81,3 +81,32 @@ export const f = (ps: P[]): boolean => { total(); requires(ps.length === 1 && ps
   const g = fn(r, "f").goals.find((x) => x.status !== "proved")!;
   assert.match(g.counterexample!.find((v) => v.label === "ps")!.value, /^\[\{ x: 3, ys: \[-?\d+, -?\d+\] \}\]$/);
 });
+
+test("replacing an array or object held in a field", async () => assert.deepEqual(await mismatches(`
+interface Bag { items: int[]; inner: { n: int }; size: int }
+export const ok_replace = (b: Bag): void => { total(); modifies(b); ensures(() => b.items.length === 1 && b.items[0]! === 7 && b.size === old(b).size); b.items = [7]; };
+export const bad_ensures_replace = (b: Bag): void => { total(); modifies(b); ensures(() => b.items.length === old(b).items.length); b.items = []; };
+export const ok_object = (b: Bag): void => { total(); modifies(b); requires(b.inner.n < 5); ensures(() => b.inner.n === old(b).inner.n + 1); b.inner = { n: b.inner.n + 1 }; };
+export const ok_param = (b: Bag, xs: int[]): void => { total(); modifies(b); ensures(() => b.items.length === xs.length); b.items = xs; };
+export const no_shared = (b: Bag): void => { total(); modifies(b); const xs = [1]; b.items = xs; xs[0] = 2; };
+export const ok_pushAfter = (b: Bag): void => { total(); modifies(b); ensures(() => b.items.length === 2 && b.items[1]! === 4); b.items = [3]; b.items.push(4); };
+const reset = (b: Bag): void => { total(); modifies(b); ensures(() => b.size === 0); b.items = []; b.size = 0; };
+const viaReset = (b: Bag): void => { total(); modifies(b); ensures(() => b.size === 0); reset(b); };
+const onlySize = (b: Bag): void => { total(); modifies(b); ensures(() => b.size === 0); b.size = 0; };
+const put = (b: Bag, xs: int[]): void => { total(); modifies(b); ensures(() => b.items.length === xs.length); b.items = xs; };
+export const bad_ensures_callerForgets = (b: Bag): void => { total(); modifies(b); requires(b.items.length === 3); ensures(() => b.items.length === 3); reset(b); };
+export const bad_ensures_indirect = (b: Bag): void => { total(); modifies(b); requires(b.items.length === 3); ensures(() => b.items.length === 3); viaReset(b); };
+export const ok_callerKeeps = (b: Bag): void => { total(); modifies(b); requires(b.items.length === 3); ensures(() => b.items.length === 3 && b.size === 0); onlySize(b); };
+export const no_oldStillHeld = (): int => { total(); const xs = [1]; const b: Bag = { items: xs, inner: { n: 0 }, size: 1 }; reset(b); xs[0] = 2; return b.size; };
+export const ok_ownArray = (): int => { total(); ensures((r) => r === 0); const b: Bag = { items: [1], inner: { n: 0 }, size: 1 }; reset(b); return b.size; };
+export const no_putShared = (): int => { total(); const xs = [1]; const b: Bag = { items: [], inner: { n: 0 }, size: 1 }; put(b, xs); xs[0] = 2; return b.items.length; };
+export const ok_putCopy = (): int => { total(); ensures((r) => r === 1); const xs = [1]; const b: Bag = { items: [], inner: { n: 0 }, size: 1 }; put(b, xs.slice()); xs[0] = 2; return b.items.length; };
+export const ok_loop = (b: Bag, n: int): void => { total(); modifies(b); requires(n > 0); ensures(() => b.items.length === 1); for (let i = 0; i < n; i++) { invariant(i >= 0 && (i === 0 || b.items.length === 1)); decreases(n - i); b.items = [i]; } };
+export const bad_ensures_loop = (b: Bag, n: int): void => { total(); modifies(b); requires(b.items.length === 2); ensures(() => b.items.length === 2); for (let i = 0; i < n; i++) { decreases(n - i); b.items = [i]; } };
+export const no_loopShared = (n: int): int => { total(); const xs = [0]; const b: Bag = { items: xs, inner: { n: 0 }, size: 1 }; for (let i = 0; i < n; i++) { decreases(n - i); xs[0] = 1; b.items = [i]; } return b.size; };
+class Base { constructor(public xs: int[], public n: int) {} touch(): void { total(); modifies(this); ensures(() => this.n === 0); this.n = 0; } }
+class Child extends Base { touch(): void { total(); modifies(this); ensures(() => this.n === 0); this.n = 0; this.xs = []; } }
+export const bad_ensures_override = (b: Base): void => { total(); modifies(b); requires(b.xs.length === 3); ensures(() => b.xs.length === 3); b.touch(); };
+const outside = (b: Bag): void => { trusted(); total(); modifies(b); ensures(() => b.size === 0); b.size = 0; };
+export const bad_ensures_trusted = (b: Bag): void => { total(); modifies(b); requires(b.items.length === 3); ensures(() => b.items.length === 3); outside(b); };
+`), []));

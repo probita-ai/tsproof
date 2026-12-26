@@ -117,6 +117,39 @@ export class Generator {
     return new Map([...calls.keys()].map((f) => [f, new Set([...reached.get(f)!].filter((g) => reached.get(g)!.has(f)))]));
   }
 
+  private replacing?: Set<Fn>;
+  /** Whether calling this may put a different array or object into a field of something it changes. */
+  replaces(fn: Fn): boolean {
+    if (!this.replacing) {
+      const { checker, fns } = this.p, all = [...fns.values()], { TypeFlags: F } = ts, simple = F.StringLike | F.NumberLike | F.BigIntLike | F.BooleanLike | F.ESSymbolLike | F.Null | F.Undefined | F.Void | F.Never;
+      const plain = (t: ts.Type): boolean => (t.isUnion() ? t.types.every(plain) : !!(t.flags & simple));
+      const out = new Set(all.filter((f) => f.trusted && f.modifies.length));
+      const calls = new Map(all.map((f) => {
+        const to = new Set<Fn>();
+        const visit = (n: ts.Node): void => {
+          if (ts.isBinaryExpression(n) && n.operatorToken.kind === K.EqualsToken) {
+            let t: ts.Expression = n.left;
+            while (ts.isParenthesizedExpression(t) || ts.isNonNullExpression(t)) t = t.expression;
+            if (ts.isPropertyAccessExpression(t) && !plain(checker.getTypeAtLocation(t))) out.add(f);
+          }
+          const s = ts.isIdentifier(n) ? resolveSymbol(checker, n) : undefined, g = s && fns.get(s);
+          if (g) to.add(g);
+          ts.forEachChild(n, visit);
+        };
+        f.body.forEach(visit);
+        return [f, to] as const;
+      }));
+      // A call to a method may reach any method that overrides it.
+      for (const f of all) for (const base of f.overrides) calls.get(base)?.add(f);
+      for (let size = -1; size !== out.size;) {
+        size = out.size;
+        for (const [f, to] of calls) if (f.modifies.length && [...to].some((g) => out.has(g))) out.add(f);
+      }
+      this.replacing = out;
+    }
+    return this.replacing.has(fn);
+  }
+
   sameGroup(a: Fn, b: Fn): boolean { return this.recursive.get(a)!.has(b); }
 
   fresh(base: string): string { return `${base.replace(/[^A-Za-z0-9_]/g, "_")}!${counter++}`; }

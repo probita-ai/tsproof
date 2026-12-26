@@ -4,7 +4,6 @@ What tsproof can't do yet and is planned. Nothing here has a date. If one of the
 
 ## Language
 
-- [Allow replacing an array or object held in a field](https://github.com/probita-ai/tsproof/issues/14): For example `this.items = next`.
 - [Support generic functions](https://github.com/probita-ai/tsproof/issues/16): Prove a function once for every type.
 - [Let contracts describe when a function throws](https://github.com/probita-ai/tsproof/issues/18): Today every `throw` must be proved unreachable.
 - [Support Map and Set](https://github.com/probita-ai/tsproof/issues/20): Lookups, counting and removing duplicates.
@@ -22,6 +21,7 @@ What tsproof can't do yet and is planned. Nothing here has a date. If one of the
 [The full list of functions](https://github.com/probita-ai/tsproof/issues/49) shows which are done, which are planned and which are not.
 
 - [Prove that sorting keeps the original items](https://github.com/probita-ai/tsproof/issues/23): The sort example proves order and length only.
+- [Finish splitting and combining arrays](https://github.com/probita-ai/tsproof/issues/41): `flatMap`, and joining arrays nested more than one level.
 - [Add number functions](https://github.com/probita-ai/tsproof/issues/43): `mean`, and rounding to a number of decimals.
 - [Add copying, comparing and merging objects](https://github.com/probita-ai/tsproof/issues/48): For example `clone`, `isEqual` and `merge`.
 

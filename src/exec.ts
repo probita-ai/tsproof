@@ -165,7 +165,7 @@ export class Exec {
     const st = fork(entry);
     const from = this.out.obligations.length;
     try {
-      for (const p of fn.modifies) this.forget((this.entry.get(p) as { id: number }).id, undefined, st);
+      for (const p of fn.modifies) this.forget((this.entry.get(p) as { id: number }).id, undefined, st, fn.node, this.g.replaces(fn));
       const result = this.freshVal(fn.ret, "result", st);
       const goals = fn.ensures.map((e) => {
         const env = new Map(this.entry);
@@ -1200,10 +1200,12 @@ export class Exec {
     // An object given to the callee could end up inside an array that it changes or returns, and later change there unseen.
     const kept = (s: Sort): Sort[] => (s.k === "array" ? inside(s.elem) : s.k === "record" ? Object.values(s.fields).flatMap(kept) : s.k === "union" ? s.alts.flatMap(kept) : []);
     const inside = (s: Sort): Sort[] => (s.k === "array" ? [s, ...inside(s.elem)] : s.k === "record" ? [s, ...Object.values(s.fields).flatMap(inside)] : s.k === "union" ? s.alts.flatMap(inside) : []);
-    const slots = [...(callee.fresh ? kept(callee.ret) : []), ...targets.flatMap((i) => kept(callee.params[i]!.sort))].map(shapeOf);
+    const slots = [...(callee.fresh ? kept(callee.ret) : []), ...targets.flatMap((i) => { const s = callee.params[i]!.sort; return s.k === "record" && this.g.replaces(callee) ? Object.values(s.fields).flatMap(inside) : kept(s); })].map(shapeOf);
     if (slots.length) args.forEach((a, i) => {
+      // What this object held is forgotten below, after checking that nothing else refers to it.
+      if (targets.includes(i) && this.g.replaces(callee)) return;
       if ([...this.refsIn(a, st.heap)].some((id) => id < mark && slots.includes(shapeOf(this.sortOfVal(st.heap.get(id)!, st.heap))))) {
-        throw new Unsupported(given[i]!, `'${callee.name}' could keep this inside an array, where later changes to it would go unseen; pass a copy`);
+        throw new Unsupported(given[i]!, `'${callee.name}' could keep this inside an array or object, where later changes to it would go unseen; pass a copy`);
       }
     });
     const cs: State = { ...st, env, index: undefined, old: undefined, clause: true };
@@ -1214,7 +1216,7 @@ export class Exec {
     if (this.g.sameGroup(this.fn, callee) && (this.fn.total || this.fn.decreases)) this.terminates(callee, env, e, st);
 
     const before: Heap = new Map(st.heap);
-    for (const i of targets) this.forget((args[i] as { id: number }).id, undefined, st);
+    for (const i of targets) this.forget((args[i] as { id: number }).id, undefined, st, e, this.g.replaces(callee));
     let result = this.freshVal(callee.ret, callee.name.replace(/.*\./, ""), st);
     if (callee.fresh) result = this.identifyAll(result, st);
     else if (holdsAggregate(callee.ret) && args.some((a) => this.refsIn(a, st.heap).size)) {
@@ -1235,8 +1237,8 @@ export class Exec {
     return v.k === "ref" ? v : o;
   }
 
-  /** Replace changed contents with unknown ones. Parts that hold arrays or objects can never be reassigned. */
-  private forget(id: number, parts: Set<string> | undefined, st: State): void {
+  /** Replace changed contents with unknown ones. Fields that hold arrays or objects are kept unless they may have been replaced. */
+  private forget(id: number, parts: Set<string> | undefined, st: State, at: ts.Node, replaced: boolean): void {
     const now = st.heap.get(id)!;
     if (now.k === "array") {
       const next = this.freshVal({ k: "array", elem: now.elem }, "items", st) as ArrayVal;
@@ -1249,7 +1251,15 @@ export class Exec {
     }
     const fields = Object.entries(now.fields).map(([f, v]) => {
       const s = this.sortOfVal(v, st.heap);
-      if ((parts && !parts.has(f)) || holdsAggregate(s)) return [f, v] as const;
+      if ((parts && !parts.has(f)) || (holdsAggregate(s) && !replaced)) return [f, v] as const;
+      // Afterwards the field may or may not be what it was, so nothing else may be able to change the old one.
+      const inside = this.refsIn(v, st.heap);
+      if (inside.size) {
+        const others = new Set<number>();
+        for (const x of st.env.values()) if (x.k !== "ref" || x.id !== id) this.refsIn(x, new Map([...st.heap, [id, { k: "record", name: "", fields: {} } as RecordVal]]), others);
+        for (const [other, x] of st.heap) if (other !== id && !inside.has(other)) this.refsIn(x, st.heap, others);
+        if ([...inside].some((x) => others.has(x))) throw new Unsupported(at, `'${f}' may be replaced here while something else still refers to what it held; give the object a copy`);
+      }
       this.touch(id, f);
       return [f, this.freshVal(s, f, st)] as const;
     });
@@ -1647,7 +1657,9 @@ export class Exec {
         const mark = this.g.nextId;
         // An object or array written here takes the type of the item it replaces.
         const items = ts.isElementAccessExpression(target) ? this.view(this.eval(target.expression, st, CODE), st.heap) : undefined;
-        const want = local ? this.sortOfVal(local, st.heap) : items?.k === "array" ? items.elem : undefined;
+        const owner = ts.isPropertyAccessExpression(target) ? this.view(this.eval(target.expression, st, CODE), st.heap) : undefined;
+        const held = owner?.k === "record" && Object.hasOwn(owner.fields, (target as ts.PropertyAccessExpression).name.text) ? this.sortOfVal(owner.fields[(target as ts.PropertyAccessExpression).name.text]!, st.heap) : undefined;
+        const want = held && holdsAggregate(held) ? held : local ? this.sortOfVal(local, st.heap) : items?.k === "array" ? items.elem : undefined;
         const v = want ? this.evalAs(e.right, want, st, CODE) : this.eval(e.right, st, CODE);
         return this.assign(e.left, v, st, mark, e.right);
       }
@@ -1682,8 +1694,8 @@ export class Exec {
       if (now.k !== "record" || !Object.hasOwn(now.fields, f)) throw new Unsupported(t, `'${t.getText()}' cannot be assigned`);
       if (o.k !== "ref") throw new Unsupported(t, `'${t.expression.getText()}' ${owned}`);
       const s = this.sortOfVal(now.fields[f]!, st.heap);
-      if (holdsAggregate(s)) throw new Unsupported(t, "replacing an array or object inside another object is not supported; change its contents instead");
       const x = this.coerce(v, s, t, st, CODE);
+      if (holdsAggregate(s) && [...this.refsIn(x, st.heap)].some((id) => id < mark)) throw new Unsupported(from ?? t, "this could still be changed under its other name; put a copy in, such as { ...item } or items.slice()");
       st.heap.set(o.id, { ...now, fields: { ...now.fields, [f]: x } });
       this.touch(o.id, f);
       return;
@@ -1825,7 +1837,7 @@ export class Exec {
       if (this.refsIn(v, st.heap).size) throw new Unsupported(s, `'${sym.name}' would point to a different changeable array or object on each pass; change its contents instead`);
       head.env.set(sym, this.freshVal(this.sortOfVal(v, st.heap), sym.name, head));
     }
-    for (const [id, parts] of writes) this.forget(id, parts, head);
+    for (const [id, parts] of writes) this.forget(id, parts, head, s, true);
     if (each) {
       const i = this.freshVal({ k: "int" }, "index", head) as { t: string };
       head.index = i.t;
