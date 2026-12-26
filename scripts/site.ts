@@ -16,7 +16,7 @@ const item = (group: string) => (e: Entry): string => `
 <h3><a href="#${e.name}">${code(e.signature)}</a></h3>
 <p>${prose(e.about)} <a class="src" href="${REPO}/blob/main/std/${group}.ts#L${e.line}">Source</a></p>
 ${e.example ? `<pre>${esc(e.example.call)}; <i>// ${esc(e.example.result)}</i></pre>` : ""}
-${list("Requires", e.requires)}${list("Proved about the result <code>r</code>", e.ensures)}${e.definition ? `<p>Defined as ${code(e.definition)}. For contracts only: calling it in running code throws an error.</p>` : ""}
+${list("Requires", e.requires)}${list(e.signature.endsWith(": void") ? "Proved about the array afterwards" : "Proved about the result <code>r</code>", e.ensures)}${e.definition ? `<p>Defined as ${code(e.definition)}. For contracts only: calling it in running code throws an error.</p>` : ""}
 </article>`;
 
 const CONTRACTS: [string, string][] = [
@@ -142,7 +142,7 @@ npx tsproof check src</pre>
 </section>
 <section id="library">
 <h2>Use the library</h2>
-<p><code>tsproof/std</code> has ${count} functions for integers and integer arrays. Each one is proved to do what its contract says, to always finish, and never to overflow a safe integer, as long as its “Requires” conditions hold. Those conditions are not checked at run time.</p>
+<p><code>tsproof/std</code> has ${count} functions for integers, integer arrays and strings. Each one is proved to do what its contract says, to always finish, and never to overflow a safe integer, as long as its “Requires” conditions hold. Those conditions are not checked at run time.</p>
 <pre>npm install tsproof
 
 import { clamp, sum } from "tsproof/std";</pre>
@@ -195,5 +195,5 @@ if (import.meta.main) {
   fs.mkdirSync(path.join(out, "std"), { recursive: true });
   fs.writeFileSync(path.join(out, "index.html"), page());
   fs.writeFileSync(path.join(out, ".nojekyll"), "");
-  for (const f of ["index", "int", "array", "sorted"]) fs.copyFileSync(path.join(root, `dist/std/${f}.js`), path.join(out, `std/${f}.js`));
+  for (const f of ["index", "int", "array", "sorted", "string"]) fs.copyFileSync(path.join(root, `dist/std/${f}.js`), path.join(out, `std/${f}.js`));
 }

@@ -34,6 +34,8 @@ export const COMPOUND = new Map<ts.SyntaxKind, ts.SyntaxKind>([
   [K.LessThanLessThanEqualsToken, K.LessThanLessThanToken], [K.GreaterThanGreaterThanEqualsToken, K.GreaterThanGreaterThanToken],
   [K.GreaterThanGreaterThanGreaterThanEqualsToken, K.GreaterThanGreaterThanGreaterThanToken],
 ]);
+/** Array methods that take a function. */
+const EACH = new Set(["every", "some", "map", "filter", "find", "findIndex", "reduce"]);
 /** Operators that work on 32 bits, with the solver's name for each. */
 const BITS = new Map<ts.SyntaxKind, string>([
   [K.AmpersandToken, "bvand"], [K.BarToken, "bvor"], [K.CaretToken, "bvxor"],
@@ -76,6 +78,8 @@ export class Exec {
   private touched = new Map<number, Set<string>>();
   /** Outer variables reassigned by an enclosing loop. */
   private loopVars = new Set<ts.Symbol>();
+  /** Names for the arbitrary item in `each`. They are always bound again, so they never leak out of it. */
+  private positions = new Set<string>();
   /** The one call that may change its arguments: it stands alone, so evaluation order cannot matter. */
   private effectful?: ts.Node;
 
@@ -433,6 +437,128 @@ export class Exec {
   str(e: ts.Expression, st: State, m: Mode): string { return (this.coerce(this.eval(e, st, m), { k: "string" }, e, st, m) as { t: string }).t; }
 
   /** Evaluate under a condition; facts learned inside only hold when it does. */
+  /** An inline function given to an array method, with any invariants it opens with. */
+  private callback(e: ts.Expression | undefined, most: number, at: ts.Node): { params: ts.Symbol[]; invariants: ts.Expression[]; body: ts.Expression } {
+    const f = e && strip(e);
+    const no = (why: string): never => { throw new Unsupported(f ?? at, why); };
+    if (!f || !ts.isArrowFunction(f)) return no("write the function here, as in xs.map((x) => x + 1)");
+    if (f.modifiers?.length || f.typeParameters?.length) no("async and generic functions are not supported here");
+    if (f.parameters.length > most) no(`this function can take at most ${most} parameters`);
+    const params = f.parameters.map((p) => (ts.isIdentifier(p.name) && !p.initializer && !p.dotDotDotToken ? this.checker.getSymbolAtLocation(p.name)! : no("parameters here must be plain names")));
+    if (!ts.isBlock(f.body)) return { params, invariants: [], body: f.body };
+    const stmts = [...f.body.statements], invariants: ts.Expression[] = [];
+    while (stmts[0] && ts.isExpressionStatement(stmts[0]) && contractName(this.checker, stmts[0].expression) === "invariant") {
+      invariants.push((stmts.shift() as ts.ExpressionStatement & { expression: ts.CallExpression }).expression.arguments[0]!);
+    }
+    const last = stmts[0];
+    if (stmts.length !== 1 || !last || !ts.isReturnStatement(last) || !last.expression) return no("the function here must be a single expression or return; use a loop for more");
+    return { params, invariants, body: last.expression };
+  }
+
+  /**
+   * The function is checked for one arbitrary item. What it gives for that item is a term about its
+   * position, and the result of the whole call is described by saying the same of every position.
+   */
+  private each(e: ts.CallExpression, name: string, xs: ArrayVal, st: State, m: Mode): Val {
+    if (m.contract && name !== "every" && name !== "some") throw new Unsupported(e, `${name} is not supported in contracts; use forall or exists`);
+    if (name === "reduce") return this.reduce(e, xs, st);
+    if (e.arguments.length !== 1) throw new Unsupported(e, `${name} takes one function here`);
+    const f = this.callback(e.arguments[0], 2, e);
+    if (f.invariants.length) throw new Unsupported(f.invariants[0]!, "invariant(...) is only for loops and reduce");
+    const i = this.g.fresh("at");
+    this.positions.add(i);
+    this.out.decls.set(i, "Int");
+    const inside = `(and (<= 0 ${i}) (< ${i} ${xs.len}))`, item = `(select ${xs.t} ${i})`;
+    const s = fork(st);
+    if (!m.contract) s.facts.push(inside, ...(xs.elem === "int" ? [inRange(item)] : []));
+    if (f.params[0]) s.env.set(f.params[0], { k: xs.elem, t: item });
+    if (f.params[1]) s.env.set(f.params[1], { k: "int", t: i });
+    const goals = this.out.obligations.length, known = new Set(this.out.decls.keys());
+    const inner: Mode = { ...m, quant: m.contract };
+    let elem: Scalar = "bool", value: string;
+    if (name === "map") {
+      const v = this.view(this.eval(f.body, s, inner), s.heap);
+      if (!isScalar(v)) throw new Unsupported(f.body, `map can make arrays of int, number, boolean or string, not of ${showSort(v)}`);
+      elem = v.k;
+      value = v.t;
+    } else value = this.bool(f.body, s, inner);
+    // A value invented for this one item, such as the result of a call, cannot stand for all of them.
+    if ([...this.out.decls.keys()].some((d) => !known.has(d) && !this.positions.has(d))) throw new Unsupported(f.body, "this is too complex for a function given to an array method; use a loop");
+
+    const all = (range: string, p: string): string => `(forall ((${i} Int)) (=> ${range} ${p}))`;
+    const at = (where: string, p: string): string => `(let ((${i} ${where})) ${p})`;
+    const upTo = (end: string): string => `(and (<= 0 ${i}) (< ${i} ${end}))`;
+    if (name === "every" || name === "some" || name === "find" || name === "findIndex") {
+      const miss = name === "every" ? value : `(not ${value})`;
+      // These stop early, so an item is reached only if none before it settled the answer.
+      const here = this.g.fresh("here");
+      this.positions.add(here);
+      this.out.decls.set(here, "Int");
+      for (const o of this.out.obligations.slice(goals)) o.facts = [...o.facts, `(= ${here} ${i})`, all(upTo(here), miss)];
+      if (name === "every") return { k: "bool", t: all(inside, value) };
+      if (name === "some") return { k: "bool", t: `(exists ((${i} Int)) (and ${inside} ${value}))` };
+      const found = this.g.fresh("found"), j = this.g.fresh("first");
+      this.out.decls.set(found, "Bool");
+      this.out.decls.set(j, "Int");
+      st.facts.push(`(=> ${found} (and (<= 0 ${j}) (< ${j} ${xs.len}) ${at(j, value)} ${all(upTo(j), miss)}))`, `(=> (not ${found}) ${all(inside, miss)})`);
+      if (name === "findIndex") return { k: "int", t: `(ite ${found} ${j} (- 1))` };
+      const hit = `(select ${xs.t} ${j})`;
+      if (xs.elem === "int") st.facts.push(`(=> ${found} ${inRange(hit)})`);
+      return { k: "union", name: `${showSort({ k: xs.elem })} | undefined`, tag: `(ite ${found} 0 1)`, alts: [{ k: xs.elem, t: hit }, { k: "undefined" }] };
+    }
+    const out = this.freshVal({ k: "array", elem: name === "map" ? elem : xs.elem }, name, st) as ArrayVal;
+    if (name === "map") {
+      st.facts.push(`(= ${out.len} ${xs.len})`, `(forall ((${i} Int)) (! (=> ${inside} (= (select ${out.t} ${i}) ${value})) :pattern ((select ${out.t} ${i}))))`);
+      return this.made(out, st, m);
+    }
+    // filter: `from` says where each kept item came from, and `to` where each item that passes went.
+    const [from, to, source] = ["from", "to", "source"].map((n) => this.g.fresh(n)) as [string, string, string];
+    this.out.decls.set(from, "(Array Int Int)");
+    this.out.decls.set(to, "(Array Int Int)");
+    this.out.decls.set(source, `(Array Int ${smtScalar(xs.elem)})`);
+    const q = this.g.fresh("q"), p = this.g.fresh("p"), was = `(select ${from} ${q})`, went = `(select ${to} ${i})`;
+    st.facts.push(
+      `(= ${source} ${xs.t})`, `(<= ${out.len} ${xs.len})`,
+      `(forall ((${q} Int)) (! (=> (and (<= 0 ${q}) (< ${q} ${out.len})) (and (<= ${q} ${was}) (< ${was} ${xs.len}) (= (select ${out.t} ${q}) (select ${source} ${was})) ${at(was, value)})) :pattern ((select ${out.t} ${q})) :pattern (${was})))`,
+      `(forall ((${p} Int) (${q} Int)) (! (=> (and (<= 0 ${p}) (< ${p} ${q}) (< ${q} ${out.len})) (< (select ${from} ${p}) ${was})) :pattern ((select ${from} ${p}) ${was})))`,
+      `(forall ((${i} Int)) (! (=> (and ${inside} ${value}) (and (<= 0 ${went}) (< ${went} ${out.len}) (= (select ${from} ${went}) ${i}))) :pattern ((select ${source} ${i})) :pattern (${went})))`,
+    );
+    return this.made(out, st, m);
+  }
+
+  /** Like a loop: only the invariants say what the running value is. */
+  private reduce(e: ts.CallExpression, xs: ArrayVal, st: State): Val {
+    if (e.arguments.length !== 2) throw new Unsupported(e, "reduce needs a function and a starting value here");
+    const f = this.callback(e.arguments[0], 3, e);
+    const start = this.view(this.eval(e.arguments[1]!, st, CODE), st.heap);
+    if (!isScalar(start)) throw new Unsupported(e.arguments[1]!, "reduce can build an int, number, boolean or string");
+    const sort: Sort = { k: start.k };
+    const [total, item, position] = f.params;
+    const holds = (c: ts.Expression, s: State, v: Val, i: string): string => {
+      const env = new Map(s.env);
+      if (total) env.set(total, v);
+      if (position) env.set(position, { k: "int", t: i });
+      return this.bool(c, { ...s, env, index: i }, CONTRACT);
+    };
+    for (const c of f.invariants) this.prove("invariant", `holds on entry: ${c.getText()}`, c, holds(c, st, start, "0"), st);
+    const s = fork(st);
+    s.summarized = true;
+    const now = this.freshVal(sort, total?.name ?? "total", s), i = (this.freshVal({ k: "int" }, "index", s) as { t: string }).t, x = `(select ${xs.t} ${i})`;
+    s.facts.push(`(<= 0 ${i})`, `(< ${i} ${xs.len})`, ...(xs.elem === "int" ? [inRange(x)] : []));
+    for (const c of f.invariants) s.facts.push(holds(c, s, now, i));
+    if (total) s.env.set(total, now);
+    if (item) s.env.set(item, { k: xs.elem, t: x });
+    if (position) s.env.set(position, { k: "int", t: i });
+    const next = this.coerce(this.eval(f.body, s, CODE), sort, f.body, s, CODE);
+    if (item) s.env.delete(item);
+    for (const c of f.invariants) this.prove("invariant", `kept by each iteration: ${c.getText()}`, c, holds(c, s, next, `(+ ${i} 1)`), s);
+    const result = this.freshVal(sort, "reduced", st) as { t: string };
+    st.facts.push(`(=> (= ${xs.len} 0) (= ${result.t} ${start.t}))`);
+    for (const c of f.invariants) st.facts.push(holds(c, st, result as Val, xs.len));
+    st.summarized = true;
+    return result as Val;
+  }
+
   under<T>(cond: string, st: State, f: (s: State) => T): T {
     const s = fork(st);
     s.facts.push(cond);
@@ -1077,11 +1203,16 @@ export class Exec {
         if (name === "charAt") return { k: "string", t: `(str.at ${s} ${this.int(args[0]!, st, m)})` };
       }
       if (name === "slice" && (args.length === 1 || args.length === 2)) {
-        return { k: "string", t: `(js_slice ${s} ${this.int(args[0]!, st, m)} ${args[1] ? this.int(args[1], st, m) : `(str.len ${s})`})` };
+        // A literal or a length is never negative, and str.substr already stops at the end, so clipping would only slow the solver.
+        const place = (t: string) => (/^(\d+|\(str\.len [^\s()]+\))$/.test(t) ? t : `(js_clip ${t} (str.len ${s}))`);
+        const from = place(this.int(args[0]!, st, m));
+        const to = args[1] ? place(this.int(args[1], st, m)) : `(str.len ${s})`;
+        return { k: "string", t: `(str.substr ${s} ${from} (- ${to} ${from}))` };
       }
       return no();
     }
     if (o.k !== "array") return no();
+    if (EACH.has(name)) return this.each(e, name, o, st, m);
     if (name === "slice" && args.length <= 2) {
       const from = args[0] ? `(js_clip ${this.int(args[0], st, m)} ${o.len})` : "0";
       const to = args[1] ? `(js_clip ${this.int(args[1], st, m)} ${o.len})` : o.len;

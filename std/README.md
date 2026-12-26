@@ -304,6 +304,93 @@ isUnique([1, 2, 1]); // false
 Proved about the result `r`:
 - `r === forall(0, xs.length, (j) => forall(0, j, (i) => xs[i] !== xs[j]))`
 
+### `take(xs: readonly int[], n: int): int[]`
+
+A new array with the first `n` items, or all of them if there are fewer.
+
+```ts
+take([4, 7, 9], 2); // [4,7]
+```
+
+Requires:
+- `n >= 0`
+
+Proved about the result `r`:
+- `r.length === Math.min(n, xs.length)`
+- `forall(0, r.length, (i) => r[i] === xs[i])`
+
+### `drop(xs: readonly int[], n: int): int[]`
+
+A new array without the first `n` items.
+
+```ts
+drop([4, 7, 9], 2); // [9]
+```
+
+Requires:
+- `n >= 0`
+
+Proved about the result `r`:
+- `r.length === Math.max(xs.length - n, 0)`
+- `forall(0, r.length, (i) => r[i] === xs[n + i])`
+
+### `concat(xs: readonly int[], ys: readonly int[]): int[]`
+
+A new array with the items of `xs` and then those of `ys`.
+
+```ts
+concat([1, 2], [3]); // [1,2,3]
+```
+
+Requires:
+- `xs.length + ys.length <= 4_294_967_295`
+
+Proved about the result `r`:
+- `r.length === xs.length + ys.length`
+- `forall(0, xs.length, (i) => r[i] === xs[i])`
+- `forall(0, ys.length, (i) => r[xs.length + i] === ys[i])`
+
+### `unique(xs: readonly int[]): int[]`
+
+A new array with each value once, in the order they first appear. Compares every pair, so it suits short arrays.
+
+```ts
+unique([5, 8, 5, 2]); // [5,8,2]
+```
+
+Proved about the result `r`:
+- `forall(0, r.length, (j) => forall(0, j, (i) => r[i] !== r[j]))`
+- `forall(0, r.length, (i) => exists(0, xs.length, (k) => xs[k] === r[i]))`
+- `forall(0, xs.length, (k) => exists(0, r.length, (i) => r[i] === xs[k]))`
+
+### `fill(xs: int[], value: int): void`
+
+Sets every item to `value`, changing the array itself.
+
+```ts
+const xs = [4, 7, 9]; fill(xs, 0); xs; // [0,0,0]
+```
+
+Proved about the array afterwards:
+- `xs.length === old(xs).length`
+- `forall(0, xs.length, (i) => xs[i] === value)`
+
+### `swap(xs: int[], i: int, j: int): void`
+
+Exchanges the items at `i` and `j`, changing the array itself.
+
+```ts
+const xs = [4, 7, 9]; swap(xs, 0, 2); xs; // [9,7,4]
+```
+
+Requires:
+- `0 <= i && i < xs.length && 0 <= j && j < xs.length`
+
+Proved about the array afterwards:
+- `xs.length === old(xs).length`
+- `xs[i] === old(xs)[j] && xs[j] === old(xs)[i]`
+- `forall(0, xs.length, (k) => k === i || k === j || xs[k] === old(xs)[k])`
+
 ## Sorted arrays
 
 `import { … } from "tsproof/std/sorted"`
@@ -366,6 +453,73 @@ Proved about the result `r`:
 - `-1 <= r && r < xs.length`
 - `implies(r >= 0, xs[r] === target && forall(0, r, (i) => xs[i] !== target))`
 - `implies(r === -1, forall(0, xs.length, (i) => xs[i] !== target))`
+
+## Strings
+
+`import { … } from "tsproof/std/string"`
+
+### `removePrefix(s: string, prefix: string): string`
+
+`s` without `prefix` at the start, or `s` itself if it doesn't start that way.
+
+```ts
+removePrefix("user-42", "user-"); // "42"
+```
+
+Proved about the result `r`:
+- `implies(s.startsWith(prefix), prefix + r === s)`
+- `implies(!s.startsWith(prefix), r === s)`
+
+### `removeSuffix(s: string, suffix: string): string`
+
+`s` without `suffix` at the end, or `s` itself if it doesn't end that way.
+
+```ts
+removeSuffix("photo.png", ".png"); // "photo"
+```
+
+Proved about the result `r`:
+- `implies(s.endsWith(suffix), r + suffix === s)`
+- `implies(!s.endsWith(suffix), r === s)`
+
+### `before(s: string, separator: string): string`
+
+Text before the first `separator`, or all of `s` if there is none.
+
+```ts
+before("key=a=b", "="); // "key"
+```
+
+Proved about the result `r`:
+- `implies(s.includes(separator), s.startsWith(r) && r.length === s.indexOf(separator))`
+- `implies(!s.includes(separator), r === s)`
+
+### `after(s: string, separator: string): string`
+
+Text after the first `separator`, or an empty string if there is none.
+
+```ts
+after("key=a=b", "="); // "a=b"
+```
+
+Proved about the result `r`:
+- `implies(s.includes(separator), s.endsWith(r) && r.length === s.length - s.indexOf(separator) - separator.length)`
+- `implies(!s.includes(separator), r === "")`
+
+### `truncate(s: string, max: int): string`
+
+The start of `s`, at most `max` UTF-16 units long. An emoji takes two, so it can be cut in half.
+
+```ts
+truncate("contract", 4); // "cont"
+```
+
+Requires:
+- `max >= 0`
+
+Proved about the result `r`:
+- `s.startsWith(r)`
+- `r.length === Math.min(s.length, max)`
 
 ## For contracts only
 

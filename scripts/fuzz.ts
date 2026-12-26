@@ -47,6 +47,7 @@ class Writer {
   count = 0;
   loops = false;
   inLoop = 0;
+  inCallback = false;
   constructor(rand: () => number) { this.rand = rand; }
 
   int(lo: number, hi: number): number { return lo + Math.floor(this.rand() * (hi - lo + 1)); }
@@ -96,6 +97,19 @@ class Writer {
         choices.push(() => { const a = sub("int"); return { ts: `(~${a.ts})`, js: `(~${a.js})` }; });
         for (const v of this.has("ints")) choices.push(() => { const i = this.index(v.name, depth - 1); return { ts: `${v.name}[${i.ts}]!`, js: `$at(${v.name}, ${i.js})` }; });
       }
+      if (!this.inCallback) for (const v of this.has("ints")) {
+        if (kind === "bool") choices.push(() => { const f = this.pick(["every", "some"]), g = this.callback("bool"); return { ts: `${v.name}.${f}(${g.ts})`, js: `${v.name}.${f}(${g.js})` }; });
+        if (kind === "int") {
+          choices.push(() => { const g = this.callback("bool"); return { ts: `${v.name}.findIndex(${g.ts})`, js: `${v.name}.findIndex(${g.js})` }; });
+          choices.push(() => { const g = this.callback("bool"); return { ts: `(${v.name}.find(${g.ts}) ?? a)`, js: `(${v.name}.find(${g.js}) ?? a)` }; });
+          choices.push(() => {
+            this.loops = true;
+            const s = this.name(), x = this.name(), f = this.pick(["max", "min"]);
+            const text = `${v.name}.reduce((${s}, ${x}, i) => `;
+            return { ts: `${text}{ invariant(${s} ${f === "max" ? ">=" : "<="} a); return Math.${f}(${s}, ${x}); }, a)`, js: `${text}Math.${f}(${s}, ${x}), a)` };
+          });
+        }
+      }
       if (kind === "number") for (const op of ["+", "-", "*", "/"]) choices.push(two("number", same(op), true));
       if (kind === "string") {
         choices.push(two("string", same("+"), true));
@@ -115,6 +129,17 @@ class Writer {
     }
     if (choices.length === 0) return this.fallback(kind);
     return this.pick(choices)();
+  }
+
+  /** `(x, i) => …`, for an array method. */
+  private callback(kind: Kind): Code {
+    const outer = this.vars, x = this.name(), i = this.name();
+    this.inCallback = true;
+    this.vars = [...outer, { name: x, kind: "int" }, { name: x, kind: "int" }, { name: i, kind: "int" }];
+    const e = this.expr(kind, 1, true);
+    this.vars = outer;
+    this.inCallback = false;
+    return { ts: `(${x}, ${i}) => ${e.ts}`, js: `(${x}, ${i}) => ${e.js}` };
   }
 
   /** Mostly near the ends of the array, where mistakes are. */
@@ -170,6 +195,11 @@ class Writer {
       const [x, y] = [this.name(), this.name()];
       this.vars.push({ name: x, kind: "int" }, { name: y, kind: "int" });
       return { ts: `const { x: ${x}, y: ${y} } = ${v.name};`, js: `const { x: ${x}, y: ${y} } = ${v.name};` };
+    });
+    for (const v of this.has("ints")) choices.push(() => {
+      const f = this.pick(["map", "filter"]), g = this.callback(f === "map" ? "int" : "bool"), name = this.name();
+      this.vars.push({ name, kind: "ints", writable: true });
+      return { ts: `const ${name} = ${v.name}.${f}(${g.ts});`, js: `const ${name} = ${v.name}.${f}(${g.js});` };
     });
     for (const v of this.has("ints")) choices.push(() => {
       const x = this.name(), d = this.expr("int", 1);
@@ -236,8 +266,8 @@ interface Case { name: string; line: string; what: "same" | "other" | "guess"; p
 /** Each function has to use one of these, in turn, so that nothing is left to luck. */
 const FEATURES = [
   / \+ /, / - /, / \* /, / % /, /Math\.floor/, /Math\.ceil/, /Math\.trunc/, /Math\.m(in|ax)/, / & /, / \| /, / \^ /, /~/, / << /, / >> /, / >>> /, / (<<|>>|>>>) [a-d]/, /[a-d] << \(\d/, /[a-d] >> \(\d/, /[a-d] >>> \(\d/, /[a-d] [&|^] \(-?\d/,
-  /\.length\]!/, /\[\(-1\)\]!/, /\]!/, /\?\./, /!\.x/, /\.slice/, /\.charAt/, /includes|With/, / \? /, /&&|\|\|/, / (===|!==) /, / (<|<=|>|>=) /,
-  /switch \(a\).*case -?\d+: \{[^{}]*\} (case -?\d+|default): \{ if \([^{}]*return/, /default: .*case/, /entries/, /entries.*(break|continue)/, /\.push/, /\] = [^m]/, /\.[xy] = /, /const v\d+ = [a-dv]\d*;.*(\] = |\.[xy] = )/, /const \{/, /const \[v\d+ = /, /\+= /, /if \(.*return.*return/,
+  /\.length\]!/, /\[\(-1\)\]!/, /\]!/, /\?\./, /!\.x/, /\.slice/, /\.slice\(\(-\d/, /\.slice\([^,]*, \(-\d/, /(v\d+) = \w+\.map.*\1\.length/, /\.charAt/, /includes|With/, / \? /, /&&|\|\|/, / (===|!==) /, / (<|<=|>|>=) /,
+  /switch \(a\).*case -?\d+: \{[^{}]*\} (case -?\d+|default): \{ if \([^{}]*return/, /default: .*case/, /entries/, /entries.*(break|continue)/, /\.every/, /\.some/, /\.findIndex/, /\.find\(/, /\.reduce/, /(v\d+) = \w+\.map.*\1[.[]/, /(v\d+) = \w+\.filter.*\1\[/, /(v\d+) = \w+\.filter.*\1\.length/, /\.push/, /\] = [^m]/, /\.[xy] = /, /const v\d+ = [a-dv]\d*;.*(\] = |\.[xy] = )/, /const \{/, /const \[v\d+ = /, /\+= /, /if \(.*return.*return/,
 ];
 
 const generate = (rand: () => number, id: number): Case[] => {

@@ -6,7 +6,7 @@ import * as std from "tsproof/std";
 import { type Fn, loadProject } from "../dist/frontend.js";
 
 const root = path.join(import.meta.dirname, "..");
-const TITLES: Record<string, string> = { int: "Integers", array: "Arrays", sorted: "Sorted arrays" };
+const TITLES: Record<string, string> = { int: "Integers", array: "Arrays", sorted: "Sorted arrays", string: "Strings" };
 
 export interface Entry {
   name: string; signature: string; about: string; line: number;
@@ -17,6 +17,12 @@ export interface Entry {
   definition?: string;
 }
 export interface Group { id: string; title: string; entries: Entry[] }
+
+/** Runs an example. It may have statements first, and gives the value of the last expression. */
+const run = (code: string): unknown => {
+  const cut = code.lastIndexOf(";") + 1;
+  return new Function(...Object.keys(std), `${code.slice(0, cut)} return ${code.slice(cut)}`)(...Object.values(std));
+};
 
 const clause = (e: ts.Node): string => e.getText().replace(/!(?=[\s)\].,;]|$)/g, "").replace(/\s+/g, " ");
 
@@ -30,7 +36,7 @@ const entry = (fn: Fn): Entry => {
     line: fn.file.getLineAndCharacterOfPosition(fn.node.getStart()).line + 1,
     requires: fn.requires.map(clause),
     ensures: fn.ensures.map((e) => clause(e.body)),
-    example: call ? { call, result: JSON.stringify(new Function(...Object.keys(std), `return ${call}`)(...Object.values(std))) } : undefined,
+    example: call ? { call, result: JSON.stringify(run(call)) } : undefined,
     definition: fn.spec ? clause((fn.body[0] as ts.ReturnStatement).expression!) : undefined,
   };
 };
@@ -44,7 +50,7 @@ const describe = (e: Entry): string => {
   const lines = [`### \`${e.signature}\``, "", e.about];
   if (e.example) lines.push("", "```ts", `${e.example.call}; // ${e.example.result}`, "```");
   if (e.requires.length) lines.push("", "Requires:", ...e.requires.map((r) => `- \`${r}\``));
-  if (e.ensures.length) lines.push("", "Proved about the result `r`:", ...e.ensures.map((r) => `- \`${r}\``));
+  if (e.ensures.length) lines.push("", e.signature.endsWith(": void") ? "Proved about the array afterwards:" : "Proved about the result `r`:", ...e.ensures.map((r) => `- \`${r}\``));
   if (e.definition) lines.push("", `Defined as \`${e.definition}\`.`);
   return lines.join("\n");
 };

@@ -100,6 +100,4 @@ export const PRELUDE = `
   (ite (or (fp.isNaN a) (fp.isNaN b)) (_ NaN 11 53)
   (ite (fp.eq a b) (ite (fp.isNegative a) b a) (ite (fp.gt a b) a b))))
 (define-fun js_clip ((i Int) (n Int)) Int (ite (< i 0) (ite (< (+ n i) 0) 0 (+ n i)) (ite (> i n) n i)))
-(define-fun js_slice ((s String) (a Int) (b Int)) String
-  (str.substr s (js_clip a (str.len s)) (- (js_clip b (str.len s)) (js_clip a (str.len s)))))
 `;
