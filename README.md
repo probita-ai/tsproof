@@ -104,9 +104,23 @@ If `from` and `to` were the same wallet, the promise would be false. So every ca
 
 Methods can have contracts that mention `this`. A method that overrides one with a contract needs its own, and it must accept every call the original accepts and promise at least as much. Static methods and getters can have contracts too. Constructors and setters can't, and contracts can't use a getter.
 
+### Generic functions
+
+A generic function is proved once, for every type. Each caller gets the contract with its own type filled in.
+
+```ts
+export const last = <T>(xs: readonly T[], otherwise: T): T => {
+  total();
+  ensures((r) => r === (xs.length === 0 ? otherwise : xs[xs.length - 1]!));
+  return xs.length === 0 ? otherwise : xs[xs.length - 1]!;
+};
+```
+
+In a contract, `===` on a `T` means "the same value", with the same contents. Code can't use `===` or `typeof` on a `T`, because the answer depends on the type. Take a function that compares instead, such as `same: (a: T, b: T) => boolean`. The type filled in can't include `null` or `undefined`.
+
 ## Proved utilities
 
-`tsproof/std` has 88 small functions for integers, integer arrays and strings. Each one is proved to do what its contract says, for every allowed input.
+`tsproof/std` has 88 small functions for integers, arrays and strings. Those that only move items around, or that take a function to compare them, work on arrays of any type. The rest work on `int[]`. Each one is proved to do what its contract says, for every allowed input.
 
 ```ts
 import { clamp, indexOf, sortedIndex, sum } from "tsproof/std";
@@ -166,9 +180,10 @@ The [VS Code extension](editors/vscode) shows which functions are proved, and wh
 - **Statements:** `let` and `const`, `if`, `switch`, `while`, `for`, `for...of` over arrays and `array.entries()`, `break`, `continue`, destructuring with defaults, and assignment to variables, array items and fields.
 - **Calls:** recursion, functions and methods with contracts, some `Math` and `Number` functions, `slice`, `push` and `pop` on arrays, `every`, `some`, `find`, `findIndex`, `map`, `filter` and `reduce` with an arrow function written in place, and most string methods (below).
 - **Strings:** `<`, `<=`, `>`, `>=`, `includes`, `startsWith`, `endsWith`, `indexOf`, `lastIndexOf`, `charAt`, `charCodeAt`, `slice`, `replace` and `replaceAll` with two strings, `repeat`, `padStart`, `padEnd`, `trim`, `trimStart`, `trimEnd`, and `toUpperCase` and `toLowerCase` on text that is proved to be ASCII. New text given to `replace` must be proved to have no `$`, which JavaScript treats specially.
-- **Functions as parameters:** a parameter can be a function from `int`, `number`, `boolean` and `string` to one of those. Contracts can call it. Callers pass an arrow function, or the name of a `total()` function that has a contract.
+- **Generic functions:** proved once for every type (see [above](#generic-functions)). Generic interfaces and type aliases work too, but not generic classes.
+- **Functions as parameters:** a parameter can be a function that takes and returns any of these values. Contracts can call it. Callers pass an arrow function, or the name of a `total()` function that has a contract.
 
-Not supported, and reported as an error if used in a verified function: changing an object or array that is inside an array (replace it instead, as in `xs[i] = { ...xs[i]!, price: 1 }`), other closures, such as returning a function or keeping one in an object, a call to one of your functions inside an arrow given to an array method (`reduce` allows it), `map`, `filter`, `find` and `reduce` in contracts, async code, generics, `...rest` when destructuring, calls in optional chains, exceptions used for control flow, bitwise operators on `number`, and calls to functions with no contract. The [roadmap](docs/roadmap.md) lists what is planned.
+Not supported, and reported as an error if used in a verified function: changing an object or array that is inside an array (replace it instead, as in `xs[i] = { ...xs[i]!, price: 1 }`), other closures, such as returning a function or keeping one in an object, a call to one of your functions inside an arrow given to an array method (`reduce` allows it), `map`, `filter`, `find` and `reduce` in contracts, async code, generic classes, `...rest` when destructuring, calls in optional chains, exceptions used for control flow, bitwise operators on `number`, and calls to functions with no contract. The [roadmap](docs/roadmap.md) lists what is planned.
 
 ## What a pass relies on
 

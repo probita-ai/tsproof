@@ -3,14 +3,14 @@ import { replaceAll } from "./array.ts";
 import { midpoint } from "./int.ts";
 
 /** How many of the first `n` items pass `test`. */
-export const countIfTo = (xs: readonly int[], test: (x: int) => boolean, n: int): int => {
+export const countIfTo = <T>(xs: readonly T[], test: (x: T) => boolean, n: int): int => {
   spec();
   decreases(n);
   return n <= 0 ? 0 : countIfTo(xs, test, n - 1) + (test(xs[n - 1]!) ? 1 : 0);
 };
 
 /** Sum of what `value` gives for the first `n` items. */
-export const sumByTo = (xs: readonly int[], value: (x: int) => int, n: int): int => {
+export const sumByTo = <T>(xs: readonly T[], value: (x: T) => int, n: int): int => {
   spec();
   decreases(n);
   return n <= 0 ? 0 : sumByTo(xs, value, n - 1) + value(xs[n - 1]!);
@@ -20,7 +20,7 @@ export const sumByTo = (xs: readonly int[], value: (x: int) => int, n: int): int
  * Position of the last item that passes `test`, or -1.
  * @example findLastIndex([5, 8, 5, 2], (x) => x > 4)
  */
-export const findLastIndex = (xs: readonly int[], test: (x: int) => boolean): int => {
+export const findLastIndex = <T>(xs: readonly T[], test: (x: T) => boolean): int => {
   total();
   ensures((r) => -1 <= r && r < xs.length);
   ensures((r) => implies(r >= 0, test(xs[r]!)));
@@ -38,7 +38,7 @@ export const findLastIndex = (xs: readonly int[], test: (x: int) => boolean): in
  * The last item that passes `test`, or undefined.
  * @example findLast([5, 8, 5, 2], (x) => x > 5)
  */
-export const findLast = (xs: readonly int[], test: (x: int) => boolean): int | undefined => {
+export const findLast = <T>(xs: readonly T[], test: (x: T) => boolean): T | undefined => {
   total();
   ensures((r) => (r === undefined ? forall(0, xs.length, (i) => !test(xs[i]!)) : exists(0, xs.length, (k) => xs[k]! === r && test(xs[k]!) && forall(k + 1, xs.length, (i) => !test(xs[i]!)))));
   const i = findLastIndex(xs, test);
@@ -49,7 +49,7 @@ export const findLast = (xs: readonly int[], test: (x: int) => boolean): int | u
  * How many items pass `test`.
  * @example countIf([5, 8, 5, 2], (x) => x > 4)
  */
-export const countIf = (xs: readonly int[], test: (x: int) => boolean): int => {
+export const countIf = <T>(xs: readonly T[], test: (x: T) => boolean): int => {
   total();
   ensures((r) => r === countIfTo(xs, test, xs.length));
   ensures((r) => 0 <= r && r <= xs.length);
@@ -66,7 +66,7 @@ export const countIf = (xs: readonly int[], test: (x: int) => boolean): int => {
  * Adds up what `value` gives for each item. The limits keep the total exact.
  * @example sumBy([1, -2, 3], (x) => Math.max(Math.min(x, 1000), 0))
  */
-export const sumBy = (xs: readonly int[], value: (x: int) => int): int => {
+export const sumBy = <T>(xs: readonly T[], value: (x: T) => int): int => {
   total();
   requires(xs.length <= 1_000_000);
   requires(forall(0, xs.length, (i) => -1_000_000_000 <= value(xs[i]!) && value(xs[i]!) <= 1_000_000_000));
@@ -84,7 +84,7 @@ export const sumBy = (xs: readonly int[], value: (x: int) => int): int => {
  * The item for which `value` is lowest, the first one if several are.
  * @example minBy([3, -7, 5], (x) => Math.abs(x))
  */
-export const minBy = (xs: readonly int[], value: (x: int) => int): int => {
+export const minBy = <T>(xs: readonly T[], value: (x: T) => int): T => {
   total();
   requires(xs.length > 0);
   ensures((r) => forall(0, xs.length, (i) => value(r) <= value(xs[i]!)));
@@ -104,7 +104,7 @@ export const minBy = (xs: readonly int[], value: (x: int) => int): int => {
  * The item for which `value` is highest, the first one if several are.
  * @example maxBy([3, -7, 5], (x) => Math.abs(x))
  */
-export const maxBy = (xs: readonly int[], value: (x: int) => int): int => {
+export const maxBy = <T>(xs: readonly T[], value: (x: T) => int): T => {
   total();
   requires(xs.length > 0);
   ensures((r) => forall(0, xs.length, (i) => value(r) >= value(xs[i]!)));
@@ -124,7 +124,7 @@ export const maxBy = (xs: readonly int[], value: (x: int) => int): int => {
  * A new array with the items from the start, up to the first that fails `test`.
  * @example takeWhile([1, 2, 9, 1], (x) => x < 5)
  */
-export const takeWhile = (xs: readonly int[], test: (x: int) => boolean): int[] => {
+export const takeWhile = <T>(xs: readonly T[], test: (x: T) => boolean): T[] => {
   total();
   fresh();
   ensures((r) => r.length <= xs.length);
@@ -144,7 +144,7 @@ export const takeWhile = (xs: readonly int[], test: (x: int) => boolean): int[] 
  * A new array without the items at the start that pass `test`.
  * @example dropWhile([1, 2, 9, 1], (x) => x < 5)
  */
-export const dropWhile = (xs: readonly int[], test: (x: int) => boolean): int[] => {
+export const dropWhile = <T>(xs: readonly T[], test: (x: T) => boolean): T[] => {
   total();
   fresh();
   ensures((r) => r.length <= xs.length);
@@ -165,7 +165,7 @@ export const dropWhile = (xs: readonly int[], test: (x: int) => boolean): int[] 
  * A new array with the items at the end, back to the last that fails `test`.
  * @example takeRightWhile([9, 1, 2], (x) => x < 5)
  */
-export const takeRightWhile = (xs: readonly int[], test: (x: int) => boolean): int[] => {
+export const takeRightWhile = <T>(xs: readonly T[], test: (x: T) => boolean): T[] => {
   total();
   fresh();
   ensures((r) => r.length <= xs.length);
@@ -178,7 +178,7 @@ export const takeRightWhile = (xs: readonly int[], test: (x: int) => boolean): i
  * A new array without the items at the end that pass `test`.
  * @example dropRightWhile([9, 1, 2], (x) => x < 5)
  */
-export const dropRightWhile = (xs: readonly int[], test: (x: int) => boolean): int[] => {
+export const dropRightWhile = <T>(xs: readonly T[], test: (x: T) => boolean): T[] => {
   total();
   fresh();
   ensures((r) => r.length <= xs.length);
@@ -192,13 +192,13 @@ export const dropRightWhile = (xs: readonly int[], test: (x: int) => boolean): i
  * A new array with the items that fail `test`, the opposite of `filter`.
  * @example reject([1, 2, 9, 1], (x) => x < 5)
  */
-export const reject = (xs: readonly int[], test: (x: int) => boolean): int[] => {
+export const reject = <T>(xs: readonly T[], test: (x: T) => boolean): T[] => {
   total();
   fresh();
   ensures((r) => r.length <= xs.length);
   ensures((r) => forall(0, r.length, (i) => !test(r[i]!) && exists(0, xs.length, (k) => xs[k]! === r[i]!)));
   ensures((r) => forall(0, xs.length, (k) => test(xs[k]!) || exists(0, r.length, (i) => r[i]! === xs[k]!)));
-  const out: int[] = [];
+  const out: T[] = [];
   for (const x of xs) {
     invariant(out.length <= index());
     invariant(forall(0, out.length, (i) => !test(out[i]!) && exists(0, index(), (k) => xs[k]! === out[i]!)));
@@ -212,7 +212,7 @@ export const reject = (xs: readonly int[], test: (x: int) => boolean): int[] => 
  * Removes the items that pass `test`, changing the array itself.
  * @example const xs = [1, 2, 9, 1]; remove(xs, (x) => x < 5); xs
  */
-export const remove = (xs: int[], test: (x: int) => boolean): void => {
+export const remove = <T>(xs: T[], test: (x: T) => boolean): void => {
   total();
   modifies(xs);
   ensures(() => xs.length <= old(xs).length);
@@ -225,13 +225,13 @@ export const remove = (xs: int[], test: (x: int) => boolean): void => {
  * A new array with what `value` gives for 0, 1, 2 and so on, `n` items long.
  * @example times(4, (i) => Math.min(i, 2))
  */
-export const times = (n: int, value: (i: int) => int): int[] => {
+export const times = <T>(n: int, value: (i: int) => T): T[] => {
   total();
   fresh();
   requires(0 <= n && n <= 4_294_967_295);
   ensures((r) => r.length === n);
   ensures((r) => forall(0, n, (i) => r[i]! === value(i)));
-  const out: int[] = [];
+  const out: T[] = [];
   for (let i = 0; i < n; i++) {
     invariant(0 <= i && i <= n && out.length === i);
     invariant(forall(0, i, (k) => out[k]! === value(k)));
@@ -245,7 +245,7 @@ export const times = (n: int, value: (i: int) => int): int[] => {
  * Whether `same` is true for `value` and any item.
  * @example includesWith([1, 2, 9], 8, (x, y) => Math.abs(Math.floor(x / 2) - Math.floor(y / 2)) <= 1)
  */
-export const includesWith = (xs: readonly int[], value: int, same: (x: int, value: int) => boolean): boolean => {
+export const includesWith = <T>(xs: readonly T[], value: T, same: (x: T, value: T) => boolean): boolean => {
   total();
   ensures((r) => r === exists(0, xs.length, (i) => same(xs[i]!, value)));
   for (const x of xs) {
@@ -259,14 +259,14 @@ export const includesWith = (xs: readonly int[], value: int, same: (x: int, valu
  * A new array with the items of `xs` for which `ys` has none with an equal `key`.
  * @example differenceBy([1, -2, 3], [2], (x) => Math.abs(x))
  */
-export const differenceBy = (xs: readonly int[], ys: readonly int[], key: (x: int) => int): int[] => {
+export const differenceBy = <T>(xs: readonly T[], ys: readonly T[], key: (x: T) => int): T[] => {
   total();
   fresh();
   ensures((r) => r.length <= xs.length);
   ensures((r) => forall(0, r.length, (i) => exists(0, xs.length, (k) => xs[k]! === r[i]!)));
   ensures((r) => forall(0, r.length, (i) => forall(0, ys.length, (k) => !(key(ys[k]!) === key(r[i]!)))));
   ensures((r) => forall(0, xs.length, (k) => exists(0, ys.length, (j) => key(ys[j]!) === key(xs[k]!)) || exists(0, r.length, (i) => r[i]! === xs[k]!)));
-  const out: int[] = [];
+  const out: T[] = [];
   for (const x of xs) {
     invariant(out.length <= index());
     invariant(forall(0, out.length, (i) => exists(0, index(), (k) => xs[k]! === out[i]!)));
@@ -281,14 +281,14 @@ export const differenceBy = (xs: readonly int[], ys: readonly int[], key: (x: in
  * A new array with the items of `xs`, leaving out each one with an equal `key` as one already kept.
  * @example uniqueBy([1, -1, 2], (x) => Math.abs(x))
  */
-export const uniqueBy = (xs: readonly int[], key: (x: int) => int): int[] => {
+export const uniqueBy = <T>(xs: readonly T[], key: (x: T) => int): T[] => {
   total();
   fresh();
   ensures((r) => r.length <= xs.length);
   ensures((r) => forall(0, r.length, (j) => forall(0, j, (i) => !(key(r[i]!) === key(r[j]!)))));
   ensures((r) => forall(0, r.length, (i) => exists(0, xs.length, (k) => xs[k]! === r[i]!)));
   ensures((r) => forall(0, xs.length, (k) => exists(0, r.length, (i) => key(r[i]!) === key(xs[k]!))));
-  const out: int[] = [];
+  const out: T[] = [];
   for (const x of xs) {
     invariant(out.length <= index());
     invariant(forall(0, out.length, (j) => forall(0, j, (i) => !(key(out[i]!) === key(out[j]!)))));
@@ -303,14 +303,14 @@ export const uniqueBy = (xs: readonly int[], key: (x: int) => int): int[] => {
  * A new array with the items of `xs` for which `ys` has none that is the `same`.
  * @example differenceWith([1, -2, 3], [2], (x, y) => Math.abs(x) === Math.abs(y))
  */
-export const differenceWith = (xs: readonly int[], ys: readonly int[], same: (x: int, y: int) => boolean): int[] => {
+export const differenceWith = <T>(xs: readonly T[], ys: readonly T[], same: (x: T, y: T) => boolean): T[] => {
   total();
   fresh();
   ensures((r) => r.length <= xs.length);
   ensures((r) => forall(0, r.length, (i) => exists(0, xs.length, (k) => xs[k]! === r[i]!)));
   ensures((r) => forall(0, r.length, (i) => forall(0, ys.length, (k) => !(same(ys[k]!, r[i]!)))));
   ensures((r) => forall(0, xs.length, (k) => exists(0, ys.length, (j) => same(ys[j]!, xs[k]!)) || exists(0, r.length, (i) => r[i]! === xs[k]!)));
-  const out: int[] = [];
+  const out: T[] = [];
   for (const x of xs) {
     invariant(out.length <= index());
     invariant(forall(0, out.length, (i) => exists(0, index(), (k) => xs[k]! === out[i]!)));
@@ -325,14 +325,14 @@ export const differenceWith = (xs: readonly int[], ys: readonly int[], same: (x:
  * A new array with the items of `xs`, leaving out each one that is the `same` as one already kept.
  * @example uniqueWith([1, -1, 2], (x, y) => Math.abs(x) === Math.abs(y))
  */
-export const uniqueWith = (xs: readonly int[], same: (x: int, y: int) => boolean): int[] => {
+export const uniqueWith = <T>(xs: readonly T[], same: (x: T, y: T) => boolean): T[] => {
   total();
   fresh();
   ensures((r) => r.length <= xs.length);
   ensures((r) => forall(0, r.length, (j) => forall(0, j, (i) => !(same(r[i]!, r[j]!)))));
   ensures((r) => forall(0, r.length, (i) => exists(0, xs.length, (k) => xs[k]! === r[i]!)));
   ensures((r) => forall(0, xs.length, (k) => exists(0, r.length, (i) => r[i]! === xs[k]! || same(r[i]!, xs[k]!))));
-  const out: int[] = [];
+  const out: T[] = [];
   for (const x of xs) {
     invariant(out.length <= index());
     invariant(forall(0, out.length, (j) => forall(0, j, (i) => !(same(out[i]!, out[j]!)))));
@@ -347,7 +347,7 @@ export const uniqueWith = (xs: readonly int[], same: (x: int, y: int) => boolean
  * Lowest position where `item` can be inserted and keep the array sorted by `key`.
  * @example sortedIndexBy([-1, 2, -5], 3, (x) => Math.abs(x))
  */
-export const sortedIndexBy = (xs: readonly int[], item: int, key: (x: int) => int): int => {
+export const sortedIndexBy = <T>(xs: readonly T[], item: T, key: (x: T) => int): int => {
   total();
   requires(forall(0, xs.length, (j) => forall(0, j, (i) => key(xs[i]!) <= key(xs[j]!))));
   ensures((r) => 0 <= r && r <= xs.length);

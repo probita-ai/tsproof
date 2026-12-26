@@ -97,6 +97,25 @@ export const anyAbove = (xs: readonly int[], limit: int): boolean => {
 
 A function you pass must be safe for **every** input, because the receiver may call it with anything. So `(x) => x + 1` is not proved: it overflows for the largest integer. Limit the value first, as in `(x) => Math.min(x, 1000) + 1`. To call your own functions, pass one by name instead of calling it inside an arrow.
 
+## Generic functions
+
+Inside a generic function, a `T` can only be moved around: stored, returned, or passed on. Don't use `===`, `typeof` or a field on it. In contracts, `===` on a `T` means "the same value".
+
+```ts
+export const count = <T>(xs: readonly T[], test: (x: T) => boolean): int => {
+  total();
+  ensures((r) => 0 <= r && r <= xs.length);
+  let n = 0;
+  for (const x of xs) {
+    invariant(0 <= n && n <= index());
+    if (test(x)) n++;
+  }
+  return n;
+};
+```
+
+If the message says the type for `T` is not clear, write it out: `none<int>()`. If `T` stands for an object that the caller can still change, pass a copy such as `{ ...item }`.
+
 ## When a proof fails
 
 Each failed goal has a `kind`, often a `counterexample`, and a `hint`.

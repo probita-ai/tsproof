@@ -126,3 +126,19 @@ test("a counterexample with values of an unknown type", async () => {
   assert.match(g.counterexample!.find((v) => v.label === "x")!.value, /^T#\d+$/);
   assert.equal(g.inputs, undefined);
 });
+
+test("the library works on any type", async () => {
+  const r = await check(`import { chunk, concat, countIf, flatten, minBy, removeAt, reverse, take, uniqueBy, zipWith } from "tsproof/std";
+interface Item { price: int; name: string }
+export const cheapest = (xs: Item[]): Item => { total(); requires(xs.length > 0); ensures((r) => forall(0, xs.length, (i) => r.price <= xs[i]!.price)); return minBy(xs, (x) => x.price); };
+export const two = (xs: Item[]): Item[] => { total(); requires(xs.length > 2); ensures((r) => r.length === 2 && r[1]!.name === xs[1]!.name); return take(xs, 2); };
+export const words = (): string[] => { total(); ensures((r) => r.length === 3 && r[2]! === "c"); return concat(["a", "b"], ["c"]); };
+export const pages = (xs: string[]): string[][] => { total(); requires(xs.length === 5); ensures((r) => r.length === 3 && r[2]![0]! === xs[4]!); return chunk(xs, 2); };
+export const joined = (a: Item[], b: Item[]): Item[] => { total(); requires(a.length < 9 && b.length < 9 && a.length > 0); ensures((r) => r.length === a.length + b.length); return concat(a, b); };
+export const backwards = (xs: Item[]): void => { total(); modifies(xs); requires(xs.length > 0); ensures(() => xs[0]!.price === old(xs)[xs.length - 1]!.price); reverse(xs); };
+export const labels = (xs: Item[], ns: int[]): string[] => { total(); requires(xs.length === ns.length); ensures((r) => r.length === xs.length && forall(0, r.length, (i) => r[i]! === (ns[i]! > 1 ? xs[i]!.name : ""))); return zipWith(xs, ns, (x, n) => (n > 1 ? x.name : "")); };
+export const bad = (xs: Item[]): int => { total(); ensures((r) => r < xs.length); return countIf(xs, (x) => x.price > 3); };
+`);
+  assert.deepEqual(r.errors, []);
+  for (const f of r.functions) assert.equal(f.status, f.name === "bad" ? "failed" : "verified", `${f.name}: ${f.error?.message ?? JSON.stringify(f.goals.filter((g) => g.status !== "proved").map((g) => g.message))}`);
+});

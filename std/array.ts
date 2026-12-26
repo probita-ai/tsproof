@@ -18,7 +18,7 @@ export const countTo = (xs: readonly int[], target: int, n: int): int => {
  * First item.
  * @example first([4, 7, 9])
  */
-export const first = (xs: readonly int[]): int => {
+export const first = <T>(xs: readonly T[]): T => {
   total();
   requires(xs.length > 0);
   ensures((r) => r === xs[0]!);
@@ -29,7 +29,7 @@ export const first = (xs: readonly int[]): int => {
  * Last item.
  * @example last([4, 7, 9])
  */
-export const last = (xs: readonly int[]): int => {
+export const last = <T>(xs: readonly T[]): T => {
   total();
   requires(xs.length > 0);
   ensures((r) => r === xs[xs.length - 1]!);
@@ -40,7 +40,7 @@ export const last = (xs: readonly int[]): int => {
  * Item at `i`, counting back from the end when `i` is negative.
  * @example nth([4, 7, 9], -2)
  */
-export const nth = (xs: readonly int[], i: int): int => {
+export const nth = <T>(xs: readonly T[], i: int): T => {
   total();
   requires(-xs.length <= i && i < xs.length);
   ensures((r) => r === (i >= 0 ? xs[i]! : xs[xs.length + i]!));
@@ -250,7 +250,7 @@ export const isUnique = (xs: readonly int[]): boolean => {
  * A new array with the first `n` items, or all of them if there are fewer.
  * @example take([4, 7, 9], 2)
  */
-export const take = (xs: readonly int[], n: int): int[] => {
+export const take = <T>(xs: readonly T[], n: int): T[] => {
   total();
   fresh();
   requires(n >= 0);
@@ -263,7 +263,7 @@ export const take = (xs: readonly int[], n: int): int[] => {
  * A new array without the first `n` items.
  * @example drop([4, 7, 9], 2)
  */
-export const drop = (xs: readonly int[], n: int): int[] => {
+export const drop = <T>(xs: readonly T[], n: int): T[] => {
   total();
   fresh();
   requires(n >= 0);
@@ -276,7 +276,7 @@ export const drop = (xs: readonly int[], n: int): int[] => {
  * A new array with the items of `xs` and then those of `ys`.
  * @example concat([1, 2], [3])
  */
-export const concat = (xs: readonly int[], ys: readonly int[]): int[] => {
+export const concat = <T>(xs: readonly T[], ys: readonly T[]): T[] => {
   total();
   fresh();
   requires(xs.length + ys.length <= 4_294_967_295);
@@ -319,7 +319,7 @@ export const unique = (xs: readonly int[]): int[] => {
  * Sets every item to `value`, changing the array itself.
  * @example const xs = [4, 7, 9]; fill(xs, 0); xs
  */
-export const fill = (xs: int[], value: int): void => {
+export const fill = <T>(xs: T[], value: T): void => {
   total();
   modifies(xs);
   ensures(() => xs.length === old(xs).length);
@@ -336,7 +336,7 @@ export const fill = (xs: int[], value: int): void => {
  * Exchanges the items at `i` and `j`, changing the array itself.
  * @example const xs = [4, 7, 9]; swap(xs, 0, 2); xs
  */
-export const swap = (xs: int[], i: int, j: int): void => {
+export const swap = <T>(xs: T[], i: int, j: int): void => {
   total();
   modifies(xs);
   requires(0 <= i && i < xs.length && 0 <= j && j < xs.length);
@@ -352,7 +352,7 @@ export const swap = (xs: int[], i: int, j: int): void => {
  * A new array with everything but the first item. Empty if there is nothing left.
  * @example tail([4, 7, 9])
  */
-export const tail = (xs: readonly int[]): int[] => {
+export const tail = <T>(xs: readonly T[]): T[] => {
   total();
   fresh();
   ensures((r) => r.length === Math.max(xs.length - 1, 0));
@@ -364,7 +364,7 @@ export const tail = (xs: readonly int[]): int[] => {
  * A new array with everything but the last item. Empty if there is nothing left.
  * @example initial([4, 7, 9])
  */
-export const initial = (xs: readonly int[]): int[] => {
+export const initial = <T>(xs: readonly T[]): T[] => {
   total();
   fresh();
   ensures((r) => r.length === Math.max(xs.length - 1, 0));
@@ -376,7 +376,7 @@ export const initial = (xs: readonly int[]): int[] => {
  * A new array with the last `n` items, or all of them if there are fewer.
  * @example takeRight([4, 7, 9], 2)
  */
-export const takeRight = (xs: readonly int[], n: int): int[] => {
+export const takeRight = <T>(xs: readonly T[], n: int): T[] => {
   total();
   fresh();
   requires(n >= 0);
@@ -389,7 +389,7 @@ export const takeRight = (xs: readonly int[], n: int): int[] => {
  * A new array without the last `n` items.
  * @example dropRight([4, 7, 9], 2)
  */
-export const dropRight = (xs: readonly int[], n: int): int[] => {
+export const dropRight = <T>(xs: readonly T[], n: int): T[] => {
   total();
   fresh();
   requires(n >= 0);
@@ -540,7 +540,7 @@ export const range = (start: int, end: int): int[] => {
  * Puts the items in the opposite order, changing the array itself.
  * @example const xs = [4, 7, 9]; reverse(xs); xs
  */
-export const reverse = (xs: int[]): void => {
+export const reverse = <T>(xs: T[]): void => {
   total();
   modifies(xs);
   ensures(() => xs.length === old(xs).length);
@@ -578,7 +578,7 @@ export const rangeRight = (start: int, end: int): int[] => {
  * A new array with the items at the given positions, in that order.
  * @example at([4, 7, 9], [2, 0])
  */
-export const at = (xs: readonly int[], positions: readonly int[]): int[] => {
+export const at = <T>(xs: readonly T[], positions: readonly int[]): T[] => {
   total();
   fresh();
   requires(forall(0, positions.length, (i) => 0 <= positions[i]! && positions[i]! < xs.length));
@@ -591,7 +591,7 @@ export const at = (xs: readonly int[], positions: readonly int[]): int[] => {
  * Replaces everything in `xs` with the items of `next`, changing the array itself.
  * @example const xs = [4, 7, 9]; replaceAll(xs, [1, 2]); xs
  */
-export const replaceAll = (xs: int[], next: readonly int[]): void => {
+export const replaceAll = <T>(xs: T[], next: readonly T[]): void => {
   total();
   modifies(xs);
   ensures(() => xs.length === next.length);
@@ -645,7 +645,7 @@ export const pullAll = (xs: int[], values: readonly int[]): void => {
  * Removes the item at `position` and returns it, changing the array itself.
  * @example removeAt([4, 7, 9], 1)
  */
-export const removeAt = (xs: int[], position: int): int => {
+export const removeAt = <T>(xs: T[], position: int): T => {
   total();
   modifies(xs);
   requires(0 <= position && position < xs.length);

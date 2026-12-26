@@ -4,7 +4,6 @@ What tsproof can't do yet and is planned. Nothing here has a date. If one of the
 
 ## Language
 
-- [Support generic functions](https://github.com/probita-ai/tsproof/issues/16): Prove a function once for every type.
 - [Let contracts describe when a function throws](https://github.com/probita-ai/tsproof/issues/18): Today every `throw` must be proved unreachable.
 - [Support Map and Set](https://github.com/probita-ai/tsproof/issues/20): Lookups, counting and removing duplicates.
 - [Allow contracts on constructors and setters](https://github.com/probita-ai/tsproof/issues/21): Methods, static methods and getters can have them.

@@ -103,7 +103,7 @@ Proved about the result `r`:
 
 `import { … } from "tsproof/std/array"`
 
-### `first(xs: readonly int[]): int`
+### `first(xs: readonly T[]): T`
 
 First item.
 
@@ -117,7 +117,7 @@ Requires:
 Proved about the result `r`:
 - `r === xs[0]`
 
-### `last(xs: readonly int[]): int`
+### `last(xs: readonly T[]): T`
 
 Last item.
 
@@ -131,7 +131,7 @@ Requires:
 Proved about the result `r`:
 - `r === xs[xs.length - 1]`
 
-### `nth(xs: readonly int[], i: int): int`
+### `nth(xs: readonly T[], i: int): T`
 
 Item at `i`, counting back from the end when `i` is negative.
 
@@ -304,7 +304,7 @@ isUnique([1, 2, 1]); // false
 Proved about the result `r`:
 - `r === forall(0, xs.length, (j) => forall(0, j, (i) => xs[i] !== xs[j]))`
 
-### `take(xs: readonly int[], n: int): int[]`
+### `take(xs: readonly T[], n: int): T[]`
 
 A new array with the first `n` items, or all of them if there are fewer.
 
@@ -319,7 +319,7 @@ Proved about the result `r`:
 - `r.length === Math.min(n, xs.length)`
 - `forall(0, r.length, (i) => r[i] === xs[i])`
 
-### `drop(xs: readonly int[], n: int): int[]`
+### `drop(xs: readonly T[], n: int): T[]`
 
 A new array without the first `n` items.
 
@@ -334,7 +334,7 @@ Proved about the result `r`:
 - `r.length === Math.max(xs.length - n, 0)`
 - `forall(0, r.length, (i) => r[i] === xs[n + i])`
 
-### `concat(xs: readonly int[], ys: readonly int[]): int[]`
+### `concat(xs: readonly T[], ys: readonly T[]): T[]`
 
 A new array with the items of `xs` and then those of `ys`.
 
@@ -364,7 +364,7 @@ Proved about the result `r`:
 - `forall(0, r.length, (i) => exists(0, xs.length, (k) => xs[k] === r[i]))`
 - `forall(0, xs.length, (k) => exists(0, r.length, (i) => r[i] === xs[k]))`
 
-### `fill(xs: int[], value: int): void`
+### `fill(xs: T[], value: T): void`
 
 Sets every item to `value`, changing the array itself.
 
@@ -376,7 +376,7 @@ Proved about the array afterwards:
 - `xs.length === old(xs).length`
 - `forall(0, xs.length, (i) => xs[i] === value)`
 
-### `swap(xs: int[], i: int, j: int): void`
+### `swap(xs: T[], i: int, j: int): void`
 
 Exchanges the items at `i` and `j`, changing the array itself.
 
@@ -392,7 +392,7 @@ Proved about the array afterwards:
 - `xs[i] === old(xs)[j] && xs[j] === old(xs)[i]`
 - `forall(0, xs.length, (k) => k === i || k === j || xs[k] === old(xs)[k])`
 
-### `tail(xs: readonly int[]): int[]`
+### `tail(xs: readonly T[]): T[]`
 
 A new array with everything but the first item. Empty if there is nothing left.
 
@@ -404,7 +404,7 @@ Proved about the result `r`:
 - `r.length === Math.max(xs.length - 1, 0)`
 - `forall(0, r.length, (i) => r[i] === xs[i + 1])`
 
-### `initial(xs: readonly int[]): int[]`
+### `initial(xs: readonly T[]): T[]`
 
 A new array with everything but the last item. Empty if there is nothing left.
 
@@ -416,7 +416,7 @@ Proved about the result `r`:
 - `r.length === Math.max(xs.length - 1, 0)`
 - `forall(0, r.length, (i) => r[i] === xs[i])`
 
-### `takeRight(xs: readonly int[], n: int): int[]`
+### `takeRight(xs: readonly T[], n: int): T[]`
 
 A new array with the last `n` items, or all of them if there are fewer.
 
@@ -431,7 +431,7 @@ Proved about the result `r`:
 - `r.length === Math.min(n, xs.length)`
 - `forall(0, r.length, (i) => r[i] === xs[xs.length - r.length + i])`
 
-### `dropRight(xs: readonly int[], n: int): int[]`
+### `dropRight(xs: readonly T[], n: int): T[]`
 
 A new array without the last `n` items.
 
@@ -549,7 +549,7 @@ Proved about the result `r`:
 - `r.length === Math.max(end - start, 0)`
 - `forall(0, r.length, (i) => r[i] === start + i)`
 
-### `reverse(xs: int[]): void`
+### `reverse(xs: T[]): void`
 
 Puts the items in the opposite order, changing the array itself.
 
@@ -576,7 +576,7 @@ Proved about the result `r`:
 - `r.length === Math.max(end - start, 0)`
 - `forall(0, r.length, (i) => r[i] === end - 1 - i)`
 
-### `at(xs: readonly int[], positions: readonly int[]): int[]`
+### `at(xs: readonly T[], positions: readonly int[]): T[]`
 
 A new array with the items at the given positions, in that order.
 
@@ -591,7 +591,7 @@ Proved about the result `r`:
 - `r.length === positions.length`
 - `forall(0, r.length, (i) => r[i] === xs[positions[i]])`
 
-### `replaceAll(xs: int[], next: readonly int[]): void`
+### `replaceAll(xs: T[], next: readonly T[]): void`
 
 Replaces everything in `xs` with the items of `next`, changing the array itself.
 
@@ -630,7 +630,7 @@ Proved about the array afterwards:
 - `forall(0, xs.length, (i) => forall(0, values.length, (k) => values[k] !== xs[i]))`
 - `forall(0, old(xs).length, (k) => exists(0, values.length, (j) => values[j] === old(xs)[k]) || exists(0, xs.length, (i) => xs[i] === old(xs)[k]))`
 
-### `removeAt(xs: int[], position: int): int`
+### `removeAt(xs: T[], position: int): T`
 
 Removes the item at `position` and returns it, changing the array itself.
 
@@ -746,7 +746,7 @@ Proved about the result `r`:
 
 `import { … } from "tsproof/std/callback"`
 
-### `findLastIndex(xs: readonly int[], test: (x: int) => boolean): int`
+### `findLastIndex(xs: readonly T[], test: (x: T) => boolean): int`
 
 Position of the last item that passes `test`, or -1.
 
@@ -759,7 +759,7 @@ Proved about the result `r`:
 - `implies(r >= 0, test(xs[r]))`
 - `forall(r + 1, xs.length, (i) => !test(xs[i]))`
 
-### `findLast(xs: readonly int[], test: (x: int) => boolean): int | undefined`
+### `findLast(xs: readonly T[], test: (x: T) => boolean): T | undefined`
 
 The last item that passes `test`, or undefined.
 
@@ -770,7 +770,7 @@ findLast([5, 8, 5, 2], (x) => x > 5); // 8
 Proved about the result `r`:
 - `(r === undefined ? forall(0, xs.length, (i) => !test(xs[i])) : exists(0, xs.length, (k) => xs[k] === r && test(xs[k]) && forall(k + 1, xs.length, (i) => !test(xs[i]))))`
 
-### `countIf(xs: readonly int[], test: (x: int) => boolean): int`
+### `countIf(xs: readonly T[], test: (x: T) => boolean): int`
 
 How many items pass `test`.
 
@@ -782,7 +782,7 @@ Proved about the result `r`:
 - `r === countIfTo(xs, test, xs.length)`
 - `0 <= r && r <= xs.length`
 
-### `sumBy(xs: readonly int[], value: (x: int) => int): int`
+### `sumBy(xs: readonly T[], value: (x: T) => int): int`
 
 Adds up what `value` gives for each item. The limits keep the total exact.
 
@@ -797,7 +797,7 @@ Requires:
 Proved about the result `r`:
 - `r === sumByTo(xs, value, xs.length)`
 
-### `minBy(xs: readonly int[], value: (x: int) => int): int`
+### `minBy(xs: readonly T[], value: (x: T) => int): T`
 
 The item for which `value` is lowest, the first one if several are.
 
@@ -812,7 +812,7 @@ Proved about the result `r`:
 - `forall(0, xs.length, (i) => value(r) <= value(xs[i]))`
 - `exists(0, xs.length, (k) => xs[k] === r && forall(0, k, (i) => value(xs[i]) !== value(r)))`
 
-### `maxBy(xs: readonly int[], value: (x: int) => int): int`
+### `maxBy(xs: readonly T[], value: (x: T) => int): T`
 
 The item for which `value` is highest, the first one if several are.
 
@@ -827,7 +827,7 @@ Proved about the result `r`:
 - `forall(0, xs.length, (i) => value(r) >= value(xs[i]))`
 - `exists(0, xs.length, (k) => xs[k] === r && forall(0, k, (i) => value(xs[i]) !== value(r)))`
 
-### `takeWhile(xs: readonly int[], test: (x: int) => boolean): int[]`
+### `takeWhile(xs: readonly T[], test: (x: T) => boolean): T[]`
 
 A new array with the items from the start, up to the first that fails `test`.
 
@@ -840,7 +840,7 @@ Proved about the result `r`:
 - `forall(0, r.length, (i) => r[i] === xs[i] && test(xs[i]))`
 - `implies(r.length < xs.length, !test(xs[r.length]))`
 
-### `dropWhile(xs: readonly int[], test: (x: int) => boolean): int[]`
+### `dropWhile(xs: readonly T[], test: (x: T) => boolean): T[]`
 
 A new array without the items at the start that pass `test`.
 
@@ -854,7 +854,7 @@ Proved about the result `r`:
 - `forall(0, xs.length - r.length, (i) => test(xs[i]))`
 - `implies(r.length > 0, !test(r[0]))`
 
-### `takeRightWhile(xs: readonly int[], test: (x: int) => boolean): int[]`
+### `takeRightWhile(xs: readonly T[], test: (x: T) => boolean): T[]`
 
 A new array with the items at the end, back to the last that fails `test`.
 
@@ -867,7 +867,7 @@ Proved about the result `r`:
 - `forall(0, r.length, (i) => r[i] === xs[xs.length - r.length + i] && test(r[i]))`
 - `implies(r.length < xs.length, !test(xs[xs.length - r.length - 1]))`
 
-### `dropRightWhile(xs: readonly int[], test: (x: int) => boolean): int[]`
+### `dropRightWhile(xs: readonly T[], test: (x: T) => boolean): T[]`
 
 A new array without the items at the end that pass `test`.
 
@@ -881,7 +881,7 @@ Proved about the result `r`:
 - `forall(r.length, xs.length, (i) => test(xs[i]))`
 - `implies(r.length > 0, !test(r[r.length - 1]))`
 
-### `reject(xs: readonly int[], test: (x: int) => boolean): int[]`
+### `reject(xs: readonly T[], test: (x: T) => boolean): T[]`
 
 A new array with the items that fail `test`, the opposite of `filter`.
 
@@ -894,7 +894,7 @@ Proved about the result `r`:
 - `forall(0, r.length, (i) => !test(r[i]) && exists(0, xs.length, (k) => xs[k] === r[i]))`
 - `forall(0, xs.length, (k) => test(xs[k]) || exists(0, r.length, (i) => r[i] === xs[k]))`
 
-### `remove(xs: int[], test: (x: int) => boolean): void`
+### `remove(xs: T[], test: (x: T) => boolean): void`
 
 Removes the items that pass `test`, changing the array itself.
 
@@ -907,7 +907,7 @@ Proved about the array afterwards:
 - `forall(0, xs.length, (i) => !test(xs[i]) && exists(0, old(xs).length, (k) => old(xs)[k] === xs[i]))`
 - `forall(0, old(xs).length, (k) => test(old(xs)[k]) || exists(0, xs.length, (i) => xs[i] === old(xs)[k]))`
 
-### `times(n: int, value: (i: int) => int): int[]`
+### `times(n: int, value: (i: int) => T): T[]`
 
 A new array with what `value` gives for 0, 1, 2 and so on, `n` items long.
 
@@ -922,7 +922,7 @@ Proved about the result `r`:
 - `r.length === n`
 - `forall(0, n, (i) => r[i] === value(i))`
 
-### `includesWith(xs: readonly int[], value: int, same: (x: int, value: int) => boolean): boolean`
+### `includesWith(xs: readonly T[], value: T, same: (x: T, value: T) => boolean): boolean`
 
 Whether `same` is true for `value` and any item.
 
@@ -933,7 +933,7 @@ includesWith([1, 2, 9], 8, (x, y) => Math.abs(Math.floor(x / 2) - Math.floor(y /
 Proved about the result `r`:
 - `r === exists(0, xs.length, (i) => same(xs[i], value))`
 
-### `differenceBy(xs: readonly int[], ys: readonly int[], key: (x: int) => int): int[]`
+### `differenceBy(xs: readonly T[], ys: readonly T[], key: (x: T) => int): T[]`
 
 A new array with the items of `xs` for which `ys` has none with an equal `key`.
 
@@ -947,7 +947,7 @@ Proved about the result `r`:
 - `forall(0, r.length, (i) => forall(0, ys.length, (k) => !(key(ys[k]) === key(r[i]))))`
 - `forall(0, xs.length, (k) => exists(0, ys.length, (j) => key(ys[j]) === key(xs[k])) || exists(0, r.length, (i) => r[i] === xs[k]))`
 
-### `uniqueBy(xs: readonly int[], key: (x: int) => int): int[]`
+### `uniqueBy(xs: readonly T[], key: (x: T) => int): T[]`
 
 A new array with the items of `xs`, leaving out each one with an equal `key` as one already kept.
 
@@ -961,7 +961,7 @@ Proved about the result `r`:
 - `forall(0, r.length, (i) => exists(0, xs.length, (k) => xs[k] === r[i]))`
 - `forall(0, xs.length, (k) => exists(0, r.length, (i) => key(r[i]) === key(xs[k])))`
 
-### `differenceWith(xs: readonly int[], ys: readonly int[], same: (x: int, y: int) => boolean): int[]`
+### `differenceWith(xs: readonly T[], ys: readonly T[], same: (x: T, y: T) => boolean): T[]`
 
 A new array with the items of `xs` for which `ys` has none that is the `same`.
 
@@ -975,7 +975,7 @@ Proved about the result `r`:
 - `forall(0, r.length, (i) => forall(0, ys.length, (k) => !(same(ys[k], r[i]))))`
 - `forall(0, xs.length, (k) => exists(0, ys.length, (j) => same(ys[j], xs[k])) || exists(0, r.length, (i) => r[i] === xs[k]))`
 
-### `uniqueWith(xs: readonly int[], same: (x: int, y: int) => boolean): int[]`
+### `uniqueWith(xs: readonly T[], same: (x: T, y: T) => boolean): T[]`
 
 A new array with the items of `xs`, leaving out each one that is the `same` as one already kept.
 
@@ -989,7 +989,7 @@ Proved about the result `r`:
 - `forall(0, r.length, (i) => exists(0, xs.length, (k) => xs[k] === r[i]))`
 - `forall(0, xs.length, (k) => exists(0, r.length, (i) => r[i] === xs[k] || same(r[i], xs[k])))`
 
-### `sortedIndexBy(xs: readonly int[], item: int, key: (x: int) => int): int`
+### `sortedIndexBy(xs: readonly T[], item: T, key: (x: T) => int): int`
 
 Lowest position where `item` can be inserted and keep the array sorted by `key`.
 
@@ -1009,7 +1009,7 @@ Proved about the result `r`:
 
 `import { … } from "tsproof/std/nested"`
 
-### `chunk(xs: readonly int[], size: int): int[][]`
+### `chunk(xs: readonly T[], size: int): T[][]`
 
 Splits an array into parts of `size` items. The last part has what is left.
 
@@ -1025,7 +1025,7 @@ Proved about the result `r`:
 - `forall(0, r.length, (i) => r[i].length === Math.min(size, xs.length - i * size))`
 - `forall(0, r.length, (i) => forall(0, r[i].length, (j) => r[i]![j] === xs[i * size + j]))`
 
-### `zip(xs: readonly int[], ys: readonly int[]): int[][]`
+### `zip(xs: readonly T[], ys: readonly T[]): T[][]`
 
 Pairs up items at the same position. Stops at the end of the shorter array.
 
@@ -1037,7 +1037,7 @@ Proved about the result `r`:
 - `r.length === Math.min(xs.length, ys.length)`
 - `forall(0, r.length, (i) => r[i].length === 2 && r[i]![0] === xs[i] && r[i]![1] === ys[i])`
 
-### `zipWith(xs: readonly int[], ys: readonly int[], join: (x: int, y: int) => int): int[]`
+### `zipWith(xs: readonly A[], ys: readonly B[], join: (x: A, y: B) => C): C[]`
 
 Like `zip`, but gives what `join` makes of each pair.
 
@@ -1049,7 +1049,7 @@ Proved about the result `r`:
 - `r.length === Math.min(xs.length, ys.length)`
 - `forall(0, r.length, (i) => r[i] === join(xs[i], ys[i]))`
 
-### `column(rows: readonly (readonly int[])[], position: int): int[]`
+### `column(rows: readonly (readonly T[])[], position: int): T[]`
 
 One column of a table: the item at `position` in each row.
 
@@ -1064,7 +1064,7 @@ Proved about the result `r`:
 - `r.length === rows.length`
 - `forall(0, r.length, (i) => r[i] === rows[i]![position])`
 
-### `unzip(rows: readonly (readonly int[])[], width: int): int[][]`
+### `unzip(rows: readonly (readonly T[])[], width: int): T[][]`
 
 Turns rows of `width` items into `width` columns. Undoes `zip` when `width` is 2.
 
@@ -1079,7 +1079,7 @@ Proved about the result `r`:
 - `r.length === width`
 - `forall(0, r.length, (j) => r[j].length === rows.length && forall(0, rows.length, (i) => r[j]![i] === rows[i]![j]))`
 
-### `flatten(xss: readonly (readonly int[])[]): int[]`
+### `flatten(xss: readonly (readonly T[])[]): T[]`
 
 Joins arrays into one, in order.
 
@@ -1268,19 +1268,19 @@ How many of the first `n` items equal `target`.
 
 Defined as `n <= 0 ? 0 : countTo(xs, target, n - 1) + (xs[n - 1] === target ? 1 : 0)`.
 
-### `countIfTo(xs: readonly int[], test: (x: int) => boolean, n: int): int`
+### `countIfTo(xs: readonly T[], test: (x: T) => boolean, n: int): int`
 
 How many of the first `n` items pass `test`.
 
 Defined as `n <= 0 ? 0 : countIfTo(xs, test, n - 1) + (test(xs[n - 1]) ? 1 : 0)`.
 
-### `sumByTo(xs: readonly int[], value: (x: int) => int, n: int): int`
+### `sumByTo(xs: readonly T[], value: (x: T) => int, n: int): int`
 
 Sum of what `value` gives for the first `n` items.
 
 Defined as `n <= 0 ? 0 : sumByTo(xs, value, n - 1) + value(xs[n - 1])`.
 
-### `sizeTo(xss: readonly (readonly int[])[], n: int): int`
+### `sizeTo(xss: readonly (readonly T[])[], n: int): int`
 
 How many items the first `n` arrays hold together.
 
