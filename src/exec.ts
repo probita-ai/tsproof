@@ -1,8 +1,8 @@
 import ts from "typescript";
 import { type Fn, THIS, classSort, baseClass, collectionSort, contractName, isSuperCall, resolveSymbol, sortOf } from "./frontend.ts";
 import {
-  OTHER, ASCII, SHARED, and, type ArrayVal, type FnSort, type Lit, MAX_SAFE, type MapSort, type MapVal, SPACE, type RecordVal, type Scalar, type Sort, Unsupported, type Val, assemble, blank, couldBe, exactly, fill, holdsAggregate, inRange, isGeneric, isScalar,
-  itemAt, leaves, sameSort, seal, shapeOf, showSort, smtDouble, smtInt, smtScalar, smtString, unionOf, valueAt,
+  OTHER, ASCII, SHARED, TooNarrow, and, type ArrayVal, type FnSort, type Lit, MAX_SAFE, type MapSort, type MapVal, SPACE, type RecordVal, type Scalar, type Sort, Unsupported, type Val, assemble, blank, couldBe, exactly, fill, holdsAggregate, inRange, isGeneric, isScalar,
+  itemAt, leaves, sameSort, seal, shapeOf, showSort, smtDouble, smtInt, smtScalar, smtString, unionOf, valueAt, widen,
 } from "./values.ts";
 import { type FnGoals, type Generator, type Obligation, isRandom } from "./vcgen.ts";
 
@@ -155,6 +155,7 @@ export class Exec {
     const sort = `(Array Int ${leaves(elem)[part]})`, name = this.g.bagName(sort, `beyond ${part} ${exactly(elem)}`);
     this.out.decls.set(name, sort);
     this.positions.add(name);
+    SHARED.set(name, sort);
     return name;
   }
   /** How often each value occurs in an array: a solver array from values to numbers. */
@@ -645,7 +646,7 @@ export class Exec {
         : from.k === "number" && to.k === "int" ? " (declare it as int if it is always a safe integer)" : "";
       throw new Unsupported(at, `expected ${showSort(to)}, found ${showSort(from)}${hint}`);
     };
-    if (v.k === "absent") return this.freshVal(to, "missing", st);
+    if (v.k === "absent") return this.anything(to, st, m);
     if (v.k === "ref") {
       const now = this.view(v, st.heap) as Held;
       if (to.k === "union") {
@@ -677,7 +678,8 @@ export class Exec {
       if (v.k !== to.k) return fail();
       const of = (to as { of?: Lit[] }).of;
       const known = !of || (v.lit !== undefined ? of.includes(v.lit) : v.of?.every((l) => of.includes(l)));
-      if (!known && !m.contract) this.prove("type", `value is one of ${of!.map((l) => JSON.stringify(l)).join(", ")}: ${at.getText()}`, at, this.among(v.k, v.t, of!), st);
+      if (!known && m.contract) throw new TooNarrow(at, `this may be something else than ${of!.map((l) => JSON.stringify(l)).join(", ")}: ${at.getText()}`);
+      if (!known) this.prove("type", `value is one of ${of!.map((l) => JSON.stringify(l)).join(", ")}: ${at.getText()}`, at, this.among(v.k, v.t, of!), st);
       return { k: v.k, t: v.t, lit: v.lit, of };
     }
     if (v.k !== to.k) return fail();
@@ -1259,7 +1261,7 @@ export class Exec {
     if (o0.k === "ref" && o0.id === this.self && o.k === "record" && o.fields[name]?.k === "absent") throw new Unsupported(e, `'${name}' is read before it is set`);
     if (o.k !== "union") return read(o);
     // Read the field from whichever alternative holds; the ones without it must be impossible.
-    const real = o.alts.map((a) => (a.k === "absent" ? this.freshVal(a.sort, "missing", st) : this.view(a, st.heap)));
+    const real = o.alts.map((a) => (a.k === "absent" ? this.anything(a.sort, st, m) : this.view(a, st.heap)));
     const kept = real.flatMap((a, i) => (has(a) ? [i] : []));
     if (kept.length === 0) throw new Unsupported(e, `property '${name}' of ${o.name} is not supported`);
     this.require(o, kept, owner, st, m);
@@ -1475,6 +1477,13 @@ export class Exec {
   }
 
   arrayLiteral(e: ts.ArrayLiteralExpression, st: State, m: Mode, elem?: Sort): Val {
+    try { return this.itemsOf(e, st, m, false, elem); } catch (x) {
+      // In `[...xs, n]`, where the items of xs are 1 or 2 and n is any int, nothing says that n is 1 or 2.
+      if (!(x instanceof TooNarrow)) throw x;
+      return this.itemsOf(e, st, m, true, elem);
+    }
+  }
+  private itemsOf(e: ts.ArrayLiteralExpression, st: State, m: Mode, wide: boolean, elem?: Sort): Val {
     let base: ArrayVal | undefined;
     const items: ts.Expression[] = [];
     e.elements.forEach((x, i) => {
@@ -1485,7 +1494,8 @@ export class Exec {
       base = v;
     });
     const mark = this.g.nextId;
-    const known = elem ?? base?.elem;
+    if (wide && base) base = { ...base as ArrayVal, elem: widen((base as ArrayVal).elem) };
+    const own = elem ?? base?.elem, known = wide && own ? widen(own) : own;
     const vals = items.map((x) => (known ? this.evalAs(x, known, st, m) : this.eval(x, st, m)));
     const sorts = vals.map((v) => this.sortOfVal(v, st.heap)), simple = sorts.every((s) => isScalar(s));
     const kind = known ?? (simple && sorts.some((s) => s.k === "number") ? { k: "number" as const } : simple && sorts[0] ? { k: sorts[0].k as Scalar } : sorts[0]);

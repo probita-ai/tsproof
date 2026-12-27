@@ -189,3 +189,15 @@ export const bad_ensures_nothing = (a: int | undefined, c: int | null): int => {
 export const bad_ensures_equal = (a: int | undefined, c: int | null): int => { total(); requires(a === undefined && c === null); ensures(() => a! === c!); return 0; };
 export const ok_there = (a: 1 | 2 | undefined): int => { total(); requires(a !== undefined); ensures((r) => r === a! && a! < 3); return a!; };
 `), []));
+
+test("an item added in a contract is not limited to the literals before it", async () => assert.deepEqual(await mismatches(`
+type R = { v: 1 | 2 };
+export const bad_throw_int = (xs: (1 | 2)[], n: int): int => { total(); assert([...xs, n][xs.length] === n); if (n === 7) throw new Error("boom"); return 0; };
+export const bad_ensures_int = (xs: (1 | 2)[], n: int): int => { total(); ensures((r) => [...xs, n][xs.length] === r); ensures((r) => r === 1 || r === 2); return n; };
+export const bad_ensures_text = (xs: ("a" | "b")[], s: string): string => { total(); ensures((r) => [...xs, s][xs.length] === r); ensures((r) => r === "a" || r === "b"); return s; };
+export const bad_ensures_maybe = (xs: (1 | 2 | undefined)[], n: int): int => { total(); ensures((r) => [...xs, n][xs.length] === r); ensures((r) => r === 1 || r === 2); return n; };
+export const ok_seven = (xs: (1 | 2)[], n: int): int => { total(); requires([...xs, n][xs.length] === 7 && n === 7); ensures((r) => r === 7); return n; };
+export const ok_same = (xs: (1 | 2)[]): (1 | 2)[] => { total(); fresh(); requires(xs.length < 9); ensures((r) => T.equal(r, [...xs, 1])); return [...xs, 1]; };
+const past = (x: int): int => { spec(); return [x][5]!; };
+export const bad_ensures_past = (x: int): int => { total(); ensures((r) => r === past(x)); return 0; };
+`), []));

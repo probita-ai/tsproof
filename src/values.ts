@@ -58,6 +58,21 @@ export class Unsupported extends Error {
   }
 }
 
+/** A contract uses a value where only certain literals fit, and it may be another one. */
+export class TooNarrow extends Unsupported {}
+
+/** The type without any limits to literal values. */
+export const widen = (s: Sort): Sort => {
+  switch (s.k) {
+    case "array": return { k: "array", elem: widen(s.elem) };
+    case "record": return { ...s, fields: Object.fromEntries(Object.entries(s.fields).map(([f, x]) => [f, widen(x)])) };
+    case "map": return { ...s, key: widen(s.key), ...(s.val && { val: widen(s.val) }) };
+    case "union": return { ...s, alts: s.alts.map(widen) };
+    case "int": case "number": case "bool": case "string": return { k: s.k };
+    default: return s;
+  }
+};
+
 /** JavaScript strings are UTF-16, so each code unit becomes one solver character and lengths agree. */
 export const smtString = (s: string): string =>
   `"${s.split("").map((c) => (/[A-Za-z0-9 ]/.test(c) ? c : `\\u{${c.charCodeAt(0).toString(16)}}`)).join("")}"`;
