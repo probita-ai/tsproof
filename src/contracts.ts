@@ -13,6 +13,12 @@ export const requires = (_condition: boolean): void => {};
 /** Postcondition over the return value: `ensures((r) => r >= 0)`. */
 export const ensures = (_predicate: (result: any) => boolean): void => {};
 
+/**
+ * The function throws exactly when this holds of its arguments, and returns otherwise. A caller has to rule it out,
+ * catch it, or have a `throws` of its own. With several, it throws when any of them holds.
+ */
+export const throws = (_condition: boolean): void => {};
+
 /** Fact that holds each time the loop condition is about to be evaluated. Goes at the top of a loop body. */
 export const invariant = (_condition: boolean): void => {};
 

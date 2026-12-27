@@ -14,6 +14,8 @@ export interface Fn {
   requires: ts.Expression[];
   ensures: ts.ArrowFunction[];
   decreases?: ts.Expression;
+  /** It throws when one of these holds on entry, and only then. */
+  throws: ts.Expression[];
   total: boolean;
   spec: boolean;
   trusted: boolean;
@@ -46,7 +48,7 @@ export interface Project {
 /** Stands for `this` wherever parameters are looked up. */
 export const THIS = { name: "this" } as ts.Symbol;
 
-const HEADER = new Set(["requires", "ensures", "decreases", "total", "spec", "trusted", "modifies", "fresh"]);
+const HEADER = new Set(["requires", "ensures", "decreases", "total", "spec", "trusted", "modifies", "fresh", "throws"]);
 
 export const collectFiles = (inputs: string[]): string[] => {
   const out: string[] = [];
@@ -342,7 +344,7 @@ export const loadProject = (paths: string[], sources?: Sources): Project => {
       const symbol = checker.getSymbolAtLocation(name)!;
       const has = (n: string): boolean => headers.some((h) => h.name === n);
       const fn: Fn = {
-        id: id++, name: owner ? `${owner.name!.text}.${ts.isConstructorDeclaration(node) ? "constructor" : name.text}` : name.text, node, file, symbol, params: [], ret: { k: "void" }, requires: [], ensures: [],
+        id: id++, name: owner ? `${owner.name!.text}.${ts.isConstructorDeclaration(node) ? "constructor" : name.text}` : name.text, node, file, symbol, params: [], ret: { k: "void" }, requires: [], ensures: [], throws: [],
         total: has("total"), spec: has("spec"), trusted: has("trusted"), modifies: [], fresh: has("fresh"), overrides: [], library: isLibrary(file), body: statements.slice(headers.length),
       };
       fns.set(symbol, fn);
@@ -382,6 +384,7 @@ export const loadProject = (paths: string[], sources?: Sources): Project => {
             }
           }
           if (h === "requires") fn.requires.push(arg!);
+          if (h === "throws") fn.throws.push(arg!);
           if (h === "decreases") {
             if (fn.decreases) throw new Unsupported(call, "only one decreases clause is allowed");
             fn.decreases = arg!;
@@ -395,7 +398,7 @@ export const loadProject = (paths: string[], sources?: Sources): Project => {
           }
         }
         if (fn.fresh && !["array", "record", "map"].includes(fn.ret.k)) throw new Unsupported(name, "fresh() is for functions that return an array, object, Map or Set");
-        if (fn.spec && (fn.trusted || fn.fresh || fn.modifies.length || fn.requires.length || fn.ensures.length)) {
+        if (fn.spec && (fn.trusted || fn.fresh || fn.modifies.length || fn.requires.length || fn.ensures.length || fn.throws.length)) {
           throw new Unsupported(name, "a spec function takes only spec() and decreases(...)");
         }
       } catch (e) {

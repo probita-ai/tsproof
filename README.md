@@ -61,6 +61,7 @@ Contracts are ordinary function calls at the top of a function or class method, 
 | --- | --- |
 | `requires(p)` | Callers must prove `p`. The body may rely on it. |
 | `ensures((r) => p)` | `p` holds for the returned value `r`. |
+| `throws(p)` | The function throws exactly when `p` holds of its arguments. See [below](#functions-that-throw). |
 | `total()` | The function always terminates. |
 | `decreases(n)` | An integer that never goes below 0 and falls on each loop pass or recursive call. Not needed for `for...of`. |
 | `invariant(p)` | Holds every time a loop condition is evaluated. Goes first in the loop body. |
@@ -120,6 +121,30 @@ export class Wallet {
 ```
 
 After `new Wallet(10)`, callers know what the constructor promises. A constructor that does nothing but store its parameters needs no contract. Constructors of classes that extend another class can't have one yet, and such classes can't be made with `new` in verified code.
+
+### Functions that throw
+
+Without `throws`, every `throw` must be proved unreachable. With it, the function must throw when the condition holds, and only then:
+
+```ts
+export const withdraw = (balance: int, amount: int): int => {
+  total();
+  requires(balance >= 0);
+  throws(amount <= 0 || amount > balance);
+  ensures((r) => r === balance - amount && r >= 0);
+  if (amount <= 0 || amount > balance) throw new RangeError("cannot withdraw this much");
+  return balance - amount;
+};
+
+export const tryWithdraw = (balance: int, amount: int): int => {
+  total();
+  requires(balance >= 0);
+  ensures((r) => r === (0 < amount && amount <= balance ? balance - amount : balance));
+  try { return withdraw(balance, amount); } catch { return balance; }
+};
+```
+
+A caller has to rule the condition out, catch the error, or have a `throws` of its own. After a `catch`, tsproof knows what was changed before the error, but not what the error was.
 
 ### Generic functions
 
@@ -194,16 +219,16 @@ The [VS Code extension](editors/vscode) shows which functions are proved, and wh
 
 - **Values:** `int`, `number`, `boolean`, `string`, plain records, arrays of any of these (also nested), optional fields, `null` and `undefined`, `Map` and `Set` with `int`, `string` or `boolean` keys, literal types, unions, and class instances.
 - **Operators:** arithmetic, comparison, `&&`, `||`, `!`, `??`, `?.`, `? :`, `typeof`, and `&`, `|`, `^`, `~`, `<<`, `>>` and `>>>` on `int`.
-- **Statements:** `let` and `const`, `if`, `switch`, `while`, `for`, `for...of` over arrays, `array.entries()`, a `Map` or a `Set`, `break`, `continue`, destructuring with defaults, and assignment to variables, array items and fields.
+- **Statements:** `let` and `const`, `if`, `switch`, `while`, `for`, `for...of` over arrays, `array.entries()`, a `Map` or a `Set`, `break`, `continue`, `throw` with a built-in error, `try` with `catch` but not `finally`, destructuring with defaults, and assignment to variables, array items and fields.
 - **Objects:** `new` for your own classes (see [class methods](#class-methods)), and copying and merging with `{ ...a, ...b }`.
-- **`Map` and `Set`:** `get`, `has`, `set`, `add`, `delete`, `clear` and `size`. `new Map(other)`, `new Set(items)`, `[...set]`, `[...map.keys()]` and `[...map.values()]` make copies and lists. Nothing is known about the order of the keys. See [maps.ts](examples/verified/maps.ts).
+- **`Map` and `Set`:** `get`, `has`, `set`, `add`, `delete`, `clear` and `size`. `new Map(other)`, `new Set(items)`, `[...set]`, `[...map.keys()]` and `[...map.values()]` make copies and lists. Nothing is known about the order of the keys. The size of `new Set(items)` is known to be `items.length` if nothing is repeated, and otherwise only to be less. See [maps.ts](examples/verified/maps.ts).
 - **Random values:** `Math.random()`, known only to be at least 0 and below 1, and `Math.floor(Math.random() * n)` as an `int`. What is proved holds for every outcome.
 - **Calls:** recursion, functions and methods with contracts, some `Math` and `Number` functions, `slice`, `push` and `pop` on arrays, `every`, `some`, `find`, `findIndex`, `map`, `filter` and `reduce` with an arrow function written in place, and most string methods (below).
 - **Strings:** `<`, `<=`, `>`, `>=`, `includes`, `startsWith`, `endsWith`, `indexOf`, `lastIndexOf`, `charAt`, `charCodeAt`, `slice`, `replace` and `replaceAll` with two strings, `repeat`, `padStart`, `padEnd`, `trim`, `trimStart`, `trimEnd`, and `toUpperCase` and `toLowerCase` on text that is proved to be ASCII. New text given to `replace` must be proved to have no `$`, which JavaScript treats specially. `String(x)`, `x.toString()` and `${x}` work for `int` and `boolean`.
 - **Generic functions:** proved once for every type (see [above](#generic-functions)). Generic interfaces and type aliases work too, but not generic classes.
 - **Functions as parameters:** a parameter can be a function that takes and returns any of these values. Contracts can call it. Callers pass an arrow function, or the name of a `total()` function that has a contract.
 
-Not supported, and reported as an error if used in a verified function: changing an array, `Map` or object that is inside another one that was passed in, or inside an array or `Map` (replace it instead, as in `xs[i] = { ...xs[i]!, price: 1 }` or put a changed copy in its place), `Map` keys that are `number` or objects, other closures, such as returning a function or keeping one in an object, a call to one of your functions inside an arrow given to an array method (`reduce` allows it), `map`, `filter`, `find` and `reduce` in contracts, async code, generic classes, `...rest` when destructuring, calls in optional chains, exceptions used for control flow, bitwise operators on `number`, and calls to functions with no contract. The [roadmap](docs/roadmap.md) lists what is planned.
+Not supported, and reported as an error if used in a verified function: changing an array, `Map` or object that is inside another one that was passed in, or inside an array or `Map` (replace it instead, as in `xs[i] = { ...xs[i]!, price: 1 }` or put a changed copy in its place), `Map` keys that are `number` or objects, other closures, such as returning a function or keeping one in an object, a call to one of your functions inside an arrow given to an array method (`reduce` allows it), `map`, `filter`, `find` and `reduce` in contracts, async code, generic classes, `...rest` when destructuring, calls in optional chains, `finally`, using the value that was caught, bitwise operators on `number`, and calls to functions with no contract. The [roadmap](docs/roadmap.md) lists what is planned.
 
 ## What a pass relies on
 

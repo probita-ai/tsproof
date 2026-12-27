@@ -22,6 +22,7 @@ ${list("Requires", e.requires)}${list(e.signature.endsWith(": void") ? "Proved a
 const CONTRACTS: [string, string][] = [
   ["requires(p)", "Callers must prove `p`. The body may rely on it."],
   ["ensures((r) => p)", "`p` holds for the returned value `r`."],
+  ["throws(p)", "The function throws exactly when `p` holds of its arguments."],
   ["total()", "The function always terminates."],
   ["invariant(p)", "Holds every time a loop condition is evaluated."],
   ["decreases(n)", "An integer that falls on each pass or recursive call and never goes below 0."],

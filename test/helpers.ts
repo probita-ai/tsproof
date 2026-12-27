@@ -9,7 +9,7 @@ export const check = async (source: string, timeout = 20_000): Promise<Report> =
   const dir = path.join(TMP, `${process.pid}-${n++}`);
   fs.mkdirSync(dir, { recursive: true });
   const file = path.join(dir, "input.ts");
-  fs.writeFileSync(file, `import * as T from "tsproof";\nimport { assert, assume, decreases, ensures, fresh, exists, forall, implies, index, type int, invariant, modifies, old, requires, spec, total, trusted } from "tsproof";\n${source}`);
+  fs.writeFileSync(file, `import * as T from "tsproof";\nimport { assert, assume, decreases, ensures, fresh, exists, forall, implies, index, type int, invariant, modifies, old, requires, spec, throws, total, trusted } from "tsproof";\n${source}`);
   try {
     return await verify([file], { timeout });
   } finally {

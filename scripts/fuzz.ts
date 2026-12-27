@@ -39,6 +39,7 @@ const mapped = <T, U>(xs: readonly T[], f: (x: T) => U): U[] => {
 class Trap extends Error {}
 const trap = (why: string): never => { throw new Trap(why); };
 const RUNTIME = {
+  $real: (e: unknown): void => { if (e instanceof Trap) throw e; },
   $int: (n: number): number => (Number.isSafeInteger(n) ? n : trap("overflow")),
   $at: <T>(xs: T[], i: number): T => (i >= 0 && i < xs.length ? xs[i]! : trap("bounds")),
   $put: <T>(xs: T[], i: number, v: T): void => { if (i < 0 || i >= xs.length) trap("bounds"); xs[i] = v; },
@@ -65,6 +66,7 @@ class Writer {
   loops = false;
   inLoop = 0;
   inCallback = false;
+  inTry = 0;
   constructor(rand: () => number) { this.rand = rand; }
 
   int(lo: number, hi: number): number { return lo + Math.floor(this.rand() * (hi - lo + 1)); }
@@ -241,7 +243,8 @@ class Writer {
       // Nothing is known about the order, so what the run gives may be neither proved nor disproved.
       choices.push(() => { this.loops = true; const name = this.name(), text = `[...${v.name}${v.kind === "map" ? this.pick([".keys()", ".values()"]) : ""}]`; this.vars.push({ name, kind: "ints", writable: true }); return { ts: `const ${name} = ${text};`, js: `const ${name} = ${text};` }; });
     }
-    for (const v of this.has("ints")) choices.push(() => { const name = this.name(); this.vars.push({ name, kind: "set", writable: true }); return { ts: `const ${name} = new Set(${v.name});`, js: `const ${name} = new Set(${v.name});` }; });
+    // With some items repeated, the exact size is not known.
+    for (const v of this.has("ints")) choices.push(() => { this.loops = true; const name = this.name(); this.vars.push({ name, kind: "set", writable: true }); return { ts: `const ${name} = new Set(${v.name});`, js: `const ${name} = new Set(${v.name});` }; });
     for (const v of writable("points")) {
       const item = (): Code => { const x = this.expr("int", 1), y = this.expr("int", 0); return { ts: `{ x: ${x.ts}, y: ${y.ts} }`, js: `{ x: ${x.js}, y: ${y.js} }` }; };
       choices.push(() => { const i = this.index(v.name, 0), e = item(); return { ts: `${v.name}[${i.ts}] = ${e.ts};`, js: `$put(${v.name}, ${i.js}, ${e.js});` }; });
@@ -280,7 +283,15 @@ class Writer {
       this.vars.push({ name: x, kind: "int" });
       return { ts: `const [${x} = ${d.ts}] = ${v.name};`, js: `const [${x} = ${d.js}] = ${v.name};` };
     });
+    if (this.inTry) choices.push(() => { const c = this.expr("bool", 1, true); return { ts: `if (${c.ts}) throw new Error("x");`, js: `if (${c.js}) throw new Error("x");` }; });
     if (depth > 0) {
+      choices.push(() => {
+        this.inTry++;
+        const a = this.block(this.int(1, 3), depth - 1, ret);
+        this.inTry--;
+        const b = this.block(this.int(0, 2), depth - 1, ret);
+        return { ts: `try { ${a.ts} } catch { ${b.ts} }`, js: `try { ${a.js} } catch (e) { $real(e); ${b.js} }` };
+      });
       choices.push(() => {
         const c = this.expr("bool", 2, true), a = this.block(this.int(1, 2), depth - 1, ret), b = this.block(this.int(0, 2), depth - 1, ret);
         return { ts: `if (${c.ts}) { ${a.ts} } else { ${b.ts} }`, js: `if (${c.js}) { ${a.js} } else { ${b.js} }` };
@@ -347,6 +358,7 @@ const FEATURES = [
   /\.length\]!/, /\[\(-1\)\]!/, /\]!/, /\?\./, /!\.x/, /\.slice/, /\.slice\(\(-\d/, /\.(trim|trimStart|trimEnd)\(/, /\.replace/, /\.(pad|repeat)/, /\.slice\([^,]*, \(-\d/, /(v\d+) = \w+\.map.*\1\.length/, /\.charAt/, /includes|With/, / \? /, /&&|\|\|/, / (===|!==) /, / (<|<=|>|>=) /,
   /switch \(a\).*case -?\d+: \{[^{}]*\} (case -?\d+|default): \{ if \([^{}]*return/, /default: .*case/, /\]!\.[xy]/, /\] = \{/, /push\(\{/, /Point\[\] = \w+\.(map|filter|slice)/, /find\(\(p\)/, /entries/, /entries.*(break|continue)/, /\.every/, /\.some/, /\.findIndex/, /\.find\(/, /\.reduce/, /(v\d+) = \w+\.map.*\1[.[]/, /(v\d+) = \w+\.filter.*\1\[/, /(v\d+) = \w+\.filter.*\1\.length/, /\.push/, /\] = [^m]/, /\.[xy] = /, /const v\d+ = [a-dv]\d*;.*(\] = |\.[xy] = )/, /const \{/, /const \[v\d+ = /, /\+= /, /if \(.*return.*return/,
   /\.get\([^)]*\) \?\?/, /\.get\(.*\)!/, /\.has\(/, /\.set\(.*\.size/, /\.add\(/, /\.delete\(.*(size|has)/, /\.clear\(\)/, /(v\d+) = new \w+\((v\d+)\);.* \1\.(set|add|delete|clear)\(.*\2\.(size|has|get)/, /(v\d+) = new \w+\((v\d+)\);.* \2\.(set|add|delete|clear)\(.*\1\.(size|has|get)/, /= new Set\(\w+\)/, /\[\.\.\.\w+\.keys/, /\[\.\.\.\w+\.values/, /\[\.\.\.\w+\]/,
+  /try \{.*throw.*\} catch \{ \w/, /try \{ .*(=|push|set).*throw.*\} catch \{.*return/, /for .*try \{.*throw.*catch/,
   /choose\(/, /lastOf\(\w+, [^{]/, /lastOf\(\w+, \{/, /swapEnds\((\w+)\).*\1[.[]/, /(v\d+) = mapped\(.*\1[.[]/,
 ];
 

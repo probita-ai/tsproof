@@ -151,7 +151,8 @@ Each failed goal has a `kind`, often a `counterexample`, and a `hint`.
 | `alias` | A changed argument is also passed as another argument | Pass a copy |
 | `argument` | A built-in method would throw, or do something special, with this argument | Rule the value out with a check or `requires` |
 | `length` | An array could get an invalid length | Bound the number of items |
-| `throw` | A `throw` can be reached | Rule the case out |
+| `throw` | A `throw`, or a call to a function that has `throws(…)`, can be reached | Rule the case out, catch it, or add `throws(…)` |
+| `throws` | The function throws in other cases than its `throws(…)` says | Make the check and the condition agree |
 | `override` | A method breaks the contract of the one it replaces | Accept as much and promise as much |
 | `trivial` | The postconditions hold whatever is returned | Say what the result is |
 | `vacuous` | No input meets `requires` | Fix the contradiction |

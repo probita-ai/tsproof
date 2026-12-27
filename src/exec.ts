@@ -80,6 +80,10 @@ export class Exec {
   entry = new Map<ts.Symbol, Val>();
   entryHeap: Heap = new Map();
   entryMeasure?: string;
+  /** Whether the function has to throw, from its arguments. */
+  private throwing = "false";
+  /** Open try blocks, each with the states in which something in it threw. */
+  private tries: State[][] = [];
   specSelf?: { fn: Fn; name: string; types?: Map<ts.Symbol, Sort> };
   outcomes: Outcome[] = [];
   private checker: ts.TypeChecker;
@@ -223,6 +227,7 @@ export class Exec {
     this.enter(st, inputs, inputHeap);
     for (const r of fn.requires) st.facts.push(this.bool(r, { ...st, clause: true }, CONTRACT));
     this.out.pre = [...st.facts];
+    this.throwing = anyOf(fn.throws.map((t) => this.bool(t, { ...st, clause: true }, CONTRACT)));
     if (fn.decreases) this.entryMeasure = this.int(fn.decreases, { ...st, clause: true }, CONTRACT);
     st.old = this.entryHeap;
     if (fn.trusted) {
@@ -242,6 +247,7 @@ export class Exec {
         if (fn.ret.k !== "void" && !this.accepts(fn.ret, "undefined")) this.prove("return", "every path returns a value", fn.node, "false", o.st);
         o.val = fn.ret.k === "void" ? { k: "void" } : this.coerce(this.accepts(fn.ret, "undefined") ? { k: "undefined" } : { k: "absent", sort: fn.ret }, fn.ret, fn.node, o.st, CODE);
       }
+      if (fn.throws.length) this.prove("throws", `returns only when it should not throw: ${fn.throws.map((t) => t.getText()).join(" || ")}`, fn.throws[0]!, `(not ${this.throwing})`, o.st, o.node);
       if (fn.fresh) this.checkFresh(o);
       for (const e of fn.ensures) {
         const env = new Map(this.entry);
@@ -760,6 +766,7 @@ export class Exec {
     if (this.g.varies(fn)) no("it uses Math.random() or a trusted function, so it may give a different result each time");
     if (!fn.total) no("it is not total()");
     if (fn.modifies.length) no("it changes its arguments");
+    if (fn.throws.length) no("it can throw");
     if (this.g.sameGroup(this.fn, fn) || fn === this.fn) no("it can call back into this function, so nothing shows that this ends");
     if (fn.params.length > sort.params.length || fn.params.some((p, i) => !sameSort(p.sort, sort.params[i]!)) || !sameSort(fn.ret, sort.ret)) no(`its type is not ${showSort(sort)}`);
     this.out.deps.add(fn);
@@ -1394,6 +1401,16 @@ export class Exec {
     }
     if (this.g.sameGroup(this.fn, callee) && (this.fn.total || this.fn.decreases)) this.terminates(callee, env, e, st, start.heap);
 
+    if (callee.throws.length) {
+      const bad = anyOf(callee.throws.map((t) => this.bool(t, cs, CONTRACT))), s = fork(st);
+      s.facts.push(bad);
+      s.summarized = true;
+      // It may have made some of its changes before it threw.
+      for (const i of targets) this.forget((args[i] as { id: number }).id, undefined, s, e, this.g.replaces(callee));
+      this.raise(s, e, `${callee.name} does not throw: ${callee.throws.map((t) => t.getText()).join(" || ")}`);
+      st.facts.push(`(not ${bad})`);
+    }
+
     const before: Heap = new Map(start.heap);
     for (const i of targets) this.forget((args[i] as { id: number }).id, undefined, st, e, this.g.replaces(callee));
     let result = this.freshVal(ret, callee.name.replace(/.*\./, ""), st);
@@ -1460,7 +1477,7 @@ export class Exec {
   /** Evaluate only to learn something, and leave no trace. */
   private trial<T>(f: () => T): T | undefined {
     const { obligations, assumptions, decls } = this.out, n = obligations.length, a = assumptions.length, before = new Map(decls);
-    const { touched, effectful, wanted, asked } = this;
+    const { touched, effectful, wanted, asked } = this, open = this.tries.at(-1), threw = open?.length ?? 0;
     this.touched = new Map();
     this.effectful = this.wanted = this.asked = undefined;
     try { return f(); } catch (e) {
@@ -1469,6 +1486,7 @@ export class Exec {
     } finally {
       obligations.length = n;
       assumptions.length = a;
+      if (open) open.length = threw;
       for (const d of [...decls.keys()]) if (!before.has(d)) decls.delete(d);
       Object.assign(this, { touched, effectful, wanted, asked });
     }
@@ -1657,6 +1675,35 @@ export class Exec {
       return { k: "bool", t: name === "forall" ? `(forall ((${v} Int)) (=> ${range} ${body}))` : `(exists ((${v} Int)) (and ${range} ${body}))` };
     }
     throw new Unsupported(e, `${name}(...) is not allowed here`);
+  }
+
+  /** Something throws in this state. */
+  private raise(st: State, at: ts.Node, message: string): void {
+    const open = this.tries.at(-1);
+    if (open) open.push(st);
+    else if (this.fn.throws.length) this.prove("throws", `throws only when it should: ${this.fn.throws.map((t) => t.getText()).join(" || ")}`, at, this.throwing, st);
+    else this.prove("throw", message, at, "false", st);
+  }
+
+  /** Making the error must not do anything else, and could not fail in some other way. */
+  private error(e: ts.Expression, st: State): void {
+    const x = strip(e), no = (): never => { throw new Unsupported(e, 'throw a new built-in error with a message, as in throw new RangeError("too large")'); };
+    if (!ts.isNewExpression(x) || !["Error", "RangeError", "TypeError", "SyntaxError", "EvalError", "ReferenceError", "URIError"].some((n) => this.isGlobal(x.expression, n)) || (x.arguments?.length ?? 0) > 1) return no();
+    const arg = x.arguments?.[0];
+    if (!arg) return;
+    for (const part of ts.isTemplateExpression(arg) ? arg.templateSpans.map((s) => s.expression) : [arg]) if (!isScalar(this.as(this.eval(part, st, CODE), () => true, part, st, CODE))) no();
+  }
+
+  private attempt(s: ts.TryStatement, st: State): Outcome[] {
+    if (s.finallyBlock || !s.catchClause) throw new Unsupported(s, "finally is not supported");
+    const threw: State[] = [], { index } = st;
+    this.tries.push(threw);
+    let out: Outcome[];
+    try { out = this.block(s.tryBlock.statements, st); } finally { this.tries.pop(); }
+    // What was thrown is not modelled, so the name after `catch` cannot be used.
+    for (const t of threw) out.push(...this.block(s.catchClause.block.statements, { ...t, index }));
+    if (out.length > MAX_PATHS) throw new Unsupported(s, `more than ${MAX_PATHS} paths; split the function up`);
+    return out;
   }
 
   /** `forall(map, (key) => …)`. */
@@ -2066,7 +2113,12 @@ export class Exec {
       this.effectful = strip(s.expression);
       return [{ how: "return", st, val: this.evalAs(s.expression, this.fn.ret, st, CODE), node: s }];
     }
-    if (ts.isThrowStatement(s)) { this.prove("throw", "this throw is never reached", s, "false", st); return []; }
+    if (ts.isThrowStatement(s)) {
+      if (this.tries.length || this.fn.throws.length) this.error(s.expression, st);
+      this.raise(st, s, "this throw is never reached");
+      return [];
+    }
+    if (ts.isTryStatement(s)) return this.attempt(s, st);
     if (ts.isBreakStatement(s) && !s.label) return [{ how: "break", st }];
     if (ts.isContinueStatement(s) && !s.label) return [{ how: "continue", st }];
     if (ts.isWhileStatement(s)) return this.loop(s, s.expression, undefined, st);
@@ -2331,7 +2383,7 @@ export class Exec {
     let writes = new Map<number, Set<string>>();
     try {
       for (;;) {
-        const goals = this.out.obligations.length, assumed = this.out.assumptions.length;
+        const goals = this.out.obligations.length, assumed = this.out.assumptions.length, threw = this.tries.at(-1)?.length ?? 0;
         this.touched = new Map();
         const out = this.pass(s, cond, inc, st, each, stmts, invariants, measure, changed, writes);
         const fresh = [...this.touched].some(([id, parts]) => st.heap.has(id) && [...parts].some((p) => !writes.get(id)?.has(p)));
@@ -2345,6 +2397,7 @@ export class Exec {
         writes = wider;
         this.out.obligations.length = goals;
         this.out.assumptions.length = assumed;
+        if (this.tries.length) this.tries.at(-1)!.length = threw;
       }
     } finally {
       this.inLoop--;
@@ -2435,6 +2488,11 @@ export const substitutes = (a: Exec, prior: Fn, b: Exec, next: Fn): void => {
   for (const r of next.requires) {
     const s: State = { ...st, env: envB, facts: [...st.facts], clause: true };
     b.prove("requires", `asks more of callers: requires ${r.getText()}`, r, b.bool(r, s, CONTRACT), s);
+  }
+  if (prior.throws.length || next.throws.length) {
+    const at = next.throws[0] ?? next.node, was = anyOf(prior.throws.map((t) => a.bool(t, { ...st, env: envA, clause: true }, CONTRACT))), now = anyOf(next.throws.map((t) => b.bool(t, { ...st, env: envB, clause: true }, CONTRACT)));
+    b.prove("throws", `throws in other cases than before: ${prior.throws.map((t) => t.getText()).join(" || ") || "never"}`, at, `(= ${was} ${now})`, { ...st, env: envB, facts: [...st.facts] });
+    st.facts.push(`(not ${now})`);
   }
   const before = new Map(st.heap);
   next.params.forEach((p, i) => { if (changes(next, i)) st.heap.set((args[i] as { id: number }).id, b.freshVal(p.sort, p.name, st) as Held); });

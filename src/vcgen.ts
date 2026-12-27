@@ -238,7 +238,7 @@ export class Generator {
     substitutes(new Exec(this, base, out), base, new Exec(this, fn, out), fn);
     for (const o of out.obligations.slice(from)) {
       o.kind = "override";
-      o.message = o.kind && o.message.replace("asks more of callers: requires", `asks no more than ${base.name}:`).replace("no longer promises: ensures", `keeps the promise of ${base.name}:`);
+      o.message = o.kind && o.message.replace("asks more of callers: requires", `asks no more than ${base.name}:`).replace("no longer promises: ensures", `keeps the promise of ${base.name}:`).replace("throws in other cases than before:", `throws exactly when ${base.name} does:`);
       o.summarized = true;
     }
   }
