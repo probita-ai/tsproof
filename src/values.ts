@@ -76,7 +76,7 @@ export const widen = (s: Sort): Sort => {
 /** Whether every value of type `from` is surely a `to`, as far as limits to literal values go. */
 export const covers = (to: Sort, from: Sort): boolean => {
   if (from.k === "union") return from.alts.every((a) => covers(to, a));
-  if (to.k === "union") return to.alts.some((a) => a.k === from.k && shapeOf(widen(a)) === shapeOf(widen(from)) && covers(a, from));
+  if (to.k === "union") return to.alts.some((a) => a.k === from.k && sameSort(widen(a), widen(from)) && covers(a, from));
   if (to.k === "array" && from.k === "array") return covers(to.elem, from.elem);
   if (to.k === "map" && from.k === "map") return covers(to.key, from.key) && (!to.val || !from.val || covers(to.val, from.val));
   if (to.k === "record" && from.k === "record") return Object.entries(from.fields).every(([f, x]) => !Object.hasOwn(to.fields, f) || covers(to.fields[f]!, x));
@@ -134,7 +134,7 @@ const describe = (s: Sort, classes: boolean): string => {
 };
 /** The whole type as text, for when two uses must have exactly the same one. */
 export const exactly = (s: Sort): string => describe(s, true);
-/** Structure only: names and class numbers differ between programs. */
+/** Structure only, for two versions of a program: class numbers differ between them. Within one program, use sameSort, or one class passes for another. */
 export const shapeOf = (s: Sort): string => describe(s, false);
 /** The same type, down to which class it is. */
 export const sameSort = (a: Sort, b: Sort): boolean => describe(a, true) === describe(b, true);
@@ -158,7 +158,7 @@ export const holdsAggregate = (s: Sort): boolean => s.k === "array" || s.k === "
 export const unionOf = (parts: Sort[], name?: string): Sort => {
   const alts: Sort[] = [];
   for (const p of parts.flatMap((x) => (x.k === "union" ? x.alts : [x]))) {
-    const same = alts.findIndex((a) => (isScalar(a as Val) ? a.k === p.k : shapeOf(a) === shapeOf(p)));
+    const same = alts.findIndex((a) => (isScalar(a as Val) ? a.k === p.k : sameSort(a, p)));
     if (same < 0) alts.push(p);
     else if (isScalar(p as Val)) {
       const a = alts[same] as { k: Scalar; of?: Lit[] }, b = p as { k: Scalar; of?: Lit[] };

@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import ts from "typescript";
 import { type Fn, type Project, baseClass, contractName, resolveSymbol } from "./frontend.ts";
 import { COMPOUND, Exec, type State, emptyState, substitutes } from "./exec.ts";
-import { type Val, Unsupported, isScalar, leaves, shapeOf, type Sort, assemble, smtScalar } from "./values.ts";
+import { type Val, Unsupported, isScalar, leaves, sameSort, type Sort, assemble, smtScalar } from "./values.ts";
 
 export interface Obligation {
   kind: string;
@@ -259,7 +259,7 @@ export class Generator {
     const fail = (why: string): never => { throw new Unsupported(fn.node, `this replaces ${base.name}, but ${why}`); };
     if (base.error) fail(`that is not usable: ${base.error.message}`);
     if (base.params.length !== fn.params.length) fail("takes different parameters");
-    if (base.params.some((p, i) => i > 0 && shapeOf(p.sort) !== shapeOf(fn.params[i]!.sort)) || shapeOf(base.ret) !== shapeOf(fn.ret)) fail("has different types");
+    if (base.params.some((p, i) => i > 0 && !sameSort(p.sort, fn.params[i]!.sort)) || !sameSort(base.ret, fn.ret)) fail("has different types");
     if (base.total && !fn.total) fail("is not total()");
     if (base.fresh && !fn.fresh) fail("is not fresh()");
     if (fn.params.some((p, i) => fn.modifies.includes(p.symbol) && !base.modifies.includes(base.params[i]!.symbol))) fail("changes more than it does");

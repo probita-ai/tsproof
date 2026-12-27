@@ -625,7 +625,7 @@ export class Exec {
     const v = this.view(v0, heap);
     if (s.k === "union") return v.k === "union" ? v.alts.some((a) => this.fits(a, s, heap)) : s.alts.some((a) => this.fits(v, a, heap));
     if (v.k === "union") return v.alts.some((a) => this.fits(a, s, heap));
-    if (v.k === "absent") return shapeOf(v.sort) === shapeOf(s);
+    if (v.k === "absent") return sameSort(v.sort, s);
     if (isScalar(v)) {
       if (v.k !== s.k && !(v.k === "int" && s.k === "number" && v.lit !== undefined)) return false;
       const of = (s as { of?: Lit[] }).of;
@@ -665,7 +665,7 @@ export class Exec {
         const j = to.alts.findIndex((a) => this.fits(v, a, st.heap));
         return j < 0 ? fail() : this.inject(this.coerce(v, to.alts[j]!, at, st, m), j, to);
       }
-      if (shapeOf(this.sortOfVal(v, st.heap)) === shapeOf(to)) return { ...v, name: to.name };
+      if (sameSort(this.sortOfVal(v, st.heap), to)) return { ...v, name: to.name };
       const kept = v.alts.flatMap((a, i) => (this.fits(a, to, st.heap) ? [i] : []));
       if (kept.length === 0) return fail();
       this.require(v, kept, at, st, m);
@@ -687,7 +687,7 @@ export class Exec {
       return { k: v.k, t: v.t, lit: v.lit, of };
     }
     if (v.k !== to.k) return fail();
-    if (v.k === "fn") return shapeOf(this.sortOfVal(v, st.heap)) === shapeOf(to) ? v : fail();
+    if (v.k === "fn") return sameSort(this.sortOfVal(v, st.heap), to) ? v : fail();
     if (v.k === "opaque" || v.k === "map") return this.fits(v, to, st.heap) ? v : fail();
     if (v.k === "array" && to.k === "array") return sameSort(v.elem, to.elem) || (m.contract && sameSort(widen(v.elem), widen(to.elem))) ? v : fail();
     if (v.k === "record" && to.k === "record") {
@@ -907,7 +907,7 @@ export class Exec {
     try { parts = this.stored(this.evalAs(f.body, sort.ret, s, m), sort.ret, mark, f.body, s, m); } finally { this.tries = tries; this.later = later; }
     if ([...this.out.decls.keys()].some((d) => !known.has(d) && !this.positions.has(d))) throw new Unsupported(f.body, "this is too complex for a function written here; give it a name and a contract");
     const key = names.reduce((t, n, i) => t.replaceAll(n, `#${i}`), parts.join(" "));
-    const ts = this.functionName(`${shapeOf(sort)} ${key}`, sort);
+    const ts = this.functionName(`${exactly(sort)} ${key}`, sort);
     // The term has a value for every integer, not only safe ones, so this cannot contradict anything.
     ts.forEach((t, i) => { const call = `(select ${t} ${names.join(" ")})`; st.facts.push(`(forall (${typed}) (! (= ${call} ${parts[i]}) :pattern (${call})))`); });
     return { ...sort, ts };
@@ -1041,13 +1041,13 @@ export class Exec {
       }
     }
     if (a.k === "fn" && b.k === "fn") {
-      if (shapeOf(this.sortOfVal(a, st.heap)) !== shapeOf(this.sortOfVal(b, st.heap))) throw new Unsupported(at, "these two functions have different types");
+      if (!sameSort(this.sortOfVal(a, st.heap), this.sortOfVal(b, st.heap))) throw new Unsupported(at, "these two functions have different types");
       const y = b.ts;
       return { ...a, ts: a.ts.map((t, i) => (t === y[i] ? t : `(ite ${c} ${t} ${y[i]})`)) };
     }
     if (a.k === "opaque" && b.k === "opaque" && a.id === b.id) { const y = b.parts; return { ...a, parts: a.parts.map((x, i) => `(ite ${c} ${x} ${y[i]})`) }; }
     if (a.k === b.k && !isScalar(a) && a.k !== "opaque" && a.k !== "record" && a.k !== "union" && a.k !== "array" && a.k !== "map") return a;
-    if (a.k === "union" && b.k === "union" && shapeOf(this.sortOfVal(a, st.heap)) === shapeOf(this.sortOfVal(b, st.heap))) {
+    if (a.k === "union" && b.k === "union" && sameSort(this.sortOfVal(a, st.heap), this.sortOfVal(b, st.heap))) {
       const y = b;
       return { k: "union", name: a.name, tag: `(ite ${c} ${a.tag} ${y.tag})`, alts: a.alts.map((x, i) => this.ite(c, x, y.alts[i]!, at, st, m)) };
     }
@@ -1900,7 +1900,7 @@ export class Exec {
     }
     if (name === "sameItems") {
       const [a, b] = e.arguments.map((x) => this.as(this.eval(x, st, m), (v) => v.k === "array", x, st, m)) as [ArrayVal, ArrayVal];
-      if (a.k !== "array" || b.k !== "array" || leaves(a.elem).join() !== leaves(b.elem).join() || shapeOf(a.elem) !== shapeOf(b.elem)) throw new Unsupported(e, "sameItems(...) takes two arrays of the same type");
+      if (a.k !== "array" || b.k !== "array" || leaves(a.elem).join() !== leaves(b.elem).join() || !sameSort(a.elem, b.elem)) throw new Unsupported(e, "sameItems(...) takes two arrays of the same type");
       // Counting needs one form for each value. Optional values and arrays keep more than can be seen, so two equal ones may differ in it.
       const plain = (s: Sort): boolean => isScalar(s) || s.k === "null" || s.k === "undefined" || (s.k === "opaque" && (!s.as || plain(s.as))) || (s.k === "record" && Object.values(s.fields).every(plain)) || (s.k === "union" && !s.alts.some((x) => leaves(x).length));
       if (!plain(a.elem)) throw new Unsupported(e, `sameItems(...) cannot count items of type ${showSort(a.elem)}, only simple values and objects whose fields all have one type`);

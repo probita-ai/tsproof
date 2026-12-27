@@ -255,3 +255,19 @@ export const bad_type_changes = (): void => { const c = new C(); const o: W = c.
 export const ok_fits = (): int => { ensures((r) => r <= 2); const c = new C(); const o: W = c.w; o.a = 2; return c.get(); };
 export const ok_child = (): int => { ensures((r) => r <= 2); const d = new D(); return d.get(); };
 `), []));
+
+test("two classes with the same fields are different types", async () => assert.deepEqual(await mismatches(`
+export class A { constructor(public n: int) {} get(): int { total(); ensures((r) => r === 1); return 1; } }
+export class B { constructor(public n: int) {} get(): int { total(); ensures((r) => r === 2); return 2; } }
+export class H { x: A | null = null; read(): int { total(); ensures((r) => r === 1); return this.x === null ? 1 : this.x.get(); } }
+const useA = (x: A | null): int => { total(); ensures((r) => r === 1); return x === null ? 1 : x.get(); };
+const pick = (f: boolean): B | null => { total(); ensures((r) => (f ? r !== null : r === null)); return f ? new B(0) : null; };
+export const bad_type_argument = (): int => { total(); ensures((r) => r === 1); return useA(pick(true)); };
+export const bad_type_variable = (b: B | undefined): int => { total(); ensures((r) => r === 1); const a: A | undefined = b; return a === undefined ? 1 : a.get(); };
+export const bad_type_result = (b: B | null): A | null => { total(); return b; };
+export const bad_type_field = (h: H, b: B | null): void => { modifies(h); h.x = b; };
+export const no_mixed = (c: boolean, a: A, b: B): int => { total(); ensures((r) => r === 1); const x = c ? a : b; return x.get(); };
+export const no_items = (bs: (B | null)[]): int => { total(); ensures((r) => r === 1); const xs: readonly (A | null)[] = bs; return 1; };
+export const ok_own = (a: A | null): int => { total(); ensures((r) => r === 1); return useA(a); };
+export const ok_null = (): int => { total(); ensures((r) => r === 1); return useA(null); };
+`), []));
