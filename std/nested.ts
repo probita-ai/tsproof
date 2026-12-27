@@ -133,3 +133,39 @@ export const flatten = <T>(xss: readonly (readonly T[])[]): T[] => {
   }
   return out;
 };
+
+/** How many items `make` gives for the first `n` items together. */
+export const sizeByTo = <T, U>(xs: readonly T[], make: (x: T) => U[], n: int): int => {
+  spec();
+  decreases(n);
+  return n <= 0 ? 0 : sizeByTo(xs, make, n - 1) + make(xs[n - 1]!).length;
+};
+
+/**
+ * Joins the arrays that `make` gives for each item, in order.
+ * @example flatMap([1, 2, 3], (x) => [x, Math.max(x, 2)])
+ */
+export const flatMap = <T, U>(xs: readonly T[], make: (x: T) => U[]): U[] => {
+  total();
+  fresh();
+  requires(forall(0, xs.length + 1, (n) => sizeByTo(xs, make, n) <= 4_294_967_295));
+  ensures((r) => r.length === sizeByTo(xs, make, xs.length));
+  ensures((r) => forall(0, xs.length, (i) => forall(0, make(xs[i]!).length, (j) => r[sizeByTo(xs, make, i) + j]! === make(xs[i]!)[j]!)));
+  const out: U[] = [];
+  for (let n = 0; n < xs.length; n++) {
+    invariant(0 <= n && n <= xs.length && out.length === sizeByTo(xs, make, n));
+    invariant(forall(0, n, (i) => 0 <= sizeByTo(xs, make, i) && sizeByTo(xs, make, i) + make(xs[i]!).length <= out.length));
+    invariant(forall(0, n, (i) => forall(0, make(xs[i]!).length, (j) => out[sizeByTo(xs, make, i) + j]! === make(xs[i]!)[j]!)));
+    decreases(xs.length - n);
+    const row = make(xs[n]!);
+    const start = out.length;
+    assert(sizeByTo(xs, make, n + 1) === start + row.length);
+    for (const x of row) {
+      invariant(out.length === start + index());
+      invariant(forall(0, n, (i) => forall(0, make(xs[i]!).length, (j) => out[sizeByTo(xs, make, i) + j]! === make(xs[i]!)[j]!)));
+      invariant(forall(0, index(), (j) => out[start + j]! === row[j]!));
+      out.push(x);
+    }
+  }
+  return out;
+};

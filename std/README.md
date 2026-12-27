@@ -1005,6 +1005,178 @@ Proved about the result `r`:
 - `forall(0, r, (i) => key(xs[i]) < key(item))`
 - `forall(r, xs.length, (i) => key(xs[i]) >= key(item))`
 
+### `intersectionBy(xs: readonly T[], ys: readonly T[], key: (x: T) => int): T[]`
+
+A new array with the items of `xs` for which `ys` has one with an equal `key`, leaving out repeats.
+
+```ts
+intersectionBy([1, -2, 2, 3], [2, 3], (x) => Math.abs(x)); // [-2,3]
+```
+
+Proved about the result `r`:
+- `r.length <= xs.length`
+- `forall(0, r.length, (j) => forall(0, j, (i) => !(key(r[i]) === key(r[j]))))`
+- `forall(0, r.length, (i) => exists(0, xs.length, (k) => xs[k] === r[i]) && exists(0, ys.length, (k) => key(ys[k]) === key(r[i])))`
+- `forall(0, xs.length, (k) => forall(0, ys.length, (j) => implies(key(ys[j]) === key(xs[k]), exists(0, r.length, (i) => key(r[i]) === key(xs[k])))))`
+
+### `unionBy(xs: readonly T[], ys: readonly T[], key: (x: T) => int): T[]`
+
+A new array with the items of `xs` and then those of `ys`, leaving out each one with an equal `key` as one already kept.
+
+```ts
+unionBy([1, -2], [2, 3], (x) => Math.abs(x)); // [1,-2,3]
+```
+
+Requires:
+- `xs.length + ys.length <= 4_294_967_295`
+
+Proved about the result `r`:
+- `forall(0, r.length, (j) => forall(0, j, (i) => !(key(r[i]) === key(r[j]))))`
+- `forall(0, r.length, (i) => exists(0, xs.length, (k) => xs[k] === r[i]) || exists(0, ys.length, (k) => ys[k] === r[i]))`
+- `forall(0, xs.length, (k) => exists(0, r.length, (i) => key(r[i]) === key(xs[k])))`
+- `forall(0, ys.length, (k) => exists(0, r.length, (i) => key(r[i]) === key(ys[k])))`
+
+### `xorBy(xs: readonly T[], ys: readonly T[], key: (x: T) => int): T[]`
+
+A new array with the items that only one of `xs` and `ys` has, going by `key`, leaving out repeats.
+
+```ts
+xorBy([1, -2], [2, 3], (x) => Math.abs(x)); // [1,3]
+```
+
+Requires:
+- `xs.length + ys.length <= 4_294_967_295`
+
+Proved about the result `r`:
+- `forall(0, r.length, (j) => forall(0, j, (i) => !(key(r[i]) === key(r[j]))))`
+- `forall(0, r.length, (i) => (exists(0, xs.length, (k) => xs[k] === r[i]) && forall(0, ys.length, (k) => !(key(ys[k]) === key(r[i])))) || (exists(0, ys.length, (k) => ys[k] === r[i]) && forall(0, xs.length, (k) => !(key(xs[k]) === key(r[i])))))`
+- `forall(0, xs.length, (k) => exists(0, ys.length, (j) => key(ys[j]) === key(xs[k])) || exists(0, r.length, (i) => key(r[i]) === key(xs[k])))`
+- `forall(0, ys.length, (k) => exists(0, xs.length, (j) => key(xs[j]) === key(ys[k])) || exists(0, r.length, (i) => key(r[i]) === key(ys[k])))`
+
+### `pullAllBy(xs: T[], values: readonly T[], key: (x: T) => int): void`
+
+Removes the items for which `values` has one with an equal `key`, changing the array itself.
+
+```ts
+const xs = [1, -2, 3]; pullAllBy(xs, [2], (x) => Math.abs(x)); xs; // [1,3]
+```
+
+Proved about the array afterwards:
+- `xs.length <= old(xs).length`
+- `forall(0, xs.length, (i) => exists(0, old(xs).length, (k) => old(xs)[k] === xs[i]))`
+- `forall(0, xs.length, (i) => forall(0, values.length, (k) => !(key(values[k]) === key(xs[i]))))`
+- `forall(0, old(xs).length, (k) => exists(0, values.length, (j) => key(values[j]) === key(old(xs)[k])) || exists(0, xs.length, (i) => xs[i] === old(xs)[k]))`
+
+### `intersectionWith(xs: readonly T[], ys: readonly T[], same: (x: T, y: T) => boolean): T[]`
+
+A new array with the items of `xs` for which `ys` has one that is the `same`, leaving out repeats.
+
+```ts
+intersectionWith([1, -2, 2, 3], [2, 3], (x, y) => Math.abs(x) === Math.abs(y)); // [-2,3]
+```
+
+Proved about the result `r`:
+- `r.length <= xs.length`
+- `forall(0, r.length, (j) => forall(0, j, (i) => !(same(r[i], r[j]))))`
+- `forall(0, r.length, (i) => exists(0, xs.length, (k) => xs[k] === r[i]) && exists(0, ys.length, (k) => same(ys[k], r[i])))`
+- `forall(0, xs.length, (k) => forall(0, ys.length, (j) => implies(same(ys[j], xs[k]), exists(0, r.length, (i) => r[i] === xs[k] || same(r[i], xs[k])))))`
+
+### `unionWith(xs: readonly T[], ys: readonly T[], same: (x: T, y: T) => boolean): T[]`
+
+A new array with the items of `xs` and then those of `ys`, leaving out each one that is the `same` as one already kept.
+
+```ts
+unionWith([1, -2], [2, 3], (x, y) => Math.abs(x) === Math.abs(y)); // [1,-2,3]
+```
+
+Requires:
+- `xs.length + ys.length <= 4_294_967_295`
+
+Proved about the result `r`:
+- `forall(0, r.length, (j) => forall(0, j, (i) => !(same(r[i], r[j]))))`
+- `forall(0, r.length, (i) => exists(0, xs.length, (k) => xs[k] === r[i]) || exists(0, ys.length, (k) => ys[k] === r[i]))`
+- `forall(0, xs.length, (k) => exists(0, r.length, (i) => r[i] === xs[k] || same(r[i], xs[k])))`
+- `forall(0, ys.length, (k) => exists(0, r.length, (i) => r[i] === ys[k] || same(r[i], ys[k])))`
+
+### `xorWith(xs: readonly T[], ys: readonly T[], same: (x: T, y: T) => boolean): T[]`
+
+A new array with the items that only one of `xs` and `ys` has, going by `same`, leaving out repeats.
+
+```ts
+xorWith([1, -2], [2, 3], (x, y) => Math.abs(x) === Math.abs(y)); // [1,3]
+```
+
+Requires:
+- `xs.length + ys.length <= 4_294_967_295`
+
+Proved about the result `r`:
+- `forall(0, r.length, (j) => forall(0, j, (i) => !(same(r[i], r[j]))))`
+- `forall(0, r.length, (i) => (exists(0, xs.length, (k) => xs[k] === r[i]) && forall(0, ys.length, (k) => !(same(ys[k], r[i])))) || (exists(0, ys.length, (k) => ys[k] === r[i]) && forall(0, xs.length, (k) => !(same(xs[k], r[i])))))`
+- `forall(0, xs.length, (k) => exists(0, ys.length, (j) => same(ys[j], xs[k])) || exists(0, r.length, (i) => r[i] === xs[k] || same(r[i], xs[k])))`
+- `forall(0, ys.length, (k) => exists(0, xs.length, (j) => same(xs[j], ys[k])) || exists(0, r.length, (i) => r[i] === ys[k] || same(r[i], ys[k])))`
+
+### `pullAllWith(xs: T[], values: readonly T[], same: (x: T, y: T) => boolean): void`
+
+Removes the items for which `values` has one that is the `same`, changing the array itself.
+
+```ts
+const xs = [1, -2, 3]; pullAllWith(xs, [2], (x, y) => Math.abs(x) === Math.abs(y)); xs; // [1,3]
+```
+
+Proved about the array afterwards:
+- `xs.length <= old(xs).length`
+- `forall(0, xs.length, (i) => exists(0, old(xs).length, (k) => old(xs)[k] === xs[i]))`
+- `forall(0, xs.length, (i) => forall(0, values.length, (k) => !(same(values[k], xs[i]))))`
+- `forall(0, old(xs).length, (k) => exists(0, values.length, (j) => same(values[j], old(xs)[k])) || exists(0, xs.length, (i) => xs[i] === old(xs)[k]))`
+
+### `sortedLastIndexBy(xs: readonly T[], item: T, key: (x: T) => int): int`
+
+Highest position where `item` can be inserted and keep the array sorted by `key`.
+
+```ts
+sortedLastIndexBy([-1, 3, -5], 3, (x) => Math.abs(x)); // 2
+```
+
+Requires:
+- `forall(0, xs.length, (j) => forall(0, j, (i) => key(xs[i]) <= key(xs[j])))`
+
+Proved about the result `r`:
+- `0 <= r && r <= xs.length`
+- `forall(0, r, (i) => key(xs[i]) <= key(item))`
+- `forall(r, xs.length, (i) => key(xs[i]) > key(item))`
+
+### `sortedUniqueBy(xs: readonly T[], key: (x: T) => int): T[]`
+
+A new array with the first item for each `key` of an array sorted by it. Looks at each item only once, unlike `uniqueBy`.
+
+```ts
+sortedUniqueBy([1, -1, 2, -5, 5], (x) => Math.abs(x)); // [1,2,-5]
+```
+
+Requires:
+- `forall(0, xs.length, (j) => forall(0, j, (i) => key(xs[i]) <= key(xs[j])))`
+
+Proved about the result `r`:
+- `r.length <= xs.length`
+- `forall(0, r.length, (j) => forall(0, j, (i) => key(r[i]) < key(r[j])))`
+- `forall(0, r.length, (i) => exists(0, xs.length, (k) => xs[k] === r[i]))`
+- `forall(0, xs.length, (k) => exists(0, r.length, (i) => key(r[i]) === key(xs[k])))`
+
+### `partition(xs: readonly T[], test: (x: T) => boolean): { pass: T[]; fail: T[] }`
+
+Splits an array in two: the items that pass `test`, and the rest.
+
+```ts
+partition([1, 9, 2, 8], (x) => x < 5); // {"pass":[1,2],"fail":[9,8]}
+```
+
+Proved about the result `r`:
+- `r.pass.length === countIfTo(xs, test, xs.length) && r.pass.length + r.fail.length === xs.length`
+- `forall(0, r.pass.length, (i) => test(r.pass[i]) && exists(0, xs.length, (k) => xs[k] === r.pass[i]))`
+- `forall(0, r.fail.length, (i) => !test(r.fail[i]) && exists(0, xs.length, (k) => xs[k] === r.fail[i]))`
+- `forall(0, xs.length, (k) => implies(test(xs[k]), exists(0, r.pass.length, (i) => r.pass[i] === xs[k])))`
+- `forall(0, xs.length, (k) => implies(!test(xs[k]), exists(0, r.fail.length, (i) => r.fail[i] === xs[k])))`
+
 ## Arrays of arrays
 
 `import { … } from "tsproof/std/nested"`
@@ -1093,6 +1265,21 @@ Requires:
 Proved about the result `r`:
 - `r.length === sizeTo(xss, xss.length)`
 - `forall(0, xss.length, (i) => forall(0, xss[i].length, (j) => r[sizeTo(xss, i) + j] === xss[i]![j]))`
+
+### `flatMap(xs: readonly T[], make: (x: T) => U[]): U[]`
+
+Joins the arrays that `make` gives for each item, in order.
+
+```ts
+flatMap([1, 2, 3], (x) => [x, Math.max(x, 2)]); // [1,2,2,2,3,3]
+```
+
+Requires:
+- `forall(0, xs.length + 1, (n) => sizeByTo(xs, make, n) <= 4_294_967_295)`
+
+Proved about the result `r`:
+- `r.length === sizeByTo(xs, make, xs.length)`
+- `forall(0, xs.length, (i) => forall(0, make(xs[i]).length, (j) => r[sizeByTo(xs, make, i) + j] === make(xs[i])[j]))`
 
 ## Strings
 
@@ -1285,6 +1472,12 @@ Defined as `n <= 0 ? 0 : sumByTo(xs, value, n - 1) + value(xs[n - 1])`.
 How many items the first `n` arrays hold together.
 
 Defined as `n <= 0 ? 0 : sizeTo(xss, n - 1) + xss[n - 1].length`.
+
+### `sizeByTo(xs: readonly T[], make: (x: T) => U[], n: int): int`
+
+How many items `make` gives for the first `n` items together.
+
+Defined as `n <= 0 ? 0 : sizeByTo(xs, make, n - 1) + make(xs[n - 1]).length`.
 
 ### `repeatTo(s: string, n: int): string`
 

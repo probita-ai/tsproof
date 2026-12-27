@@ -112,6 +112,18 @@ test("shipped code agrees with plain JavaScript on random input", () => {
     eq(std.unzip(std.zip(xs, ys), 2), [xs.slice(0, pairs.length), ys.slice(0, pairs.length)], "unzip");
     eq(std.column(std.zip(xs, ys), 1), ys.slice(0, pairs.length), "column");
     eq(std.flatten(rows), rows.flat(), "flatten");
+    eq(std.flatMap(xs, (x) => [x, 0]), xs.flatMap((x) => [x, 0]), "flatMap");
+    const firsts = (a: number[]): number[] => a.filter((x, k) => a.findIndex((y) => alike(x, y)) === k), only = (a: number[], b: number[]): number[] => a.filter((x) => !b.some((y) => alike(x, y)));
+    for (const [name, by, other] of [["intersection", std.intersectionBy, std.intersectionWith], ["union", std.unionBy, std.unionWith], ["xor", std.xorBy, std.xorWith]] as const) {
+      const want = firsts(name === "intersection" ? xs.filter((x) => ys.some((y) => alike(x, y))) : name === "union" ? [...xs, ...ys] : [...only(xs, ys), ...only(ys, xs)]);
+      eq(by(xs, ys, abs), want, `${name}By`);
+      eq(other(xs, ys, alike), want, `${name}With`);
+    }
+    eq(changed((a) => std.pullAllBy(a, ys, abs)), only(xs, ys), "pullAllBy");
+    eq(changed((a) => std.pullAllWith(a, ys, alike)), only(xs, ys), "pullAllWith");
+    eq(std.sortedLastIndexBy(byAbs, t, abs), byAbs.filter((x) => abs(x) <= abs(t)).length, "sortedLastIndexBy");
+    eq(std.sortedUniqueBy(byAbs, abs), firsts(byAbs), "sortedUniqueBy");
+    eq(std.partition(xs, low), { pass: xs.filter(low), fail: xs.filter((x) => !low(x)) }, "partition");
     const missing = Math.max(size - s.length, 0);
     same(std.pad(s, size, "="), "=".repeat(Math.floor(missing / 2)) + s + "=".repeat(Math.ceil(missing / 2)), "pad");
     same(std.trimStart(s, "a"), s.replace(/^a+/, ""), "trimStart");

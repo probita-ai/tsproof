@@ -1,5 +1,5 @@
-import { decreases, ensures, exists, forall, fresh, implies, index, type int, invariant, modifies, old, requires, spec, total } from "tsproof";
-import { replaceAll } from "./array.ts";
+import { assert, decreases, ensures, exists, forall, fresh, implies, index, type int, invariant, modifies, old, requires, spec, total } from "tsproof";
+import { concat, replaceAll } from "./array.ts";
 import { midpoint } from "./int.ts";
 
 /** How many of the first `n` items pass `test`. */
@@ -366,4 +366,245 @@ export const sortedIndexBy = <T>(xs: readonly T[], item: T, key: (x: T) => int):
     else hi = mid;
   }
   return lo;
+};
+
+/**
+ * A new array with the items of `xs` for which `ys` has one with an equal `key`, leaving out repeats.
+ * @example intersectionBy([1, -2, 2, 3], [2, 3], (x) => Math.abs(x))
+ */
+export const intersectionBy = <T>(xs: readonly T[], ys: readonly T[], key: (x: T) => int): T[] => {
+  total();
+  fresh();
+  ensures((r) => r.length <= xs.length);
+  ensures((r) => forall(0, r.length, (j) => forall(0, j, (i) => !(key(r[i]!) === key(r[j]!)))));
+  ensures((r) => forall(0, r.length, (i) => exists(0, xs.length, (k) => xs[k]! === r[i]!) && exists(0, ys.length, (k) => key(ys[k]!) === key(r[i]!))));
+  ensures((r) => forall(0, xs.length, (k) => forall(0, ys.length, (j) => implies(key(ys[j]!) === key(xs[k]!), exists(0, r.length, (i) => key(r[i]!) === key(xs[k]!))))));
+  const out: T[] = [];
+  for (const x of xs) {
+    invariant(out.length <= index());
+    invariant(forall(0, out.length, (j) => forall(0, j, (i) => !(key(out[i]!) === key(out[j]!)))));
+    invariant(forall(0, out.length, (i) => exists(0, index(), (k) => xs[k]! === out[i]!) && exists(0, ys.length, (k) => key(ys[k]!) === key(out[i]!))));
+    invariant(forall(0, index(), (k) => forall(0, ys.length, (j) => implies(key(ys[j]!) === key(xs[k]!), exists(0, out.length, (i) => key(out[i]!) === key(xs[k]!))))));
+    if (includesWith(ys, x, (a, b) => key(a) === key(b)) && !includesWith(out, x, (a, b) => key(a) === key(b))) out.push(x);
+  }
+  return out;
+};
+
+/**
+ * A new array with the items of `xs` and then those of `ys`, leaving out each one with an equal `key` as one already kept.
+ * @example unionBy([1, -2], [2, 3], (x) => Math.abs(x))
+ */
+export const unionBy = <T>(xs: readonly T[], ys: readonly T[], key: (x: T) => int): T[] => {
+  total();
+  fresh();
+  requires(xs.length + ys.length <= 4_294_967_295);
+  ensures((r) => forall(0, r.length, (j) => forall(0, j, (i) => !(key(r[i]!) === key(r[j]!)))));
+  ensures((r) => forall(0, r.length, (i) => exists(0, xs.length, (k) => xs[k]! === r[i]!) || exists(0, ys.length, (k) => ys[k]! === r[i]!)));
+  ensures((r) => forall(0, xs.length, (k) => exists(0, r.length, (i) => key(r[i]!) === key(xs[k]!))));
+  ensures((r) => forall(0, ys.length, (k) => exists(0, r.length, (i) => key(r[i]!) === key(ys[k]!))));
+  const all = concat(xs, ys);
+  assert(forall(0, xs.length, (k) => all[k]! === xs[k]!));
+  assert(forall(0, ys.length, (k) => all[xs.length + k]! === ys[k]!));
+  return uniqueBy(all, key);
+};
+
+/**
+ * A new array with the items that only one of `xs` and `ys` has, going by `key`, leaving out repeats.
+ * @example xorBy([1, -2], [2, 3], (x) => Math.abs(x))
+ */
+export const xorBy = <T>(xs: readonly T[], ys: readonly T[], key: (x: T) => int): T[] => {
+  total();
+  fresh();
+  requires(xs.length + ys.length <= 4_294_967_295);
+  ensures((r) => forall(0, r.length, (j) => forall(0, j, (i) => !(key(r[i]!) === key(r[j]!)))));
+  ensures((r) => forall(0, r.length, (i) => (exists(0, xs.length, (k) => xs[k]! === r[i]!) && forall(0, ys.length, (k) => !(key(ys[k]!) === key(r[i]!)))) || (exists(0, ys.length, (k) => ys[k]! === r[i]!) && forall(0, xs.length, (k) => !(key(xs[k]!) === key(r[i]!))))));
+  ensures((r) => forall(0, xs.length, (k) => exists(0, ys.length, (j) => key(ys[j]!) === key(xs[k]!)) || exists(0, r.length, (i) => key(r[i]!) === key(xs[k]!))));
+  ensures((r) => forall(0, ys.length, (k) => exists(0, xs.length, (j) => key(xs[j]!) === key(ys[k]!)) || exists(0, r.length, (i) => key(r[i]!) === key(ys[k]!))));
+  return unionBy(differenceBy(xs, ys, key), differenceBy(ys, xs, key), key);
+};
+
+/**
+ * Removes the items for which `values` has one with an equal `key`, changing the array itself.
+ * @example const xs = [1, -2, 3]; pullAllBy(xs, [2], (x) => Math.abs(x)); xs
+ */
+export const pullAllBy = <T>(xs: T[], values: readonly T[], key: (x: T) => int): void => {
+  total();
+  modifies(xs);
+  ensures(() => xs.length <= old(xs).length);
+  ensures(() => forall(0, xs.length, (i) => exists(0, old(xs).length, (k) => old(xs)[k]! === xs[i]!)));
+  ensures(() => forall(0, xs.length, (i) => forall(0, values.length, (k) => !(key(values[k]!) === key(xs[i]!)))));
+  ensures(() => forall(0, old(xs).length, (k) => exists(0, values.length, (j) => key(values[j]!) === key(old(xs)[k]!)) || exists(0, xs.length, (i) => xs[i]! === old(xs)[k]!)));
+  replaceAll(xs, differenceBy(xs, values, key));
+};
+
+/**
+ * A new array with the items of `xs` for which `ys` has one that is the `same`, leaving out repeats.
+ * @example intersectionWith([1, -2, 2, 3], [2, 3], (x, y) => Math.abs(x) === Math.abs(y))
+ */
+export const intersectionWith = <T>(xs: readonly T[], ys: readonly T[], same: (x: T, y: T) => boolean): T[] => {
+  total();
+  fresh();
+  ensures((r) => r.length <= xs.length);
+  ensures((r) => forall(0, r.length, (j) => forall(0, j, (i) => !(same(r[i]!, r[j]!)))));
+  ensures((r) => forall(0, r.length, (i) => exists(0, xs.length, (k) => xs[k]! === r[i]!) && exists(0, ys.length, (k) => same(ys[k]!, r[i]!))));
+  ensures((r) => forall(0, xs.length, (k) => forall(0, ys.length, (j) => implies(same(ys[j]!, xs[k]!), exists(0, r.length, (i) => r[i]! === xs[k]! || same(r[i]!, xs[k]!))))));
+  const out: T[] = [];
+  for (const x of xs) {
+    invariant(out.length <= index());
+    invariant(forall(0, out.length, (j) => forall(0, j, (i) => !(same(out[i]!, out[j]!)))));
+    invariant(forall(0, out.length, (i) => exists(0, index(), (k) => xs[k]! === out[i]!) && exists(0, ys.length, (k) => same(ys[k]!, out[i]!))));
+    invariant(forall(0, index(), (k) => forall(0, ys.length, (j) => implies(same(ys[j]!, xs[k]!), exists(0, out.length, (i) => out[i]! === xs[k]! || same(out[i]!, xs[k]!))))));
+    if (includesWith(ys, x, same) && !includesWith(out, x, same)) out.push(x);
+  }
+  return out;
+};
+
+// One step of `unionWith`, on its own so that the solver sees fewer facts at once.
+const addNew = <T>(out: T[], x: T, same: (x: T, y: T) => boolean): void => {
+  total();
+  modifies(out);
+  requires(out.length < 4_294_967_295 && forall(0, out.length, (j) => forall(0, j, (i) => !same(out[i]!, out[j]!))));
+  ensures(() => old(out).length <= out.length && out.length <= old(out).length + 1);
+  ensures(() => forall(0, old(out).length, (i) => out[i]! === old(out)[i]!));
+  ensures(() => forall(old(out).length, out.length, (i) => out[i]! === x));
+  ensures(() => forall(0, out.length, (j) => forall(0, j, (i) => !same(out[i]!, out[j]!))));
+  ensures(() => exists(0, out.length, (i) => out[i]! === x || same(out[i]!, x)));
+  if (includesWith(out, x, same)) return;
+  out.push(x);
+  assert(out[out.length - 1]! === x);
+};
+
+/**
+ * A new array with the items of `xs` and then those of `ys`, leaving out each one that is the `same` as one already kept.
+ * @example unionWith([1, -2], [2, 3], (x, y) => Math.abs(x) === Math.abs(y))
+ */
+export const unionWith = <T>(xs: readonly T[], ys: readonly T[], same: (x: T, y: T) => boolean): T[] => {
+  total();
+  fresh();
+  requires(xs.length + ys.length <= 4_294_967_295);
+  ensures((r) => forall(0, r.length, (j) => forall(0, j, (i) => !(same(r[i]!, r[j]!)))));
+  ensures((r) => forall(0, r.length, (i) => exists(0, xs.length, (k) => xs[k]! === r[i]!) || exists(0, ys.length, (k) => ys[k]! === r[i]!)));
+  ensures((r) => forall(0, xs.length, (k) => exists(0, r.length, (i) => r[i]! === xs[k]! || same(r[i]!, xs[k]!))));
+  ensures((r) => forall(0, ys.length, (k) => exists(0, r.length, (i) => r[i]! === ys[k]! || same(r[i]!, ys[k]!))));
+  const out = uniqueWith(xs, same);
+  for (const y of ys) {
+    invariant(out.length <= xs.length + index());
+    invariant(forall(0, out.length, (j) => forall(0, j, (i) => !(same(out[i]!, out[j]!)))));
+    invariant(forall(0, out.length, (i) => exists(0, xs.length, (k) => xs[k]! === out[i]!) || exists(0, index(), (k) => ys[k]! === out[i]!)));
+    invariant(forall(0, xs.length, (k) => exists(0, out.length, (i) => out[i]! === xs[k]! || same(out[i]!, xs[k]!))));
+    invariant(forall(0, index(), (k) => exists(0, out.length, (i) => out[i]! === ys[k]! || same(out[i]!, ys[k]!))));
+    addNew(out, y, same);
+  }
+  return out;
+};
+
+/**
+ * A new array with the items that only one of `xs` and `ys` has, going by `same`, leaving out repeats.
+ * @example xorWith([1, -2], [2, 3], (x, y) => Math.abs(x) === Math.abs(y))
+ */
+export const xorWith = <T>(xs: readonly T[], ys: readonly T[], same: (x: T, y: T) => boolean): T[] => {
+  total();
+  fresh();
+  requires(xs.length + ys.length <= 4_294_967_295);
+  ensures((r) => forall(0, r.length, (j) => forall(0, j, (i) => !(same(r[i]!, r[j]!)))));
+  ensures((r) => forall(0, r.length, (i) => (exists(0, xs.length, (k) => xs[k]! === r[i]!) && forall(0, ys.length, (k) => !(same(ys[k]!, r[i]!)))) || (exists(0, ys.length, (k) => ys[k]! === r[i]!) && forall(0, xs.length, (k) => !(same(xs[k]!, r[i]!))))));
+  ensures((r) => forall(0, xs.length, (k) => exists(0, ys.length, (j) => same(ys[j]!, xs[k]!)) || exists(0, r.length, (i) => r[i]! === xs[k]! || same(r[i]!, xs[k]!))));
+  ensures((r) => forall(0, ys.length, (k) => exists(0, xs.length, (j) => same(xs[j]!, ys[k]!)) || exists(0, r.length, (i) => r[i]! === ys[k]! || same(r[i]!, ys[k]!))));
+  return unionWith(differenceWith(xs, ys, same), differenceWith(ys, xs, same), same);
+};
+
+/**
+ * Removes the items for which `values` has one that is the `same`, changing the array itself.
+ * @example const xs = [1, -2, 3]; pullAllWith(xs, [2], (x, y) => Math.abs(x) === Math.abs(y)); xs
+ */
+export const pullAllWith = <T>(xs: T[], values: readonly T[], same: (x: T, y: T) => boolean): void => {
+  total();
+  modifies(xs);
+  ensures(() => xs.length <= old(xs).length);
+  ensures(() => forall(0, xs.length, (i) => exists(0, old(xs).length, (k) => old(xs)[k]! === xs[i]!)));
+  ensures(() => forall(0, xs.length, (i) => forall(0, values.length, (k) => !(same(values[k]!, xs[i]!)))));
+  ensures(() => forall(0, old(xs).length, (k) => exists(0, values.length, (j) => same(values[j]!, old(xs)[k]!)) || exists(0, xs.length, (i) => xs[i]! === old(xs)[k]!)));
+  replaceAll(xs, differenceWith(xs, values, same));
+};
+
+/**
+ * Highest position where `item` can be inserted and keep the array sorted by `key`.
+ * @example sortedLastIndexBy([-1, 3, -5], 3, (x) => Math.abs(x))
+ */
+export const sortedLastIndexBy = <T>(xs: readonly T[], item: T, key: (x: T) => int): int => {
+  total();
+  requires(forall(0, xs.length, (j) => forall(0, j, (i) => key(xs[i]!) <= key(xs[j]!))));
+  ensures((r) => 0 <= r && r <= xs.length);
+  ensures((r) => forall(0, r, (i) => key(xs[i]!) <= key(item)));
+  ensures((r) => forall(r, xs.length, (i) => key(xs[i]!) > key(item)));
+  const wanted = key(item);
+  let lo = 0;
+  let hi = xs.length;
+  while (lo < hi) {
+    invariant(0 <= lo && lo <= hi && hi <= xs.length);
+    invariant(forall(0, lo, (i) => key(xs[i]!) <= wanted));
+    invariant(forall(hi, xs.length, (i) => key(xs[i]!) > wanted));
+    decreases(hi - lo);
+    const mid = midpoint(lo, hi);
+    if (key(xs[mid]!) <= wanted) lo = mid + 1;
+    else hi = mid;
+  }
+  return lo;
+};
+
+/**
+ * A new array with the first item for each `key` of an array sorted by it. Looks at each item only once, unlike `uniqueBy`.
+ * @example sortedUniqueBy([1, -1, 2, -5, 5], (x) => Math.abs(x))
+ */
+export const sortedUniqueBy = <T>(xs: readonly T[], key: (x: T) => int): T[] => {
+  total();
+  fresh();
+  requires(forall(0, xs.length, (j) => forall(0, j, (i) => key(xs[i]!) <= key(xs[j]!))));
+  ensures((r) => r.length <= xs.length);
+  ensures((r) => forall(0, r.length, (j) => forall(0, j, (i) => key(r[i]!) < key(r[j]!))));
+  ensures((r) => forall(0, r.length, (i) => exists(0, xs.length, (k) => xs[k]! === r[i]!)));
+  ensures((r) => forall(0, xs.length, (k) => exists(0, r.length, (i) => key(r[i]!) === key(xs[k]!))));
+  const out: T[] = [];
+  for (const x of xs) {
+    invariant(out.length <= index() && (index() === 0 || (out.length > 0 && key(out[out.length - 1]!) === key(xs[index() - 1]!))));
+    invariant(forall(0, out.length, (j) => forall(0, j, (i) => key(out[i]!) < key(out[j]!))));
+    invariant(forall(0, out.length, (i) => exists(0, index(), (k) => xs[k]! === out[i]!)));
+    invariant(forall(0, index(), (k) => exists(0, out.length, (i) => key(out[i]!) === key(xs[k]!))));
+    if (out.length === 0 || key(out[out.length - 1]!) !== key(x)) out.push(x);
+  }
+  return out;
+};
+
+/**
+ * Splits an array in two: the items that pass `test`, and the rest.
+ * @example partition([1, 9, 2, 8], (x) => x < 5)
+ */
+export const partition = <T>(xs: readonly T[], test: (x: T) => boolean): { pass: T[]; fail: T[] } => {
+  total();
+  fresh();
+  ensures((r) => r.pass.length === countIfTo(xs, test, xs.length) && r.pass.length + r.fail.length === xs.length);
+  ensures((r) => forall(0, r.pass.length, (i) => test(r.pass[i]!) && exists(0, xs.length, (k) => xs[k]! === r.pass[i]!)));
+  ensures((r) => forall(0, r.fail.length, (i) => !test(r.fail[i]!) && exists(0, xs.length, (k) => xs[k]! === r.fail[i]!)));
+  ensures((r) => forall(0, xs.length, (k) => implies(test(xs[k]!), exists(0, r.pass.length, (i) => r.pass[i]! === xs[k]!))));
+  ensures((r) => forall(0, xs.length, (k) => implies(!test(xs[k]!), exists(0, r.fail.length, (i) => r.fail[i]! === xs[k]!))));
+  const pass: T[] = [];
+  const fail: T[] = [];
+  for (const x of xs) {
+    invariant(pass.length === countIfTo(xs, test, index()) && pass.length + fail.length === index());
+    invariant(forall(0, pass.length, (i) => test(pass[i]!) && exists(0, index(), (k) => xs[k]! === pass[i]!)));
+    invariant(forall(0, fail.length, (i) => !test(fail[i]!) && exists(0, index(), (k) => xs[k]! === fail[i]!)));
+    invariant(forall(0, index(), (k) => implies(test(xs[k]!), exists(0, pass.length, (i) => pass[i]! === xs[k]!))));
+    invariant(forall(0, index(), (k) => implies(!test(xs[k]!), exists(0, fail.length, (i) => fail[i]! === xs[k]!))));
+    if (test(x)) {
+      pass.push(x);
+      assert(pass[pass.length - 1]! === x);
+      assert(exists(0, pass.length, (i) => pass[i]! === x));
+    } else {
+      fail.push(x);
+      assert(fail[fail.length - 1]! === x);
+      assert(exists(0, fail.length, (i) => fail[i]! === x));
+      assert(forall(0, index(), (k) => implies(!test(xs[k]!), exists(0, fail.length, (i) => fail[i]! === xs[k]!))));
+    }
+  }
+  return { pass, fail };
 };

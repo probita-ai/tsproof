@@ -120,7 +120,7 @@ In a contract, `===` on a `T` means "the same value", with the same contents. Co
 
 ## Proved utilities
 
-`tsproof/std` has 88 small functions for integers, arrays and strings. Those that only move items around, or that take a function to compare them, work on arrays of any type. The rest work on `int[]`. Each one is proved to do what its contract says, for every allowed input.
+`tsproof/std` has 100 small functions for integers, arrays and strings. Those that only move items around, or that take a function to compare them, work on arrays of any type. The rest work on `int[]`. Each one is proved to do what its contract says, for every allowed input.
 
 ```ts
 import { clamp, indexOf, sortedIndex, sum } from "tsproof/std";

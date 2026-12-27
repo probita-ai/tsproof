@@ -42,7 +42,8 @@ const entry = (fn: Fn): Entry => {
 };
 
 export const groups = (): Group[] => {
-  const fns = [...loadProject([path.join(root, "std")]).fns.values()];
+  // Helpers that are not exported exist only to make a proof easier.
+  const fns = [...loadProject([path.join(root, "std")]).fns.values()].filter((f) => ts.getCombinedModifierFlags(f.node.parent as ts.VariableDeclaration) & ts.ModifierFlags.Export);
   return Object.entries(TITLES).map(([id, title]) => ({ id, title, entries: fns.filter((f) => path.basename(f.file.fileName, ".ts") === id).map(entry) }));
 };
 
