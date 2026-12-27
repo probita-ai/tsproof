@@ -1,12 +1,14 @@
 import ts from "typescript";
-import { type Fn, THIS, classSort, contractName, resolveSymbol, sortOf } from "./frontend.ts";
+import { type Fn, THIS, classSort, collectionSort, contractName, resolveSymbol, sortOf } from "./frontend.ts";
 import {
-  ASCII, and, type ArrayVal, type FnSort, type Lit, MAX_SAFE, SPACE, type RecordVal, type Scalar, type Sort, Unsupported, type Val, assemble, blank, fill, holdsAggregate, inRange, isGeneric, isScalar,
-  itemAt, leaves, sameSort, seal, shapeOf, showSort, smtDouble, smtInt, smtScalar, smtString, unionOf,
+  ASCII, and, type ArrayVal, type FnSort, type Lit, MAX_SAFE, type MapSort, type MapVal, SPACE, type RecordVal, type Scalar, type Sort, Unsupported, type Val, assemble, blank, fill, holdsAggregate, inRange, isGeneric, isScalar,
+  itemAt, leaves, sameSort, seal, shapeOf, showSort, smtDouble, smtInt, smtScalar, smtString, unionOf, valueAt,
 } from "./values.ts";
-import type { FnGoals, Generator, Obligation } from "./vcgen.ts";
+import { type FnGoals, type Generator, type Obligation, isRandom } from "./vcgen.ts";
 
-type Heap = Map<number, ArrayVal | RecordVal>;
+/** Something with contents that can change. */
+type Held = ArrayVal | RecordVal | MapVal;
+type Heap = Map<number, Held>;
 export interface State {
   env: Map<ts.Symbol, Val>;
   facts: string[];
@@ -20,6 +22,8 @@ export interface State {
   /** Position in the innermost enclosing for...of, for `index()`. */
   index?: string;
 }
+/** What a for...of loop goes through. `value` is the second name in `for (const [key, value] of map)`. */
+interface Each { item: ts.Symbol; position?: ts.Symbol; value?: { item: ts.Symbol; xs: ArrayVal }; xs: ArrayVal }
 export interface Outcome { how: "next" | "return" | "break" | "continue"; st: State; val?: Val; node?: ts.Node }
 
 const MAX_PATHS = 1000;
@@ -36,6 +40,8 @@ export const COMPOUND = new Map<ts.SyntaxKind, ts.SyntaxKind>([
 ]);
 /** Array methods that take a function. */
 const EACH = new Set(["every", "some", "map", "filter", "find", "findIndex", "reduce"]);
+/** Methods that change a map or set. */
+const WRITES = new Set(["set", "add", "delete", "clear"]);
 /** Operators that work on 32 bits, with the solver's name for each. */
 const BITS = new Map<ts.SyntaxKind, string>([
   [K.AmpersandToken, "bvand"], [K.BarToken, "bvor"], [K.CaretToken, "bvxor"],
@@ -50,6 +56,12 @@ export const strip = (e: ts.Expression): ts.Expression => {
 const isNullish = (v: Val | Sort): boolean => v.k === "null" || v.k === "undefined" || (v.k === "absent" && isNullish(v.sort));
 const nullishAlts = (v: Extract<Val, { k: "union" }>): number[] => v.alts.flatMap((a, i) => (isNullish(a) ? [i] : []));
 const anyOf = (xs: string[]): string => (xs.length === 0 ? "false" : xs.length === 1 ? xs[0]! : `(or ${xs.join(" ")})`);
+
+/** Say when a quantified fact is to be used. The solver takes no conditions there, and then finds its own places. */
+const when = (body: string, terms: string[]): string => {
+  const usable = terms.filter((t) => !/\((ite|js_)/.test(t));
+  return usable.length ? `(! ${body} ${usable.map((t) => `:pattern (${t})`).join(" ")})` : body;
+};
 
 export interface Mode {
   /** Contract arithmetic is over unbounded integers and raises no obligations. */
@@ -74,6 +86,9 @@ export class Exec {
   /** Whether arrays and objects made here need identity. Functions that change nothing keep plain values. */
   private tracksArrays = false;
   private tracksRecords = false;
+  private tracksMaps = false;
+  /** The size of a map was used. It is not fully tied to the keys, so a counterexample may not be real. */
+  sized = false;
   /** Parts of the heap written since the innermost loop began. */
   private touched = new Map<number, Set<string>>();
   /** Outer variables reassigned by an enclosing loop. */
@@ -94,7 +109,7 @@ export class Exec {
     this.fn = fn;
     this.out = out;
     this.checker = g.p.checker;
-    if (fn.fresh || fn.modifies.length || ts.isConstructorDeclaration(fn.node)) this.tracksArrays = this.tracksRecords = true;
+    if (fn.fresh || fn.modifies.length || ts.isConstructorDeclaration(fn.node)) this.tracksArrays = this.tracksRecords = this.tracksMaps = true;
     const visit = (n: ts.Node): void => {
       const target = ts.isBinaryExpression(n) && n.operatorToken.kind >= K.FirstAssignment && n.operatorToken.kind <= K.LastAssignment ? n.left
         : (ts.isPrefixUnaryExpression(n) || ts.isPostfixUnaryExpression(n)) && (n.operator === K.PlusPlusToken || n.operator === K.MinusMinusToken) ? n.operand : undefined;
@@ -103,7 +118,8 @@ export class Exec {
       if (t && ts.isPropertyAccessExpression(t)) this.tracksRecords = true;
       if (ts.isCallExpression(n)) {
         if (ts.isPropertyAccessExpression(n.expression) && (n.expression.name.text === "push" || n.expression.name.text === "pop")) this.tracksArrays = true;
-        if (this.callee(n)?.modifies.length) this.tracksArrays = this.tracksRecords = true;
+        if (ts.isPropertyAccessExpression(n.expression) && WRITES.has(n.expression.name.text)) this.tracksMaps = true;
+        if (this.callee(n)?.modifies.length) this.tracksArrays = this.tracksRecords = this.tracksMaps = true;
       }
       ts.forEachChild(n, visit);
     };
@@ -120,7 +136,7 @@ export class Exec {
     if (inputHeap) st.heap = new Map(inputHeap);
     for (const p of this.fn.params) {
       const v = inputs?.get(p.symbol) ?? this.freshVal(p.sort, p.name, st);
-      st.env.set(p.symbol, !inputs && this.fn.modifies.includes(p.symbol) ? this.identify(v as ArrayVal | RecordVal, st) : v);
+      st.env.set(p.symbol, !inputs && this.fn.modifies.includes(p.symbol) ? this.identify(v as Held, st) : v);
     }
     this.entry = new Map(st.env);
     this.entryHeap = new Map(st.heap);
@@ -154,7 +170,7 @@ export class Exec {
       if (!ts.isPropertyDeclaration(m) || !m.initializer || m.modifiers?.some((x) => x.kind === K.StaticKeyword)) continue;
       // These run outside any contract, so a call here could lead back to this class unseen.
       const plain = (n: ts.Node): void => {
-        if (n.kind === K.ThisKeyword || ts.isCallExpression(n) || ts.isNewExpression(n)) throw new Unsupported(n, "the initial value of a field cannot use 'this' or call anything; set it in the constructor");
+        if (n.kind === K.ThisKeyword || ts.isCallExpression(n) || (ts.isNewExpression(n) && !this.isCollection(n))) throw new Unsupported(n, "the initial value of a field cannot use 'this' or call anything; set it in the constructor");
         ts.forEachChild(n, plain);
       };
       plain(m.initializer);
@@ -278,15 +294,15 @@ export class Exec {
         if (this.entryHeap.has(v.id) || seen.has(v.id)) throw new Unsupported(at, "a fresh() result cannot be, or share parts with, something that already existed");
         seen.add(v.id);
         visit(o.st.heap.get(v.id)!);
-      } else if (v.k === "array") {
+      } else if (v.k === "array" || v.k === "map") {
         if (!seen.size) throw new Unsupported(at, "a fresh() result must be made in this function, or come from another fresh() function");
       } else if (v.k === "record") {
         if (!seen.size) throw new Unsupported(at, "a fresh() result must be made in this function, or come from another fresh() function");
         for (const f of Object.values(v.fields)) {
-          if (f.k === "array" || f.k === "record") throw new Unsupported(at, "part of this fresh() result already existed; copy it first");
+          if (f.k === "array" || f.k === "record" || f.k === "map") throw new Unsupported(at, "part of this fresh() result already existed; copy it first");
           visit(f);
         }
-      } else if (v.k === "union") v.alts.forEach((a) => { if (a.k === "array" || a.k === "record") throw new Unsupported(at, "part of this fresh() result already existed; copy it first"); visit(a); });
+      } else if (v.k === "union") v.alts.forEach((a) => { if (a.k === "array" || a.k === "record" || a.k === "map") throw new Unsupported(at, "part of this fresh() result already existed; copy it first"); visit(a); });
     };
     visit(o.val!);
   }
@@ -305,7 +321,7 @@ export class Exec {
     }
     if (st.index !== undefined) show.push({ label: "index()", val: { k: "int", t: st.index } });
     for (const x of extra) show.push({ label: x.label, val: this.snapshot(x.val, st.heap) });
-    this.out.obligations.push({ kind, message, node, goal, facts: [...st.facts], show, inputs, summarized: st.summarized, via, clause });
+    this.out.obligations.push({ kind, message, node, goal, facts: [...st.facts], show, inputs, summarized: st.summarized || this.sized, via, clause });
     st.facts.push(goal);
   }
 
@@ -316,6 +332,10 @@ export class Exec {
       const i = this.g.fresh("i");
       const [x, y] = [a, b].map((v) => itemAt(v, i));
       return `(and (= ${a.len} ${b.len}) (forall ((${i} Int)) (=> (and (<= 0 ${i}) (< ${i} ${a.len})) ${this.identical(x!, y!)})))`;
+    }
+    if (a.k === "map" && b.k === "map") {
+      const k = this.g.fresh("k"), own = `(select ${a.has} ${k})`;
+      return `(and (= ${a.size} ${b.size}) (forall ((${k} ${leaves(a.key)[0]})) (and (= ${own} (select ${b.has} ${k}))${a.val ? ` (=> ${own} ${this.identical(valueAt(a, k), valueAt(b, k))})` : ""})))`;
     }
     if (a.k === "union" && b.k === "union") return `(and (= ${a.tag} ${b.tag}) ${a.alts.map((x, i) => `(=> (= ${a.tag} ${i}) ${this.identical(x, b.alts[i]!)})`).join(" ")})`;
     if (a.k === "number" && b.k === "number") return `(or (= ${a.t} ${b.t}) (fp.eq ${a.t} ${b.t}))`;
@@ -351,6 +371,12 @@ export class Exec {
         return v;
       }
     }
+    if (sort.k === "map") {
+      const parts = leaves(sort).map((l) => { const n = this.g.fresh(name); this.out.decls.set(n, l); return n; });
+      const v = assemble(sort, parts) as MapVal;
+      st.facts.push(this.sane(v), this.counted(v));
+      return v;
+    }
     const t = this.g.fresh(name);
     if (sort.k === "fn" || sort.k === "opaque") {
       const ts = leaves(sort).map((l, i) => { const n = i ? this.g.fresh(name) : t; this.out.decls.set(n, l); return n; });
@@ -371,14 +397,25 @@ export class Exec {
     if (isScalar(v)) return v.of ? this.among(v.k, v.t, v.of) : "true";
     if (v.k === "record") return and(Object.values(v.fields).map((x) => this.sane(x)).filter((x) => x !== "true"));
     if (v.k === "union") return and([`(<= 0 ${v.tag} ${v.alts.length - 1})`, ...v.alts.map((x) => this.sane(x)).filter((x) => x !== "true")]);
+    if (v.k === "map") {
+      const k = this.g.fresh("k"), own = `(select ${v.has} ${k})`, key = this.sane({ k: v.key.k, of: (v.key as { of?: Lit[] }).of, t: k } as Val), item = v.val ? this.sane(valueAt(v, k)) : "true", size = `(<= 0 ${v.size} ${MAX_LENGTH})`;
+      const each = [key, item].filter((x) => x !== "true");
+      return each.length ? and([size, `(forall ((${k} ${leaves(v.key)[0]})) ${when(`(=> ${own} ${and(each)})`, [own])})`]) : size;
+    }
     if (v.k !== "array") return "true";
     const i = this.g.fresh("i"), item = this.sane(itemAt(v, i)), size = `(<= 0 ${v.len} ${MAX_LENGTH})`;
-    return item === "true" ? size : and([size, `(forall ((${i} Int)) (! (=> (and (<= 0 ${i}) (< ${i} ${v.len})) ${item}) ${v.cols.map((c) => `:pattern ((select ${c} ${i}))`).join(" ")}))`]);
+    return item === "true" ? size : and([size, `(forall ((${i} Int)) ${when(`(=> (and (<= 0 ${i}) (< ${i} ${v.len})) ${item})`, v.cols.map((c) => `(select ${c} ${i})`))})`]);
+  }
+  /** A map is empty exactly when its size is 0. */
+  private counted(v: MapVal): string {
+    const k = this.g.fresh("k"), type = leaves(v.key)[0], own = `(select ${v.has} ${k})`;
+    return `(and (<= 0 ${v.size}) (forall ((${k} ${type})) (! (=> ${own} (> ${v.size} 0)) :pattern (${own}))) (=> (> ${v.size} 0) (exists ((${k} ${type})) ${own})))`;
   }
   /** The simple parts of a value of the given type. */
   private flat(v: Val, s: Sort, at: ts.Node): string[] {
     if (v.k === "absent") return blank(s);
     if (s.k === "array" && v.k === "array") return [...v.cols, v.len];
+    if (s.k === "map" && v.k === "map") return [v.has, ...v.cols, v.size];
     if (s.k === "record" && v.k === "record") return Object.entries(s.fields).flatMap(([f, x]) => this.flat(v.fields[f]!, x, at));
     if (s.k === "union" && v.k === "union") return [v.tag, ...s.alts.flatMap((x, i) => this.flat(v.alts[i]!, x, at))];
     if (isScalar(v) && v.k === s.k) return [v.t];
@@ -398,17 +435,17 @@ export class Exec {
   }
 
   /** Give a new array or object an identity, so writes to it are seen through every alias. */
-  private identify(v: ArrayVal | RecordVal, st: State): Val {
+  private identify(v: Held, st: State): Val {
     const id = this.g.nextId++;
     st.heap.set(id, v);
     return { k: "ref", id };
   }
-  private made(v: ArrayVal | RecordVal, st: State, m: Mode): Val {
-    return !m.contract && (v.k === "array" ? this.tracksArrays : this.tracksRecords) ? this.identify(v, st) : v;
+  private made(v: Held, st: State, m: Mode): Val {
+    return !m.contract && (v.k === "array" ? this.tracksArrays : v.k === "map" ? this.tracksMaps : this.tracksRecords) ? this.identify(v, st) : v;
   }
   /** A fresh() call result: every array and object in it is new. */
   private identifyAll(v: Val, st: State): Val {
-    if (v.k === "array") return this.made(v, st, CODE);
+    if (v.k === "array" || v.k === "map") return this.made(v, st, CODE);
     if (v.k === "record") return this.made({ ...v, fields: Object.fromEntries(Object.entries(v.fields).map(([f, x]) => [f, this.identifyAll(x, st)])) }, st, CODE);
     if (v.k === "union") return { ...v, alts: v.alts.map((a) => this.identifyAll(a, st)) };
     return v;
@@ -443,6 +480,7 @@ export class Exec {
     switch (v.k) {
       case "record": return { k: "record", name: v.name, cls: v.cls, fields: Object.fromEntries(Object.entries(v.fields).map(([f, x]) => [f, this.sortOfVal(x, heap)])) };
       case "array": return { k: "array", elem: v.elem };
+      case "map": return v.val ? { k: "map", key: v.key, val: v.val } : { k: "map", key: v.key };
       case "union": return { k: "union", name: v.name, alts: v.alts.map((a) => this.sortOfVal(a, heap)) };
       case "absent": return v.sort;
       case "fn": return { k: "fn", params: v.params, ret: v.ret };
@@ -465,6 +503,7 @@ export class Exec {
     }
     if (v.k === "opaque") return s.k === "opaque" && s.id === v.id;
     if (v.k === "array") return s.k === "array" && sameSort(s.elem, v.elem);
+    if (v.k === "map") return s.k === "map" && sameSort(s, this.sortOfVal(v, heap));
     if (v.k === "record") {
       if (s.k !== "record" || s.cls !== v.cls) return false;
       const extra = Object.keys(v.fields).some((f) => !Object.hasOwn(s.fields, f));
@@ -482,12 +521,12 @@ export class Exec {
     };
     if (v.k === "absent") return this.freshVal(to, "missing", st);
     if (v.k === "ref") {
-      const now = this.view(v, st.heap) as ArrayVal | RecordVal;
+      const now = this.view(v, st.heap) as Held;
       if (to.k === "union") {
         const j = to.alts.findIndex((a) => this.fits(v, a, st.heap));
         return j < 0 ? fail() : this.inject(this.coerce(v, to.alts[j]!, at, st, m), j, to);
       }
-      const next = this.coerce(now, to, at, st, m) as ArrayVal | RecordVal;
+      const next = this.coerce(now, to, at, st, m) as Held;
       if (next !== now && !m.contract) st.heap.set(v.id, next);
       return v;
     }
@@ -517,7 +556,7 @@ export class Exec {
     }
     if (v.k !== to.k) return fail();
     if (v.k === "fn") return shapeOf(this.sortOfVal(v, st.heap)) === shapeOf(to) ? v : fail();
-    if (v.k === "opaque") return this.fits(v, to, st.heap) ? v : fail();
+    if (v.k === "opaque" || v.k === "map") return this.fits(v, to, st.heap) ? v : fail();
     if (v.k === "array" && to.k === "array") return sameSort(v.elem, to.elem) ? v : fail();
     if (v.k === "record" && to.k === "record") {
       if (v.cls !== to.cls || Object.keys(v.fields).some((f) => !Object.hasOwn(to.fields, f))) return fail();
@@ -559,6 +598,7 @@ export class Exec {
   private shell(s: Sort): Val {
     if (s.k === "record") return { k: "record", name: s.name, cls: s.cls, fields: Object.fromEntries(Object.entries(s.fields).map(([f, x]) => [f, { k: "absent", sort: x } as Val])) };
     if (s.k === "array") return { k: "array", elem: s.elem, cols: [], len: "" };
+    if (s.k === "map") return { ...s, has: "", cols: [], size: "" };
     if (s.k === "union") return { k: "union", name: s.name, tag: "", alts: [] };
     if (s.k === "fn") return { ...s, ts: [] };
     if (s.k === "opaque") return { ...s, parts: [] };
@@ -717,6 +757,7 @@ export class Exec {
     if (fn.node.typeParameters) no("it is generic; write (x) => " + fn.name + "(x) instead");
     if (fn.spec) no("it is a spec function, which cannot run");
     if (fn.trusted) no("it is trusted, so it is not known to give the same result each time");
+    if (this.g.varies(fn)) no("it uses Math.random() or a trusted function, so it may give a different result each time");
     if (!fn.total) no("it is not total()");
     if (fn.modifies.length) no("it changes its arguments");
     if (this.g.sameGroup(this.fn, fn) || fn === this.fn) no("it can call back into this function, so nothing shows that this ends");
@@ -741,7 +782,7 @@ export class Exec {
     // The contract is only known to hold for safe integers, so say that array items are.
     if (sort.params.some((p) => p.k === "int")) for (const v0 of [...st.env.values()]) {
       const v = this.view(v0, st.heap), i = this.g.fresh("i");
-      if (v.k === "array" && v.elem.k === "int") st.facts.push(`(forall ((${i} Int)) (! (=> (and (<= 0 ${i}) (< ${i} ${v.len})) ${inRange(`(select ${v.cols[0]} ${i})`)}) :pattern ((select ${v.cols[0]} ${i}))))`);
+      if (v.k === "array" && v.elem.k === "int") st.facts.push(`(forall ((${i} Int)) ${when(`(=> (and (<= 0 ${i}) (< ${i} ${v.len})) ${inRange(`(select ${v.cols[0]} ${i})`)})`, [`(select ${v.cols[0]} ${i})`])})`);
     }
     st.summarized = true;
     return { ...sort, ts };
@@ -826,6 +867,7 @@ export class Exec {
       return { k: a.k, t: `(ite ${c} ${a.t} ${b.t})`, of: x && y ? [...new Set([...x, ...y])] : undefined };
     }
     if (a.k === "array" && b.k === "array" && sameSort(a.elem, b.elem)) return { ...a, cols: a.cols.map((x, i) => `(ite ${c} ${x} ${(b as ArrayVal).cols[i]})`), len: `(ite ${c} ${a.len} ${b.len})` };
+    if (a.k === "map" && b.k === "map" && sameSort(this.sortOfVal(a, st.heap), this.sortOfVal(b, st.heap))) return { ...a, has: `(ite ${c} ${a.has} ${b.has})`, cols: a.cols.map((x, i) => `(ite ${c} ${x} ${(b as MapVal).cols[i]})`), size: `(ite ${c} ${a.size} ${b.size})` };
     if (a.k === "record" && b.k === "record" && a.cls === b.cls) {
       const x = a, y = b, fields = Object.keys(x.fields);
       if (fields.length === Object.keys(y.fields).length && fields.every((f) => Object.hasOwn(y.fields, f))) {
@@ -838,7 +880,7 @@ export class Exec {
       return { ...a, ts: a.ts.map((t, i) => (t === y[i] ? t : `(ite ${c} ${t} ${y[i]})`)) };
     }
     if (a.k === "opaque" && b.k === "opaque" && a.id === b.id) { const y = b.parts; return { ...a, parts: a.parts.map((x, i) => `(ite ${c} ${x} ${y[i]})`) }; }
-    if (a.k === b.k && !isScalar(a) && a.k !== "opaque" && a.k !== "record" && a.k !== "union" && a.k !== "array") return a;
+    if (a.k === b.k && !isScalar(a) && a.k !== "opaque" && a.k !== "record" && a.k !== "union" && a.k !== "array" && a.k !== "map") return a;
     if (a.k === "union" && b.k === "union" && shapeOf(this.sortOfVal(a, st.heap)) === shapeOf(this.sortOfVal(b, st.heap))) {
       const y = b;
       return { k: "union", name: a.name, tag: `(ite ${c} ${a.tag} ${y.tag})`, alts: a.alts.map((x, i) => this.ite(c, x, y.alts[i]!, at, st, m)) };
@@ -869,6 +911,7 @@ export class Exec {
       if (s?.k === "array") return this.coerce(this.arrayLiteral(e, st, m, s.elem), sort, e0, st, m);
     }
     if (ts.isObjectLiteralExpression(e)) return this.coerce(this.object(e, st, m, sort), sort, e0, st, m);
+    if (ts.isNewExpression(e) && this.isCollection(e)) return this.coerce(this.collection(e, st, m, sort), sort, e0, st, m);
     if (sort.k === "array" && ts.isCallExpression(e)) this.wanted = sort.elem;
     if (ts.isCallExpression(e)) this.asked = sort;
     if (sort.k === "fn") {
@@ -897,9 +940,7 @@ export class Exec {
     if (ts.isStringLiteral(e) || ts.isNoSubstitutionTemplateLiteral(e)) return { k: "string", t: smtString(e.text), lit: e.text };
     if (ts.isTemplateExpression(e)) {
       const parts = [smtString(e.head.text), ...e.templateSpans.flatMap((s) => {
-        const v = this.view(this.eval(s.expression, st, m), st.heap);
-        if (v.k !== "string") throw new Unsupported(s, "only strings can be placed in a template");
-        return [v.t, smtString(s.literal.text)];
+        return [(this.asText(this.eval(s.expression, st, m), s, st, m) as { t: string }).t, smtString(s.literal.text)];
       })];
       return { k: "string", t: `(str.++ ${parts.join(" ")})` };
     }
@@ -940,7 +981,7 @@ export class Exec {
     if (ts.isObjectLiteralExpression(e)) return this.object(e, st, m);
     if (ts.isArrayLiteralExpression(e)) return this.arrayLiteral(e, st, m);
     if (ts.isCallExpression(e)) return this.call(e, st, m);
-    if (ts.isNewExpression(e)) return this.create(e, st, m);
+    if (ts.isNewExpression(e)) return this.isCollection(e) ? this.collection(e, st, m) : this.create(e, st, m);
     throw new Unsupported(e, `${K[e.kind]} is not in the verified subset`);
   }
 
@@ -1006,11 +1047,12 @@ export class Exec {
   }
 
   private field(o0: Val, name: string, e: ts.Node, owner: ts.Node, st: State, m: Mode): Val {
-    const has = (v: Val): boolean => (v.k === "record" ? Object.hasOwn(v.fields, name) : name === "length" && (v.k === "array" || v.k === "string"));
+    const has = (v: Val): boolean => (v.k === "record" ? Object.hasOwn(v.fields, name) : v.k === "map" ? name === "size" : name === "length" && (v.k === "array" || v.k === "string"));
     const read = (v: Val): Val => {
       if (!has(v)) throw new Unsupported(e, `property '${name}' of ${showSort(v)} is not supported`);
       if (v.k === "record") return v.fields[name]!;
       if (v.k === "array") return { k: "int", t: v.len };
+      if (v.k === "map") { this.sized = true; return { k: "int", t: v.size }; }
       const t = `(str.len ${(v as { t: string }).t})`;
       if (!m.quant && !m.specBody) st.facts.push(`(<= ${t} ${MAX_SAFE})`);
       return { k: "int", t };
@@ -1043,6 +1085,7 @@ export class Exec {
         return d.type ? this.coerce(c, sortOf(this.checker, d.type), d, st, m) : c;
       }
     }
+    if (d && (ts.isVariableDeclaration(d) || ts.isParameter(d)) && d.pos >= this.fn.node.pos && d.end <= this.fn.node.end) throw new Unsupported(e, `'${e.text}' was put in a field above, so use it through that field from there on`);
     throw new Unsupported(e, `'${e.text}' is not a local variable or a module constant with a literal value`);
   }
 
@@ -1060,7 +1103,12 @@ export class Exec {
       const none = a.k === "union" ? nullishAlts(a) : [];
       if (a.k !== "union" || none.length === 0) return a;
       const c = anyOf(none.map((i) => `(= ${a.tag} ${i})`));
-      const b = this.under(c, st, (s) => this.eval(e.right, s, m));
+      // `?? []` and `?? new Map()` take the type of what is on the left.
+      const rest = a.alts.filter((_, i) => !none.includes(i)), want = rest.length === 1 && holdsAggregate(this.sortOfVal(rest[0]!, st.heap)) ? this.sortOfVal(rest[0]!, st.heap) : undefined;
+      const mark = this.g.nextId;
+      let b = this.under(c, st, (s) => (want ? this.evalAs(e.right, want, s, m) : this.eval(e.right, s, m)));
+      // Nothing else can reach an array or object written here. The result may be either side, so it cannot be changed.
+      if (want && b.k === "ref" && b.id >= mark && this.refsIn(b, st.heap).size === 1 && this.refsIn(a, st.heap).size === 0) b = this.view(b, st.heap);
       const kept = this.under(`(not ${c})`, st, (s) => this.pick(a, a.alts.flatMap((_, i) => (none.includes(i) ? [] : [i])), e.left, s, m));
       return this.ite(c, b, kept, e, st, m);
     }
@@ -1088,7 +1136,7 @@ export class Exec {
         if (!m.contract) throw new Unsupported(at, `'===' on type ${x.name} means something different for objects and for NaN; take a function that compares, such as (a: ${x.name}, b: ${x.name}) => boolean`);
         conds.push(...x.parts.map((p, i) => `(= ${p} ${y.parts[i]})`));
       } else if (x.k !== y.k) continue;
-      else if (x.k === "record" || x.k === "array" || x.k === "void" || x.k === "fn") {
+      else if (x.k === "record" || x.k === "array" || x.k === "map" || x.k === "void" || x.k === "fn") {
         throw new Unsupported(at, `'===' on ${showSort(x)} compares identity, which is not modelled; compare contents instead`);
       }
       cases.push(conds.length === 0 ? "true" : conds.length === 1 ? conds[0]! : `(and ${conds.join(" ")})`);
@@ -1197,12 +1245,17 @@ export class Exec {
     e.properties.forEach((p, i) => {
       if (ts.isSpreadAssignment(p)) {
         const v = this.view(this.eval(p.expression, st, m), st.heap);
-        if (i !== 0 || v.k !== "record" || v.cls !== undefined) throw new Unsupported(p, "a spread must be a plain record and come first");
-        for (const [f, x] of Object.entries(v.fields)) fields.set(f, x);
-        literal = false;
+        if (v.k !== "record" || v.cls !== undefined) throw new Unsupported(p, "only a plain object can be spread here");
+        for (const [f, x] of Object.entries(v.fields)) {
+          // A field that is missing leaves the earlier one alone, and one set to undefined replaces it. The two look the same here.
+          if (fields.has(f) && this.accepts(this.sortOfVal(x, st.heap), "undefined")) throw new Unsupported(p, `'${f}' may be missing or undefined here, and only one of those would replace the earlier '${f}'; write it out`);
+          fields.set(f, x);
+        }
+        if (i === 0) literal = false;
+        else literal &&= !!v.literal;
       } else if (ts.isPropertyAssignment(p) && ts.isIdentifier(p.name) && p.name.text !== "__proto__") {
         const s = want(p.name.text);
-        fields.set(p.name.text, s && ts.isArrayLiteralExpression(strip(p.initializer)) ? this.evalAs(p.initializer, s, st, m) : this.eval(p.initializer, st, m));
+        fields.set(p.name.text, s && (ts.isArrayLiteralExpression(strip(p.initializer)) || ts.isNewExpression(strip(p.initializer))) ? this.evalAs(p.initializer, s, st, m) : this.eval(p.initializer, st, m));
       } else if (ts.isShorthandPropertyAssignment(p)) {
         const s = this.checker.getShorthandAssignmentValueSymbol(p);
         const v = s && st.env.get(s);
@@ -1219,7 +1272,7 @@ export class Exec {
     e.elements.forEach((x, i) => {
       if (ts.isOmittedExpression(x)) throw new Unsupported(e, "arrays with holes are not supported");
       if (!ts.isSpreadElement(x)) { items.push(x); return; }
-      const v = this.as(this.eval(x.expression, st, m), (y) => y.k === "array", x, st, m);
+      const v = this.one(x.expression, st, m) ?? this.as(this.eval(x.expression, st, m), (y) => y.k === "array", x, st, m);
       if (i !== 0 || v.k !== "array") throw new Unsupported(x, "a spread must be an array and come first");
       base = v;
     });
@@ -1256,6 +1309,7 @@ export class Exec {
     const callee = this.callee(e);
     const access = ts.isPropertyAccessExpression(e.expression) ? e.expression : undefined;
     const isMethod = callee && callee.params[0]?.symbol === THIS;
+    if (this.isGlobal(e.expression, "String") && e.arguments.length === 1) return this.asText(this.eval(e.arguments[0]!, st, m), e, st, m);
     if (access && !callee) return this.builtin(e, access, st, m, alone, wanted);
     if (!callee) throw new Unsupported(e, `'${e.expression.getText()}' has no contract; add one, or wrap it in a trusted() function`);
     if (callee.error) throw new Unsupported(e, `'${callee.name}' is not usable: ${callee.error.message}`);
@@ -1319,8 +1373,8 @@ export class Exec {
       if (reads(g)) throw new Unsupported(g, `'${callee.name}' changes its arguments, so a function given to it cannot read arrays or objects that can change`);
     });
     // An object given to the callee could end up inside an array that it changes or returns, and later change there unseen.
-    const kept = (s: Sort): Sort[] => (s.k === "array" ? inside(s.elem) : s.k === "record" ? Object.values(s.fields).flatMap(kept) : s.k === "union" ? s.alts.flatMap(kept) : []);
-    const inside = (s: Sort): Sort[] => (s.k === "array" ? [s, ...inside(s.elem)] : s.k === "record" ? [s, ...Object.values(s.fields).flatMap(inside)] : s.k === "union" ? s.alts.flatMap(inside) : []);
+    const kept = (s: Sort): Sort[] => (s.k === "array" ? inside(s.elem) : s.k === "map" ? (s.val ? inside(s.val) : []) : s.k === "record" ? Object.values(s.fields).flatMap(kept) : s.k === "union" ? s.alts.flatMap(kept) : []);
+    const inside = (s: Sort): Sort[] => (s.k === "array" ? [s, ...inside(s.elem)] : s.k === "map" ? [s, ...(s.val ? inside(s.val) : [])] : s.k === "record" ? [s, ...Object.values(s.fields).flatMap(inside)] : s.k === "union" ? s.alts.flatMap(inside) : []);
     const maker = ts.isConstructorDeclaration(callee.node);
     const slots = [...(maker ? Object.values((ret as Extract<Sort, { k: "record" }>).fields).flatMap(inside) : callee.fresh ? kept(ret) : []), ...targets.flatMap((i) => { const s = sorts[i]!; return s.k === "record" && this.g.replaces(callee) ? Object.values(s.fields).flatMap(inside) : kept(s); })].map(shapeOf);
     if (slots.length) args.forEach((a, i) => {
@@ -1362,17 +1416,18 @@ export class Exec {
     if (v.k === "absent") return { k: "absent", sort: to };
     if (to.k === "opaque") return { ...to, parts: this.flat(this.coerceSealed(v, to.as!, heap), to.as!, at) };
     if (v.k === "ref") {
-      const now = this.view(v, heap), next = this.sealed(now, to, heap, out, at) as ArrayVal | RecordVal, had = out.get(v.id);
+      const now = this.view(v, heap), next = this.sealed(now, to, heap, out, at) as Held, had = out.get(v.id);
       if (had && had !== heap.get(v.id) && !sameSort(this.sortOfVal(had, out), this.sortOfVal(next, out))) throw new Unsupported(at, "this object is given twice, with two different types");
       out.set(v.id, next);
       return v;
     }
-    if (v.k === "array" && to.k === "array") {
+    if ((v.k === "array" && to.k === "array") || (v.k === "map" && to.k === "map")) {
       const same = (a: Sort, b: Sort): boolean => (b.k === "opaque" ? sameSort(a, b.as!) : a.k === "array" && b.k === "array" ? same(a.elem, b.elem)
+        : a.k === "map" && b.k === "map" ? sameSort(a.key, b.key) && (a.val && b.val ? same(a.val, b.val) : a.val === b.val)
         : a.k === "record" && b.k === "record" ? Object.keys(b.fields).every((f) => Object.hasOwn(a.fields, f) && same(a.fields[f]!, b.fields[f]!))
         : a.k === "union" && b.k === "union" ? a.alts.length === b.alts.length && b.alts.every((x, i) => same(a.alts[i]!, x)) : a.k === b.k);
-      if (!same(v.elem, to.elem) || leaves(v.elem).join() !== leaves(to.elem).join()) throw new Unsupported(at, `this type is too complex to fill in here: ${showSort(v)}`);
-      return { ...v, elem: to.elem };
+      if (!same(this.sortOfVal(v, heap), to) || leaves(this.sortOfVal(v, heap)).join() !== leaves(to).join()) throw new Unsupported(at, `this type is too complex to fill in here: ${showSort(v)}`);
+      return assemble(to, this.flat(v, this.sortOfVal(v, heap), at));
     }
     if (v.k === "record" && to.k === "record") return { ...v, fields: Object.fromEntries(Object.entries(v.fields).map(([f, x]) => [f, this.sealed(x, to.fields[f]!, heap, out, at)])) };
     if (v.k === "fn" && to.k === "fn") {
@@ -1431,6 +1486,7 @@ export class Exec {
       const match = (p: Sort, a: Sort, exact: boolean): void => {
         if (p.k === "opaque") { if (exact) { if (!firm.has(p.id)) firm.set(p.id, a); } else loose.set(p.id, [...(loose.get(p.id) ?? []), a]); }
         else if (p.k === "array" && a.k === "array") match(p.elem, a.elem, true);
+        else if (p.k === "map" && a.k === "map") { if (p.val && a.val) match(p.val, a.val, true); }
         else if (p.k === "record" && a.k === "record") { for (const [f, x] of Object.entries(p.fields)) if (Object.hasOwn(a.fields, f)) match(x, a.fields[f]!, exact); }
         else if (p.k === "fn" && a.k === "fn") { p.params.forEach((x, i) => { if (a.params[i]) match(x, a.params[i]!, true); }); match(p.ret, a.ret, true); }
         else if (p.k === "union") {
@@ -1469,7 +1525,7 @@ export class Exec {
         x.parameters.forEach((q, j) => { if (q.type && p.params[j]) match(p.params[j]!, sortOf(this.checker, q.type), true); });
         if (x.type) match(p.ret, sortOf(this.checker, x.type), true);
         settle();
-        const open = (s: Sort): boolean => { let n = false; const go = (y: Sort): void => { if (y.k === "opaque") n ||= !types.has(y.id); else if (y.k === "array") go(y.elem); else if (y.k === "record") Object.values(y.fields).forEach(go); else if (y.k === "union") y.alts.forEach(go); }; go(s); return n; };
+        const open = (s: Sort): boolean => { let n = false; const go = (y: Sort): void => { if (y.k === "opaque") n ||= !types.has(y.id); else if (y.k === "array") go(y.elem); else if (y.k === "map") { if (y.val) go(y.val); } else if (y.k === "record") Object.values(y.fields).forEach(go); else if (y.k === "union") y.alts.forEach(go); }; go(s); return n; };
         if (!open(p.ret) || p.params.some(open)) continue;
         const s = this.trial(() => {
           const t = fork(st), f = this.callback(x, p.params.length, x);
@@ -1511,6 +1567,11 @@ export class Exec {
       if (!resized) st.facts.push(`(= ${next.len} ${now.len})`);
       this.touch(id, "items");
       if (resized) this.touch(id, "length");
+      return;
+    }
+    if (now.k === "map") {
+      st.heap.set(id, this.freshVal(this.sortOfVal(now, st.heap), "entries", st) as MapVal);
+      this.touch(id, "entries");
       return;
     }
     const fields = Object.entries(now.fields).map(([f, v]) => {
@@ -1566,12 +1627,24 @@ export class Exec {
       const s: State = { ...st, env, heap: st.old };
       return this.snapshot(this.eval(e.arguments[0]!, s, m), st.old, e);
     }
+    if (name === "equal") {
+      const [a, b] = e.arguments.map((x) => this.snapshot(this.eval(x, st, m), st.heap, e)) as [Val, Val];
+      const hard = (s: Sort): boolean => s.k === "fn" || s.k === "void" || (s.k === "array" ? hard(s.elem) : s.k === "map" ? !!s.val && hard(s.val) : s.k === "record" ? Object.values(s.fields).some(hard) : s.k === "union" && s.alts.some(hard));
+      const [x, y] = [this.sortOfVal(a, st.heap), this.sortOfVal(b, st.heap)];
+      if (hard(x) || hard(y)) throw new Unsupported(e, `functions cannot be compared, so equal(...) does not work on ${showSort(x)}`);
+      if (sameSort(x, y)) return { k: "bool", t: this.identical(a, b) };
+      // One side may be written more narrowly, such as an object without its optional fields.
+      const wide = [[a, y, b], [b, x, a]] as const, use = wide.find(([v, to]) => this.fits(v, to, st.heap));
+      if (!use) throw new Unsupported(e, `${showSort(x)} and ${showSort(y)} are different types, so equal(...) cannot compare them`);
+      return { k: "bool", t: this.identical(this.coerce(use[0], use[1], e, st, m), use[2]) };
+    }
     if (name === "implies") {
       const a = this.bool(e.arguments[0]!, st, m);
       const b = this.under(a, st, (s) => this.bool(e.arguments[1]!, s, m));
       return { k: "bool", t: `(=> ${a} ${b})` };
     }
     if (name === "forall" || name === "exists") {
+      if (e.arguments.length === 2) return this.overKeys(name, e, st, m);
       const lo = this.int(e.arguments[0]!, st, m);
       const hi = this.int(e.arguments[1]!, st, m);
       const f = strip(e.arguments[2]!);
@@ -1586,14 +1659,152 @@ export class Exec {
     throw new Unsupported(e, `${name}(...) is not allowed here`);
   }
 
+  /** `forall(map, (key) => …)`. */
+  private overKeys(name: string, e: ts.CallExpression, st: State, m: Mode): Val {
+    const v = this.as(this.eval(e.arguments[0]!, st, m), (x) => x.k === "map", e.arguments[0]!, st, m), f = strip(e.arguments[1]!);
+    if (v.k !== "map") throw new Unsupported(e.arguments[0]!, `${name} works on a Map or Set here, not ${showSort(v)}`);
+    if (!ts.isArrowFunction(f) || ts.isBlock(f.body) || f.parameters.length > 1) throw new Unsupported(e, `write ${name}(map, (key) => condition)`);
+    const p = f.parameters[0], k = this.g.fresh(p?.name.getText() ?? "key"), s = fork(st), own = `(select ${v.has} ${k})`;
+    if (p) s.env.set(this.checker.getSymbolAtLocation(p.name)!, { k: v.key.k as "int", t: k });
+    const body = this.bool(f.body, s, { ...m, quant: true });
+    return { k: "bool", t: `(${name} ((${k} ${leaves(v.key)[0]})) (${name === "forall" ? "=>" : "and"} ${own} ${body}))` };
+  }
+
+  /** `new Map(…)` and `new Set(…)`, from JavaScript itself and not from a class of the same name. */
+  private isCollection(e: ts.NewExpression): boolean { return this.isGlobal(e.expression, "Map") || this.isGlobal(e.expression, "Set"); }
+
+  private collection(e: ts.NewExpression, st: State, m: Mode, wanted?: Sort): Val {
+    if (m.contract) throw new Unsupported(e, "contracts cannot make objects");
+    const isMap = this.isGlobal(e.expression, "Map"), arg = e.arguments?.[0] && strip(e.arguments[0]);
+    if ((e.arguments?.length ?? 0) > 1) throw new Unsupported(e, "wrong number of arguments");
+    const right = (s: Sort | undefined): MapSort | undefined => (s?.k === "map" && !!s.val === isMap ? s : undefined);
+    const written = e.typeArguments && collectionSort(this.checker, e, e.typeArguments), want = right(written) ?? right(wanted?.k === "union" ? wanted.alts.find((a) => right(a)) : wanted);
+    return this.made(this.filled(e, isMap, arg, want, st, m), st, m);
+  }
+
+  private filled(e: ts.NewExpression, isMap: boolean, arg: ts.Expression | undefined, want: MapSort | undefined, st: State, m: Mode): MapVal {
+    const untyped = (): never => { throw new Unsupported(e, `give this ${isMap ? "map" : "set"} a type, as in ${isMap ? "new Map<string, int>()" : "new Set<int>()"}`); };
+    const empty = (s: MapSort): MapVal => assemble(s, blank(s)) as MapVal;
+    if (!arg) return empty(want ?? untyped());
+    if (isMap && ts.isArrayLiteralExpression(arg)) {
+      let v = empty(want ?? untyped());
+      const mark = this.g.nextId;
+      for (const x of arg.elements) {
+        const pair = strip(x);
+        if (!ts.isArrayLiteralExpression(pair) || pair.elements.length !== 2 || pair.elements.some(ts.isSpreadElement)) throw new Unsupported(x, "write each entry as [key, value]");
+        v = this.put(v, this.key(v, pair.elements[0]!, st, m), this.stored(this.evalAs(pair.elements[1]!, v.val!, st, m), v.val!, mark, pair.elements[1]!, st, m));
+      }
+      return v;
+    }
+    const from = (/^(Readonly)?(Map|Set)$/.test(this.checker.getTypeAtLocation(arg).symbol?.name ?? "") ? undefined : this.one(arg, st, m)) ?? this.view(ts.isArrayLiteralExpression(arg) && want ? this.evalAs(arg, { k: "array", elem: want.key }, st, m) : this.eval(arg, st, m), st.heap);
+    if (from.k === "map" && (!!from.val === isMap)) {
+      if (want && !sameSort(want, this.sortOfVal(from, st.heap))) throw new Unsupported(arg, `expected ${showSort(want)}, found ${showSort(from)}`);
+      return from;
+    }
+    if (isMap || from.k !== "array") throw new Unsupported(arg, isMap ? "a Map can be made empty, from [[key, value], …] or from another Map" : `a Set can be made from an array or another Set, not ${showSort(from)}`);
+    const sort: MapSort = want ?? { k: "map", key: from.elem };
+    if (!["int", "string", "bool"].includes(from.elem.k)) throw new Unsupported(arg, `the items of a Set must be int, string or boolean, not ${showSort(from.elem)}`);
+    if (!sameSort(sort.key, from.elem)) throw new Unsupported(arg, `expected ${showSort({ k: "array", elem: sort.key })}, found ${showSort(from)}`);
+    const v = this.freshVal(sort, "unique", st) as MapVal, type = leaves(sort.key)[0], [i, j, k, place] = ["i", "j", "k", "place"].map((n) => this.g.fresh(n)) as [string, string, string, string];
+    this.out.decls.set(place, `(Array ${type} Int)`);
+    const at = (n: string): string => `(select ${from.cols[0]} ${n})`, own = `(select ${v.has} ${k})`, where = `(select ${place} ${k})`;
+    st.facts.push(
+      `(<= ${v.size} ${from.len})`,
+      `(forall ((${i} Int)) ${when(`(=> (and (<= 0 ${i}) (< ${i} ${from.len})) (select ${v.has} ${at(i)}))`, [at(i)])})`,
+      `(forall ((${k} ${type})) (! (=> ${own} (and (<= 0 ${where}) (< ${where} ${from.len}) (= ${at(where)} ${k}))) :pattern (${own})))`,
+      // There are as many different items as items only if none is repeated.
+      `(= (= ${v.size} ${from.len}) (forall ((${i} Int) (${j} Int)) ${when(`(=> (and (<= 0 ${i}) (< ${i} ${j}) (< ${j} ${from.len})) (not (= ${at(i)} ${at(j)})))`, [`${at(i)} ${at(j)}`])}))`,
+    );
+    return v;
+  }
+
+  private key(v: MapVal, e: ts.Expression, st: State, m: Mode): string { return (this.evalAs(e, v.key, st, m) as { t: string }).t; }
+  /** The map with one more entry, or with another value for a key it has. */
+  private put(v: MapVal, key: string, parts: string[]): MapVal {
+    return { ...v, has: `(store ${v.has} ${key} true)`, cols: v.cols.map((c, i) => `(store ${c} ${key} ${parts[i]})`), size: `(ite (select ${v.has} ${key}) ${v.size} (+ ${v.size} 1))` };
+  }
+
+  /**
+   * The items of a set, or the keys, values or entries of a map, as an array. They come in the order in which
+   * they were added, but nothing is known about that order here except that each comes once.
+   */
+  private listed(e0: ts.Expression, st: State, m: Mode): { items: ArrayVal; values?: ArrayVal; source: Val } | undefined {
+    const e = strip(e0), call = ts.isCallExpression(e) && ts.isPropertyAccessExpression(e.expression) && !ts.isOptionalChain(e) && e.arguments.length === 0 && ["keys", "values", "entries"].includes(e.expression.name.text) ? e.expression : undefined;
+    const type = this.checker.getTypeAtLocation(call?.expression ?? e).symbol;
+    if (!type || !/^(Readonly)?(Map|Set)$/.test(type.name) || !type.declarations?.every((d) => this.g.p.program.isSourceFileDefaultLibrary(d.getSourceFile()))) return undefined;
+    const source = this.eval(call?.expression ?? e, st, m), v = this.as(source, (x) => x.k === "map", e, st, m);
+    if (v.k !== "map") return undefined;
+    if (m.contract) throw new Unsupported(e, "contracts cannot list the keys of a Map or Set; use forall(map, (key) => …)");
+    const what = call?.name.text ?? (v.val ? "entries" : "keys");
+    if (what === "entries" && !v.val) throw new Unsupported(e, "entries() of a Set is not supported; use the Set itself");
+    const keys = this.freshVal({ k: "array", elem: v.key }, "keys", st) as ArrayVal, type0 = leaves(v.key)[0], [i, k, place, has] = ["i", "k", "place", "has"].map((n) => this.g.fresh(n)) as [string, string, string, string];
+    this.out.decls.set(place, `(Array ${type0} Int)`);
+    this.out.decls.set(has, `(Array ${type0} Bool)`);
+    const item = `(select ${keys.cols[0]} ${i})`, own = `(select ${has} ${k})`, where = `(select ${place} ${k})`;
+    st.facts.push(
+      `(= ${has} ${v.has})`, `(= ${keys.len} ${v.size})`,
+      `(forall ((${i} Int)) (! (=> (and (<= 0 ${i}) (< ${i} ${keys.len})) (and (select ${has} ${item}) (= (select ${place} ${item}) ${i}))) :pattern (${item})))`,
+      `(forall ((${k} ${type0})) (! (=> ${own} (and (<= 0 ${where}) (< ${where} ${keys.len}) (= (select ${keys.cols[0]} ${where}) ${k}))) :pattern (${own}) :pattern (${where})))`,
+    );
+    if (!v.val || what === "keys") return { items: keys, source };
+    const values = this.freshVal({ k: "array", elem: v.val }, "values", st) as ArrayVal;
+    st.facts.push(`(= ${values.len} ${v.size})`, `(forall ((${i} Int)) (! (=> (and (<= 0 ${i}) (< ${i} ${keys.len})) ${and(values.cols.map((c, n) => `(= (select ${c} ${i}) (select ${v.cols[n]} ${item}))`))}) ${values.cols.map((c) => `:pattern ((select ${c} ${i}))`).join(" ")} :pattern (${item})))`);
+    return what === "values" ? { items: values, source } : { items: keys, values, source };
+  }
+
+  private one(e: ts.Expression, st: State, m: Mode): ArrayVal | undefined {
+    const x = this.listed(e, st, m);
+    if (x?.values) throw new Unsupported(e, "an array of [key, value] pairs is not supported; use keys(), values() or a for...of loop");
+    return x?.items;
+  }
+
+  /** Methods of Map and Set. */
+  private mapMethod(e: ts.CallExpression, name: string, target: Val, v: MapVal, st: State, m: Mode, alone: boolean): Val | undefined {
+    const [a, b] = e.arguments, count = e.arguments.length;
+    if (name === "has" && count === 1) return { k: "bool", t: `(select ${v.has} ${this.key(v, a!, st, m)})` };
+    if (name === "get" && count === 1 && v.val) {
+      const k = this.key(v, a!, st, m);
+      return this.maybe(`(select ${v.has} ${k})`, valueAt(v, k), e, st, m);
+    }
+    if (["keys", "values", "entries"].includes(name)) throw new Unsupported(e, `use ${name}() in a for...of loop or as [...map.${name}()]`);
+    if (!WRITES.has(name) || count !== { set: 2, add: 1, delete: 1, clear: 0 }[name] || (name === "set" && !v.val) || (name === "add" && v.val)) return undefined;
+    if (m.contract || !alone) throw new Unsupported(e, `${name} changes the ${v.val ? "map" : "set"}, so use it in a statement of its own`);
+    if (target.k !== "ref") throw new Unsupported(e, `this ${v.val ? "map" : "set"} was not made here and is not listed in modifies(...), so it cannot be changed`);
+    const id = target.id;
+    this.touch(id, "entries");
+    if (name === "clear") {
+      const sort = this.sortOfVal(v, st.heap) as MapSort;
+      st.heap.set(id, assemble(sort, blank(sort)) as MapVal);
+      return { k: "void" };
+    }
+    const key = this.key(v, a!, st, m);
+    if (name === "delete") {
+      const was = `(select ${v.has} ${key})`, has = this.g.fresh("has"), next: MapVal = { ...v, has, size: `(ite ${was} (- ${v.size} 1) ${v.size})` };
+      st.heap.set(id, next);
+      this.out.decls.set(has, leaves(this.sortOfVal(v, st.heap))[0]!);
+      st.facts.push(`(= ${has} (store ${v.has} ${key} false))`, this.counted(next));
+      return { k: "bool", t: was };
+    }
+    const mark = this.g.nextId, parts = name === "set" ? this.stored(this.evalAs(b!, v.val!, st, m), v.val!, mark, b!, st, m) : [];
+    st.heap.set(id, this.put(v, key, parts));
+    return target;
+  }
+
   builtin(e: ts.CallExpression, f: ts.PropertyAccessExpression, st: State, m: Mode, alone: boolean, wanted?: Sort): Val {
     const name = this.g.mutation?.node === f ? this.g.mutation.call! : f.name.text;
     const no = (): never => { throw new Unsupported(e, `call to '${f.getText()}' is not in the verified subset`); };
     const isMath = this.isGlobal(f.expression, "Math");
     if (!isMath && !this.isGlobal(f.expression, "Number")) return this.valueMethod(e, f, st, m, alone, wanted);
+    if (isRandom(this.g.p, e)) return this.randomly({ k: "number" }, e, (r) => `(and (fp.leq ${smtDouble(0)} ${r}) (fp.lt ${r} ${smtDouble(1)}))`, st, m);
     const arg = e.arguments[0];
     if (!arg) return no();
     const inner = strip(arg);
+    if (isMath && name === "floor" && ts.isBinaryExpression(inner) && inner.operatorToken.kind === K.AsteriskToken) {
+      const [x, y] = [strip(inner.left), strip(inner.right)], other = isRandom(this.g.p, x) ? inner.right : isRandom(this.g.p, y) ? inner.left : undefined;
+      const n = other && this.eval(other, st, m);
+      // Even the largest result of random(), 1 - 2^-53, times a safe integer n rounds to less than n.
+      if (n?.k === "int") return this.randomly({ k: "int" }, e, (r) => `(ite (> ${n.t} 0) (and (<= 0 ${r}) (< ${r} ${n.t})) (and (<= ${n.t} ${r}) (<= ${r} 0)))`, st, m);
+    }
     const intDiv = { floor: "js_floordiv", ceil: "js_ceildiv", trunc: "js_truncdiv" }[name];
     const numeric = (x: ts.Expression): Val => this.as(this.eval(x, st, m), (v) => v.k === "int" || v.k === "number", x, st, m);
     if (isMath && intDiv && ts.isBinaryExpression(inner) && inner.operatorToken.kind === K.SlashToken) {
@@ -1636,6 +1847,24 @@ export class Exec {
     return no();
   }
 
+  /** Any value that fits. Each use gives another one. */
+  private randomly(s: Sort, e: ts.Node, fits: (r: string) => string, st: State, m: Mode): Val {
+    if (m.contract) throw new Unsupported(e, "a contract cannot use Math.random(); say what holds for every outcome");
+    const v = this.freshVal(s, "random", st) as { t: string };
+    st.facts.push(fits(v.t));
+    st.summarized = true;
+    return v as Val;
+  }
+
+  /** `String(x)`, where the result is exact. */
+  private asText(v0: Val, at: ts.Node, st: State, m: Mode): Val {
+    const v = this.as(v0, (x) => x.k === "int" || x.k === "string" || x.k === "bool", at, st, m);
+    if (v.k === "string") return v;
+    if (v.k === "bool") return { k: "string", t: `(ite ${v.t} "true" "false")` };
+    if (v.k === "int") return v.lit !== undefined ? { k: "string", t: smtString(String(v.lit)) } : { k: "string", t: `(ite (< ${v.t} 0) (str.++ "-" (str.from_int (- ${v.t}))) (str.from_int ${v.t}))` };
+    throw new Unsupported(at, `only int, boolean and string can be turned into text, not ${showSort(v)}`);
+  }
+
   /** Methods of strings and arrays. */
   private valueMethod(e: ts.CallExpression, f: ts.PropertyAccessExpression, st: State, m: Mode, alone: boolean, wanted?: Sort): Val {
     const name = f.name.text;
@@ -1659,8 +1888,10 @@ export class Exec {
       const types = leaves(elem);
       return this.made({ k: "array", elem, cols: this.stored(v, elem, mark, args[0]!, st, m).map((t, i) => `((as const (Array Int ${types[i]})) ${t})`), len: n }, st, m);
     }
+    if (name === "toString" && args.length === 0) return this.asText(this.eval(f.expression, st, m), e, st, m);
     const target = this.eval(f.expression, st, m);
-    const o = this.as(target, (x) => x.k === "string" || x.k === "array", f.expression, st, m);
+    const o = this.as(target, (x) => x.k === "string" || x.k === "array" || x.k === "map", f.expression, st, m);
+    if (o.k === "map") return this.mapMethod(e, name, target, o, st, m, alone) ?? no();
     if (o.k === "string") {
       const s = o.t;
       if (args.length === 1) {
@@ -1938,6 +2169,22 @@ export class Exec {
     throw new Unsupported(e, "this expression has no supported effect");
   }
 
+  private inLoop = 0;
+  /**
+   * `const s = …; this.items = s` gives the object away if nothing else refers to it. The name cannot be used
+   * after that, so nothing can change it unseen. Inside a loop the next pass would still have the name.
+   */
+  private moved(from: ts.Expression | undefined, v: Val, st: State): boolean {
+    const e = from && strip(from), s = e && ts.isIdentifier(e) ? resolveSymbol(this.checker, e) : undefined;
+    if (!s || !st.env.has(s) || this.inLoop) return false;
+    const own = this.refsIn(v, st.heap), others = new Set<number>(this.entryHeap.keys());
+    for (const [name, x] of st.env) if (name !== s) this.refsIn(x, st.heap, others);
+    for (const [id, x] of st.heap) if (!own.has(id)) this.refsIn(x, st.heap, others);
+    if ([...own].some((id) => others.has(id))) return false;
+    st.env.delete(s);
+    return true;
+  }
+
   assign(target: ts.Expression, v: Val, st: State, mark = this.g.nextId, from?: ts.Expression): void {
     const t = strip(target);
     const owned = "is not made here or listed in modifies(...), so it cannot be changed";
@@ -1961,7 +2208,7 @@ export class Exec {
       if (o.k !== "ref") throw new Unsupported(t, `'${t.expression.getText()}' ${owned}`);
       const s = this.sortOfVal(now.fields[f]!, st.heap);
       const x = this.coerce(v, s, t, st, CODE);
-      if (holdsAggregate(s) && [...this.refsIn(x, st.heap)].some((id) => id < mark)) throw new Unsupported(from ?? t, "this could still be changed under its other name; put a copy in, such as { ...item } or items.slice()");
+      if (holdsAggregate(s) && [...this.refsIn(x, st.heap)].some((id) => id < mark) && !this.moved(from, x, st)) throw new Unsupported(from ?? t, "this could still be changed under its other name; put a copy in, such as { ...item } or items.slice()");
       st.heap.set(o.id, { ...now, fields: { ...now.fields, [f]: x } });
       this.touch(o.id, f);
       return;
@@ -2010,9 +2257,22 @@ export class Exec {
     const entries = ts.isCallExpression(call) && ts.isPropertyAccessExpression(call.expression) && !call.questionDotToken && !call.expression.questionDotToken
       && call.expression.name.text === "entries" && call.arguments.length === 0 ? call.expression.expression : undefined;
     let name: ts.BindingName = d.name, position: ts.Symbol | undefined;
-    if (entries) {
+    const pair = (use: string): [ts.Identifier, ts.Identifier] => {
       const parts = ts.isArrayBindingPattern(name) ? name.elements.map((x) => (ts.isBindingElement(x) && !x.dotDotDotToken && !x.initializer && ts.isIdentifier(x.name) ? x.name : undefined)) : [];
-      if (parts.length !== 2 || !parts[0] || !parts[1]) throw new Unsupported(name, "write for (const [i, item] of array.entries())");
+      if (parts.length !== 2 || !parts[0] || !parts[1]) throw new Unsupported(name, `write ${use}`);
+      return [parts[0], parts[1]];
+    };
+    const list = this.listed(s.expression, st, CODE);
+    if (list) {
+      const [key, value] = list.values ? pair("for (const [key, value] of map)") : [name, undefined];
+      if (!ts.isIdentifier(key)) throw new Unsupported(name, "write for (const item of set)");
+      const outer = st.index, value0 = value && { item: this.checker.getSymbolAtLocation(value)!, xs: list.values! };
+      const out = this.loop(s, undefined, undefined, { ...st, env: new Map(st.env), index: "0" }, { item: this.checker.getSymbolAtLocation(key)!, value: value0, xs: list.items, ids: this.refsIn(list.source, st.heap) });
+      for (const o of out) o.st.index = outer;
+      return out;
+    }
+    if (entries) {
+      const parts = pair("for (const [i, item] of array.entries())");
       position = this.checker.getSymbolAtLocation(parts[0])!;
       name = parts[1];
     }
@@ -2033,7 +2293,7 @@ export class Exec {
 
   loop(
     s: ts.WhileStatement | ts.ForStatement | ts.ForOfStatement, cond: ts.Expression | undefined, inc: ts.Expression | undefined, st: State,
-    each?: { item: ts.Symbol; position?: ts.Symbol; xs: ArrayVal; ids: Set<number> },
+    each?: Each & { ids: Set<number> },
   ): Outcome[] {
     const stmts = ts.isBlock(s.statement) ? [...s.statement.statements] : [s.statement];
     const invariants: ts.Expression[] = [];
@@ -2066,6 +2326,7 @@ export class Exec {
 
     // Which arrays and objects change is found by running the body until no new ones turn up.
     const outerTouched = this.touched, outerVars = this.loopVars;
+    this.inLoop++;
     this.loopVars = new Set([...outerVars, ...[...st.env.keys()].filter((x) => changed.has(x))]);
     let writes = new Map<number, Set<string>>();
     try {
@@ -2086,6 +2347,7 @@ export class Exec {
         this.out.assumptions.length = assumed;
       }
     } finally {
+      this.inLoop--;
       this.touched = outerTouched;
       this.loopVars = outerVars;
     }
@@ -2093,7 +2355,7 @@ export class Exec {
 
   /** One arbitrary pass through a loop, knowing only the invariants about what it changes. */
   private pass(
-    s: ts.Node, cond: ts.Expression | undefined, inc: ts.Expression | undefined, st: State, each: { item: ts.Symbol; position?: ts.Symbol; xs: ArrayVal } | undefined,
+    s: ts.Node, cond: ts.Expression | undefined, inc: ts.Expression | undefined, st: State, each: Each | undefined,
     stmts: ts.Statement[], invariants: ts.Expression[], measure: ts.Expression | undefined, changed: Set<ts.Symbol>, writes: Map<number, Set<string>>,
   ): Outcome[] {
     const head = fork(st);
@@ -2121,6 +2383,11 @@ export class Exec {
       const v = itemAt(each.xs, head.index!);
       body.facts.push(...this.known(v));
       body.env.set(each.item, v);
+      if (each.value) {
+        const x = itemAt(each.value.xs, head.index!);
+        body.facts.push(...this.known(x));
+        body.env.set(each.value.item, x);
+      }
     }
     const before = measure && this.int(measure, body, CONTRACT);
 
@@ -2156,7 +2423,7 @@ export const substitutes = (a: Exec, prior: Fn, b: Exec, next: Fn): void => {
     const v = b.freshVal(p.sort, p.name, st);
     if (!changes(prior, i) && !changes(next, i)) return v;
     const id = b.g.nextId++;
-    st.heap.set(id, v as ArrayVal | RecordVal);
+    st.heap.set(id, v as Held);
     return { k: "ref", id } as Val;
   });
   const envA = new Map(prior.params.map((p, i) => [p.symbol, args[i]!] as const));
@@ -2170,7 +2437,7 @@ export const substitutes = (a: Exec, prior: Fn, b: Exec, next: Fn): void => {
     b.prove("requires", `asks more of callers: requires ${r.getText()}`, r, b.bool(r, s, CONTRACT), s);
   }
   const before = new Map(st.heap);
-  next.params.forEach((p, i) => { if (changes(next, i)) st.heap.set((args[i] as { id: number }).id, b.freshVal(p.sort, p.name, st) as ArrayVal | RecordVal); });
+  next.params.forEach((p, i) => { if (changes(next, i)) st.heap.set((args[i] as { id: number }).id, b.freshVal(p.sort, p.name, st) as Held); });
   const result = b.freshVal(next.ret, "result", st);
   b.assumeEnsures(next, envB, result, st, before);
   for (const e of prior.ensures) {

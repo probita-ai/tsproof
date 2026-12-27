@@ -71,6 +71,13 @@ const show = (s: Sexp): string => {
     const text = s.slice(1, -1).replace(/""/g, '"').replace(/\\u\{([0-9a-fA-F]+)\}|\\u([0-9a-fA-F]{4})/g, (_, a: string, b: string) => String.fromCodePoint(parseInt(a ?? b, 16)));
     return JSON.stringify(text);
   }
+  if (s[0] === "store" || (Array.isArray(s[0]) && s[0][0] === "as")) {
+    // An array with a few known places: written as JSON, and the outermost store counts.
+    const at: Record<string, string> = {};
+    let rest = s;
+    for (; rest[0] === "store"; rest = rest[1] as Sexp[]) at[show(rest[2]!)] ??= show(rest[3]!);
+    return Array.isArray(rest[0]) && rest[0][0] === "as" ? JSON.stringify({ at, rest: show(rest[1]!) }) : "?";
+  }
   if (s[0] === "-") return `-${show(s[1]!)}`;
   if (s[0] === "_") return ({ NaN: "NaN", "+oo": "Infinity", "-oo": "-Infinity", "+zero": "0", "-zero": "-0" } as Record<string, string>)[s[1] as string] ?? "?";
   if (s[0] === "fp") {

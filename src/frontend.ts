@@ -1,7 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import ts from "typescript";
-import { type Lit, type Sort, Unsupported, fill, leaves, unionOf } from "./values.ts";
+import { type Lit, type Sort, Unsupported, fill, leaves, showSort, unionOf } from "./values.ts";
 
 export interface Fn {
   id: number;
@@ -167,6 +167,16 @@ export const classSort = (checker: ts.TypeChecker, c: ts.ClassLikeDeclaration, s
   return { k: "record", name: symbol.name, fields, cls: classId(symbol) };
 };
 
+/** `Map<K, V>` or `Set<K>`, from what is written between the angle brackets. */
+export const collectionSort = (checker: ts.TypeChecker, at: ts.Node, args: readonly ts.TypeNode[], depth = 0): Sort => {
+  const bad = (why: string): never => { throw new Unsupported(at, `'${at.getText()}' is not supported: ${why}`); };
+  const key = sortOf(checker, args[0]!, depth + 1);
+  if (key.k !== "int" && key.k !== "string" && key.k !== "bool") return bad(`keys must be int, string or boolean, not ${showSort(key)}`);
+  if (!args[1]) return { k: "map", key };
+  const val = sortOf(checker, args[1], depth + 1);
+  return leaves(val).length ? { k: "map", key, val } : bad("its values hold nothing");
+};
+
 export const sortOf = (checker: ts.TypeChecker, t: ts.TypeNode, depth = 0): Sort => {
   const bad = (why: string): never => {
     throw new Unsupported(t, `type '${t.getText()}' ${why}`);
@@ -229,6 +239,8 @@ export const sortOf = (checker: ts.TypeChecker, t: ts.TypeNode, depth = 0): Sort
       return id < 0 ? bad("is not supported") : { k: "opaque", name: sym.name, id };
     }
     if (lib && arg && (sym.name === "Array" || sym.name === "ReadonlyArray")) return array(arg);
+    const kind = lib && /^(Readonly)?(Map|Set)$/.exec(sym.name)?.[2];
+    if (kind && t.typeArguments?.length === (kind === "Map" ? 2 : 1)) return collectionSort(checker, t, t.typeArguments, depth);
     if (lib && arg && sym.name === "Readonly") return sortOf(checker, arg, depth + 1);
     const generic = (ts.isTypeAliasDeclaration(decl) || ts.isInterfaceDeclaration(decl)) && !lib ? decl.typeParameters : undefined;
     if (generic?.length !== t.typeArguments?.length) return bad(generic ? "needs all its type arguments" : "is generic, which is not supported");
@@ -365,7 +377,7 @@ export const loadProject = (paths: string[], sources?: Sources): Project => {
             for (const a of call.arguments) {
               const target = a.kind === ts.SyntaxKind.ThisKeyword ? THIS : resolveSymbol(checker, a);
               const p = fn.params.find((x) => x.symbol === target);
-              if (!p || (p.sort.k !== "array" && p.sort.k !== "record")) throw new Unsupported(a, "modifies(...) takes array or object parameters, or this");
+              if (!p || !["array", "record", "map"].includes(p.sort.k)) throw new Unsupported(a, "modifies(...) takes array, object, Map or Set parameters, or this");
               fn.modifies.push(p.symbol);
             }
           }
@@ -382,7 +394,7 @@ export const loadProject = (paths: string[], sources?: Sources): Project => {
             fn.ensures.push(arg);
           }
         }
-        if (fn.fresh && fn.ret.k !== "array" && fn.ret.k !== "record") throw new Unsupported(name, "fresh() is for functions that return an array or object");
+        if (fn.fresh && !["array", "record", "map"].includes(fn.ret.k)) throw new Unsupported(name, "fresh() is for functions that return an array, object, Map or Set");
         if (fn.spec && (fn.trusted || fn.fresh || fn.modifies.length || fn.requires.length || fn.ensures.length)) {
           throw new Unsupported(name, "a spec function takes only spec() and decreases(...)");
         }

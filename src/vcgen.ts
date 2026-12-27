@@ -74,6 +74,13 @@ export const mutations = (p: Project, fn: Fn): Mutation[] => {
   return out;
 };
 
+/** `Math.random()`, the real one. */
+export const isRandom = (p: Project, n: ts.Node): boolean => {
+  if (!ts.isCallExpression(n) || n.arguments.length || !ts.isPropertyAccessExpression(n.expression) || n.expression.name.text !== "random" || !ts.isIdentifier(n.expression.expression) || n.expression.expression.text !== "Math") return false;
+  const d = resolveSymbol(p.checker, n.expression.name)?.declarations ?? [];
+  return d.length > 0 && d.every((x) => p.program.isSourceFileDefaultLibrary(x.getSourceFile()));
+};
+
 export class Generator {
   p: Project;
   /** Generic ones also have an entry for each set of types they are used with. */
@@ -152,6 +159,32 @@ export class Generator {
     return this.replacing.has(fn);
   }
 
+  private varying?: Set<Fn>;
+  /** Whether calling this twice with the same arguments may give two results. */
+  varies(fn: Fn): boolean {
+    if (!this.varying) {
+      const { checker, fns } = this.p, all = [...fns.values()], out = new Set(all.filter((f) => f.trusted));
+      const calls = new Map(all.map((f) => {
+        const to = new Set<Fn>();
+        const visit = (n: ts.Node): void => {
+          if (isRandom(this.p, n)) out.add(f);
+          const s = ts.isIdentifier(n) ? resolveSymbol(checker, n) : undefined, g = s && fns.get(s);
+          if (g) to.add(g);
+          ts.forEachChild(n, visit);
+        };
+        f.body.forEach(visit);
+        return [f, to] as const;
+      }));
+      for (const f of all) for (const base of f.overrides) calls.get(base)?.add(f);
+      for (let size = -1; size !== out.size;) {
+        size = out.size;
+        for (const [f, to] of calls) if ([...to].some((g) => out.has(g))) out.add(f);
+      }
+      this.varying = out;
+    }
+    return this.varying.has(fn);
+  }
+
   sameGroup(a: Fn, b: Fn): boolean { return this.recursive.get(a)!.has(b); }
 
   fresh(base: string): string { return `${base.replace(/[^A-Za-z0-9_]/g, "_")}!${counter++}`; }
@@ -181,7 +214,7 @@ export class Generator {
     const b = new Exec(this, fn, out);
     this.mutation = m;
     try { b.run(a.entry, a.entryHeap); } finally { this.mutation = undefined; }
-    if ([...a.outcomes, ...b.outcomes].some((o) => o.st.summarized)) return undefined;
+    if ([...a.outcomes, ...b.outcomes].some((o) => o.st.summarized) || a.sized || b.sized) return undefined;
     out.obligations = [];
     for (const x of a.outcomes) for (const y of b.outcomes) {
       const st: State = { ...x.st, facts: [...x.st.facts, ...y.st.facts], summarized: false };
@@ -236,7 +269,7 @@ export class Generator {
       const args: string[] = [];
       for (const [n, p] of fn.params.entries()) {
         const sort = use?.sorts[n] ?? p.sort;
-        if (sort.k !== "array" && sort.k !== "fn" && sort.k !== "opaque" && !isScalar(sort)) throw new Unsupported(fn.node, "spec parameters must be scalars, arrays or functions");
+        if (sort.k !== "array" && sort.k !== "fn" && sort.k !== "opaque" && sort.k !== "map" && !isScalar(sort)) throw new Unsupported(fn.node, "spec parameters must be scalars, arrays, maps, sets or functions");
         const t = this.fresh(p.name);
         const bind = (name: string, sort: string): string => {
           goals.decls.set(name, sort);

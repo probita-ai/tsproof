@@ -7,12 +7,15 @@ export type Sort =
   | { k: Scalar; of?: Lit[] }
   | { k: "void" | "null" | "undefined" }
   | { k: "array"; elem: Sort }
+  | MapSort
   /** `cls` identifies the class, for class instances. */
   | { k: "record"; name: string; fields: Record<string, Sort>; cls?: number }
   | { k: "union"; name: string; alts: Sort[] }
   /** A function given as a parameter. */
   | FnSort
   | OpaqueSort;
+/** A `Map`, or a `Set` when there is no `val`. */
+export interface MapSort { k: "map"; key: Sort; val?: Sort }
 export interface FnSort { k: "fn"; params: Sort[]; ret: Sort }
 /**
  * A type parameter: `id` is its position in the list. Its values can be moved around but not looked into.
@@ -22,6 +25,8 @@ export interface OpaqueSort { k: "opaque"; name: string; id: number; as?: Sort }
 
 /** `cols` has one solver array for each simple part of an item, in the order of `leaves`. */
 export type ArrayVal = { k: "array"; elem: Sort; cols: string[]; len: string };
+/** `has` says which keys are in it. `cols` has one solver array for each simple part of a value. The order of the keys is not modelled. */
+export type MapVal = MapSort & { has: string; cols: string[]; size: string };
 /** `literal` marks an object literal, whose missing optional fields are certainly undefined. */
 export type RecordVal = { k: "record"; name: string; fields: Record<string, Val>; cls?: number; literal?: boolean };
 /** A symbolic value. Scalars carry one SMT term; records are flattened into their fields. */
@@ -30,6 +35,7 @@ export type Val =
   | { k: "void" | "null" | "undefined" }
   | ArrayVal
   | RecordVal
+  | MapVal
   /** An unknown but fixed function: the same input always gives the same result. The solver sees arrays indexed by the arguments, one for each simple part of the result. */
   | (FnSort & { ts: string[] })
   | (OpaqueSort & { parts: string[] })
@@ -71,6 +77,7 @@ export const showSort = (s: Sort | Val): string => {
   switch (s.k) {
     case "array": return s.elem.k === "union" || s.elem.k === "fn" ? `(${showSort(s.elem)})[]` : `${showSort(s.elem)}[]`;
     case "record": case "union": return s.name;
+    case "map": return s.val ? `Map<${showSort(s.key)}, ${showSort(s.val)}>` : `Set<${showSort(s.key)}>`;
     case "bool": return "boolean";
     case "ref": return "an array or object";
     case "fn": return `(${s.params.map(showSort).join(", ")}) => ${showSort(s.ret)}`;
@@ -88,7 +95,7 @@ export const sameSort = (a: Sort, b: Sort): boolean => {
   return text(a) === text(b);
 };
 export const isScalar = (v: Val | Sort): v is Extract<Val, { k: Scalar }> => v.k === "int" || v.k === "number" || v.k === "bool" || v.k === "string";
-export const holdsAggregate = (s: Sort): boolean => s.k === "array" || s.k === "record" || (s.k === "union" && s.alts.some(holdsAggregate));
+export const holdsAggregate = (s: Sort): boolean => s.k === "array" || s.k === "record" || s.k === "map" || (s.k === "union" && s.alts.some(holdsAggregate));
 
 /** Combine alternatives, merging literals of one type. */
 export const unionOf = (parts: Sort[], name?: string): Sort => {
@@ -109,6 +116,7 @@ export const leaves = (s: Sort): string[] => {
   switch (s.k) {
     case "array": return [...leaves(s.elem).map((l) => `(Array Int ${l})`), "Int"];
     case "record": return Object.values(s.fields).flatMap(leaves);
+    case "map": { const [key] = leaves(s.key); return [`(Array ${key} Bool)`, ...(s.val ? leaves(s.val).map((l) => `(Array ${key} ${l})`) : []), "Int"]; }
     case "union": return ["Int", ...s.alts.flatMap(leaves)];
     case "void": case "null": case "undefined": return [];
     case "fn": return leaves(s.ret).map((r) => `(Array ${s.params.flatMap(leaves).join(" ")} ${r})`);
@@ -123,6 +131,7 @@ export const assemble = (s: Sort, parts: string[]): Val => {
     switch (x.k) {
       case "array": { const cols = rest.splice(0, leaves(x.elem).length); return { k: "array", elem: x.elem, cols, len: rest.shift()! }; }
       case "record": return { k: "record", name: x.name, cls: x.cls, fields: Object.fromEntries(Object.entries(x.fields).map(([f, y]) => [f, next(y)])) };
+      case "map": { const has = rest.shift()!, cols = rest.splice(0, x.val ? leaves(x.val).length : 0); return { ...x, has, cols, size: rest.shift()! }; }
       case "union": { const tag = rest.shift()!; return { k: "union", name: x.name, tag, alts: x.alts.map(next) }; }
       case "void": case "null": case "undefined": return { k: x.k };
       case "fn": return { ...x, ts: rest.splice(0, leaves(x.ret).length) };
@@ -137,6 +146,7 @@ export const blank = (s: Sort): string[] => {
   switch (s.k) {
     case "array": { const l = leaves(s.elem); return [...blank(s.elem).map((b, i) => `((as const (Array Int ${l[i]})) ${b})`), "0"]; }
     case "record": return Object.values(s.fields).flatMap(blank);
+    case "map": { const l = leaves(s); return ["false", ...(s.val ? blank(s.val) : [])].map((b, i) => `((as const ${l[i]}) ${b})`).concat("0"); }
     case "union": return ["0", ...s.alts.flatMap(blank)];
     case "void": case "null": case "undefined": return [];
     case "fn": { const l = leaves(s); return blank(s.ret).map((b, i) => `((as const ${l[i]}) ${b})`); }
@@ -155,6 +165,7 @@ export const fill = (s: Sort, types: Map<number, Sort>): Sort => {
     case "opaque": return types.get(s.id) ?? s;
     case "array": return { k: "array", elem: go(s.elem) };
     case "record": return { ...s, fields: Object.fromEntries(Object.entries(s.fields).map(([f, x]) => [f, go(x)])) };
+    case "map": return s.val ? { ...s, val: go(s.val) } : s;
     case "union": return isGeneric(s) ? unionOf(s.alts.map(go)) : s;
     case "fn": return { k: "fn", params: s.params.map(go), ret: go(s.ret) };
     default: return s;
@@ -167,6 +178,7 @@ export const seal = (s: Sort, types: Map<number, Sort>): Sort => {
     case "opaque": return { ...s, as: types.get(s.id)! };
     case "array": return { k: "array", elem: go(s.elem) };
     case "record": return { ...s, fields: Object.fromEntries(Object.entries(s.fields).map(([f, x]) => [f, go(x)])) };
+    case "map": return s.val ? { ...s, val: go(s.val) } : s;
     case "union": return { ...s, alts: s.alts.map(go) };
     case "fn": return { k: "fn", params: s.params.map(go), ret: go(s.ret) };
     default: return s;
@@ -177,6 +189,7 @@ export const isGeneric = (s: Sort): boolean => {
     case "opaque": return true;
     case "array": return isGeneric(s.elem);
     case "record": return Object.values(s.fields).some(isGeneric);
+    case "map": return !!s.val && isGeneric(s.val);
     case "union": return s.alts.some(isGeneric);
     case "fn": return s.params.some(isGeneric) || isGeneric(s.ret);
     default: return false;
@@ -184,6 +197,9 @@ export const isGeneric = (s: Sort): boolean => {
 };
 
 export const itemAt = (a: ArrayVal, i: string): Val => assemble(a.elem, a.cols.map((c) => `(select ${c} ${i})`));
+
+/** What a map holds for a key, which means something only if the key is there. */
+export const valueAt = (m: MapVal, key: string): Val => assemble(m.val!, m.cols.map((c) => `(select ${c} ${key})`));
 
 export const and = (xs: string[]): string => (xs.length === 0 ? "true" : xs.length === 1 ? xs[0]! : `(and ${xs.join(" ")})`);
 

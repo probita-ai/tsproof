@@ -126,6 +126,7 @@ const specialized = (old: Fn, fresh: Fn): Fn => {
   const match = (g: Sort, s: Sort): boolean => {
     if (g.k === "opaque") { const known = types.get(g.id); if (!known) types.set(g.id, s); return !known || sameSort(known, s); }
     if (g.k === "array" && s.k === "array") return match(g.elem, s.elem);
+    if (g.k === "map" && s.k === "map") return sameSort(g.key, s.key) && (g.val && s.val ? match(g.val, s.val) : g.val === s.val);
     if (g.k === "record" && s.k === "record") return Object.entries(g.fields).every(([f, x]) => Object.hasOwn(s.fields, f) && match(x, s.fields[f]!));
     if (g.k === "union" && s.k === "union") return g.alts.length === s.alts.length && g.alts.every((x, i) => match(x, s.alts[i]!));
     if (g.k === "fn" && s.k === "fn") return g.params.length === s.params.length && g.params.every((x, i) => match(x, s.params[i]!)) && match(g.ret, s.ret);

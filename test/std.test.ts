@@ -179,3 +179,9 @@ export const f = (n: int): int => { total(); ensures((r) => r >= 0 && r <= 5); r
 test("the library docs match the source", () => {
   assert.equal(fs.readFileSync(path.join(root, "std/README.md"), "utf8"), render(), "run npm run docs");
 });
+
+test("random picks reach every value and stay in range", () => {
+  const seen = new Set(Array.from({ length: 500 }, () => std.random(-1, 2)));
+  assert.deepEqual([...seen].sort((a, b) => a - b), [-1, 0, 1, 2]);
+  assert.deepEqual([...new Set(Array.from({ length: 300 }, () => std.sample(["a", "b"])))].sort(), ["a", "b"]);
+});

@@ -64,13 +64,15 @@ Contracts are ordinary function calls at the top of a function or class method, 
 | `total()` | The function always terminates. |
 | `decreases(n)` | An integer that never goes below 0 and falls on each loop pass or recursive call. Not needed for `for...of`. |
 | `invariant(p)` | Holds every time a loop condition is evaluated. Goes first in the loop body. |
-| `modifies(x)` | The function may change `x`, an array or object parameter, or `this`. |
+| `modifies(x)` | The function may change `x`, an array, object, `Map` or `Set` parameter, or `this`. |
 | `old(x)` | The value of `x` when the function was called. |
-| `fresh()` | The returned array or object is new, so callers may change it. |
+| `fresh()` | The returned array, object, `Map` or `Set` is new, so callers may change it. |
 | `assert(p)` | Prove `p` here, then use it. |
 | `spec()` | A proof-only function that contracts can call. |
 | `index()` | Position of the current item in a `for...of` loop. In an `invariant`, the number of items already handled. In `for (const [i, x] of xs.entries())`, `i` means the same. |
 | `forall(lo, hi, (i) => p)`, `exists(…)`, `implies(p, q)` | For use inside contracts. |
+| `forall(map, (key) => p)`, `exists(map, …)` | The same over the keys of a `Map` or the items of a `Set`. |
+| `equal(a, b)` | `a` and `b` have the same contents, however deep. `NaN` equals `NaN`. |
 | `assume(p)`, `trusted()` | Accept a fact, or a whole function, without proof. Always listed in the report. |
 
 Without `total()`, a postcondition means "if this returns, then…".
@@ -135,7 +137,7 @@ In a contract, `===` on a `T` means "the same value", with the same contents. Co
 
 ## Proved utilities
 
-`tsproof/std` has 100 small functions for integers, arrays and strings. Those that only move items around, or that take a function to compare them, work on arrays of any type. The rest work on `int[]`. Each one is proved to do what its contract says, for every allowed input.
+`tsproof/std` has 102 small functions for integers, arrays and strings. Those that only move items around, or that take a function to compare them, work on arrays of any type. The rest work on `int[]`. Each one is proved to do what its contract says, for every allowed input.
 
 ```ts
 import { clamp, indexOf, sortedIndex, sum } from "tsproof/std";
@@ -190,16 +192,18 @@ The [VS Code extension](editors/vscode) shows which functions are proved, and wh
 
 ## What is supported
 
-- **Values:** `int`, `number`, `boolean`, `string`, plain records, arrays of any of these (also nested), optional fields, `null` and `undefined`, literal types, unions, and class instances.
+- **Values:** `int`, `number`, `boolean`, `string`, plain records, arrays of any of these (also nested), optional fields, `null` and `undefined`, `Map` and `Set` with `int`, `string` or `boolean` keys, literal types, unions, and class instances.
 - **Operators:** arithmetic, comparison, `&&`, `||`, `!`, `??`, `?.`, `? :`, `typeof`, and `&`, `|`, `^`, `~`, `<<`, `>>` and `>>>` on `int`.
-- **Statements:** `let` and `const`, `if`, `switch`, `while`, `for`, `for...of` over arrays and `array.entries()`, `break`, `continue`, destructuring with defaults, and assignment to variables, array items and fields.
-- **Objects:** `new` for your own classes (see [class methods](#class-methods)).
+- **Statements:** `let` and `const`, `if`, `switch`, `while`, `for`, `for...of` over arrays, `array.entries()`, a `Map` or a `Set`, `break`, `continue`, destructuring with defaults, and assignment to variables, array items and fields.
+- **Objects:** `new` for your own classes (see [class methods](#class-methods)), and copying and merging with `{ ...a, ...b }`.
+- **`Map` and `Set`:** `get`, `has`, `set`, `add`, `delete`, `clear` and `size`. `new Map(other)`, `new Set(items)`, `[...set]`, `[...map.keys()]` and `[...map.values()]` make copies and lists. Nothing is known about the order of the keys. See [maps.ts](examples/verified/maps.ts).
+- **Random values:** `Math.random()`, known only to be at least 0 and below 1, and `Math.floor(Math.random() * n)` as an `int`. What is proved holds for every outcome.
 - **Calls:** recursion, functions and methods with contracts, some `Math` and `Number` functions, `slice`, `push` and `pop` on arrays, `every`, `some`, `find`, `findIndex`, `map`, `filter` and `reduce` with an arrow function written in place, and most string methods (below).
-- **Strings:** `<`, `<=`, `>`, `>=`, `includes`, `startsWith`, `endsWith`, `indexOf`, `lastIndexOf`, `charAt`, `charCodeAt`, `slice`, `replace` and `replaceAll` with two strings, `repeat`, `padStart`, `padEnd`, `trim`, `trimStart`, `trimEnd`, and `toUpperCase` and `toLowerCase` on text that is proved to be ASCII. New text given to `replace` must be proved to have no `$`, which JavaScript treats specially.
+- **Strings:** `<`, `<=`, `>`, `>=`, `includes`, `startsWith`, `endsWith`, `indexOf`, `lastIndexOf`, `charAt`, `charCodeAt`, `slice`, `replace` and `replaceAll` with two strings, `repeat`, `padStart`, `padEnd`, `trim`, `trimStart`, `trimEnd`, and `toUpperCase` and `toLowerCase` on text that is proved to be ASCII. New text given to `replace` must be proved to have no `$`, which JavaScript treats specially. `String(x)`, `x.toString()` and `${x}` work for `int` and `boolean`.
 - **Generic functions:** proved once for every type (see [above](#generic-functions)). Generic interfaces and type aliases work too, but not generic classes.
 - **Functions as parameters:** a parameter can be a function that takes and returns any of these values. Contracts can call it. Callers pass an arrow function, or the name of a `total()` function that has a contract.
 
-Not supported, and reported as an error if used in a verified function: changing an object or array that is inside an array (replace it instead, as in `xs[i] = { ...xs[i]!, price: 1 }`), other closures, such as returning a function or keeping one in an object, a call to one of your functions inside an arrow given to an array method (`reduce` allows it), `map`, `filter`, `find` and `reduce` in contracts, async code, generic classes, `...rest` when destructuring, calls in optional chains, exceptions used for control flow, bitwise operators on `number`, and calls to functions with no contract. The [roadmap](docs/roadmap.md) lists what is planned.
+Not supported, and reported as an error if used in a verified function: changing an array, `Map` or object that is inside another one that was passed in, or inside an array or `Map` (replace it instead, as in `xs[i] = { ...xs[i]!, price: 1 }` or put a changed copy in its place), `Map` keys that are `number` or objects, other closures, such as returning a function or keeping one in an object, a call to one of your functions inside an arrow given to an array method (`reduce` allows it), `map`, `filter`, `find` and `reduce` in contracts, async code, generic classes, `...rest` when destructuring, calls in optional chains, exceptions used for control flow, bitwise operators on `number`, and calls to functions with no contract. The [roadmap](docs/roadmap.md) lists what is planned.
 
 ## What a pass relies on
 
@@ -208,7 +212,7 @@ Not supported, and reported as an error if used in a verified function: changing
 - Your contracts. A proof shows that code meets its contract, not that the contract says what you meant.
 - Everything listed as `assume` or `trusted`. A trusted function must list everything it changes in `modifies`.
 - Functions passed to verified code. tsproof checks the ones that verified code passes. Any other caller must pass a function that has no side effects, does not throw, and gives the same result for the same input.
-- Ordinary conditions at run time: enough stack and memory, no replaced built-ins such as `Math.max`, no getters or proxies posing as plain data, and arguments of the declared types (or `--guard`).
+- Ordinary conditions at run time: enough stack and memory, no replaced built-ins such as `Math.max`, no getters or proxies posing as plain data, and arguments of the declared types (or `--guard`), with no fields beyond the declared ones where an object is spread over another.
 
 If Z3 can't decide a goal in time, the result is "not proved" with exit code 1, never a pass. Each release uses one exact version of Z3. A stronger `invariant`, or an `assert` as a stepping stone, usually helps.
 

@@ -1,7 +1,7 @@
 export {
   at, compact, concat, count, countTo, difference, drop, dropRight, equals, fill, first, includes, indexOf,
   indexOfMax, indexOfMin, initial, intersection, isUnique, last, lastIndexOf, max, min, nth, pull, pullAll, range,
-  rangeRight, removeAt, replaceAll, reverse, startsWith, sum, sumTo, swap, tail, take, takeRight, union, unique,
+  rangeRight, removeAt, replaceAll, reverse, sample, startsWith, sum, sumTo, swap, tail, take, takeRight, union, unique,
   without, xor,
 } from "./array.ts";
 export {
@@ -11,7 +11,7 @@ export {
   unionWith, uniqueBy, uniqueWith, xorBy, xorWith,
 } from "./callback.ts";
 export {
-  clamp, inRange, isEven, isOdd, midpoint, sign, wrap,
+  clamp, inRange, isEven, isOdd, midpoint, random, sign, wrap,
 } from "./int.ts";
 export {
   chunk, column, flatMap, flatten, sizeByTo, sizeTo, unzip, zip, zipWith,

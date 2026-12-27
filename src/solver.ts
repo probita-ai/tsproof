@@ -36,6 +36,8 @@ export const script = (goals: FnGoals, asserts: string[], specs: Iterable<SpecDe
 class Reader {
   terms: string[] = [];
   arrays: { t: string; len: string }[] = [];
+  /** A map is finite, so all but a few keys are missing. Saying so keeps the solver from answering with one that holds everything. */
+  finite: string[] = [];
   values: string[] = [];
   found: { length: number; items: string[] }[] = [];
 
@@ -56,6 +58,20 @@ class Reader {
         if (!a || (a.items.length < a.length && !short)) return "?";
         const cut = short && a.length > PREVIEW;
         return `[${(cut ? a.items.slice(0, PREVIEW) : a.items).join(", ")}${cut ? `, … ${a.length} items` : ""}]`;
+      };
+    }
+    if (v.k === "map") {
+      if (v.key.k !== "bool") this.finite.push(`(not (default ${v.has}))`);
+      const has = this.terms.push(v.has) - 1, size = this.terms.push(v.size) - 1, one = v.val && isScalar(v.val as Val) ? this.terms.push(v.cols[0]!) - 1 : -1;
+      return (short) => {
+        const table = (i: number): { at: Record<string, string>; rest: string } | undefined => { try { return JSON.parse(this.values[i]!) as { at: Record<string, string>; rest: string }; } catch { return undefined; } };
+        const own = table(has), vals = one < 0 ? undefined : table(one), n = Number(this.values[size]), name = v.val ? "Map" : "Set";
+        const keys = own?.rest === "false" ? Object.keys(own.at).filter((k) => own.at[k] === "true") : undefined;
+        if (!short) return keys?.length === n && (!v.val || vals) ? `new ${name}([${keys.map((k) => (v.val ? `[${k}, ${vals!.at[k] ?? vals!.rest}]` : k)).join(", ")}])` : "?";
+        if (!keys) return `${name}(${this.values[size]})`;
+        // The solver knows less about sizes than about keys, so the two may not agree.
+        const shown = keys.slice(0, PREVIEW).map((k) => (v.val ? `${k} => ${vals ? vals.at[k] ?? vals.rest : "…"}` : k)).join(", ");
+        return `${name}(${n}) {${shown && ` ${shown} `}}${keys.length > PREVIEW ? " …" : ""}`;
       };
     }
     if (v.k === "record") {
@@ -83,7 +99,7 @@ export const solve = async (pool: Pool, goals: FnGoals, o: Obligation, specs: It
   const shown = o.show.map(({ label, val }) => ({ label, write: r.read(val) }));
   const inputs = o.inputs.map(({ label, val }) => ({ label, write: r.read(val) }));
   // Pin shown terms to names so that every symbol they use is declared.
-  const pins = [...r.terms, ...r.arrays.flatMap((a) => [a.len, `(select ${a.t} 0)`])].map((t) => `(= ${t} ${t})`);
+  const pins = [...r.terms, ...r.arrays.flatMap((a) => [a.len, `(select ${a.t} 0)`])].map((t) => `(= ${t} ${t})`).concat(r.finite);
   const smt = script(goals, [...o.facts, `(not ${o.goal})`, ...pins], specs, timeout);
   const raw = await pool.solve({ smt, terms: r.terms, arrays: r.arrays });
   if (raw.result === "unsat") return { status: "proved", smt };

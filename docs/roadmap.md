@@ -5,14 +5,12 @@ What tsproof can't do yet and is planned. Nothing here has a date. If one of the
 ## Language
 
 - [Let contracts describe when a function throws](https://github.com/probita-ai/tsproof/issues/18): Today every `throw` must be proved unreachable.
-- [Support Map and Set](https://github.com/probita-ai/tsproof/issues/20): Lookups, counting and removing duplicates.
 - [Finish contracts on classes](https://github.com/probita-ai/tsproof/issues/21): Setters, constructors of classes that extend another, and facts that hold for every object of a class.
 - [Support async functions](https://github.com/probita-ai/tsproof/issues/22): Other code can run at every `await`.
-- [Support more string methods](https://github.com/probita-ai/tsproof/issues/39): `split`, `join`, and helpers such as `capitalize` and `camelCase`. `trim`, `replace`, padding and others are done.
+- [Support more string methods](https://github.com/probita-ai/tsproof/issues/39): `split`, `join`, `parseInt`, and helpers such as `capitalize` and `camelCase`.
 - [Support objects used as dictionaries](https://github.com/probita-ai/tsproof/issues/42): `Record<string, T>` and keys held in a variable, for functions such as `countBy`.
 - [Support functions that return functions and keep state](https://github.com/probita-ai/tsproof/issues/44): For example `once` and `memoize`, and callbacks that change something, as in `forEachRight`.
 - [Support values of unknown type](https://github.com/probita-ai/tsproof/issues/47): Checking and converting data from outside.
-- [Support random values](https://github.com/probita-ai/tsproof/issues/46): Prove what holds for every outcome of `Math.random()`.
 
 ## Library
 
@@ -20,7 +18,7 @@ What tsproof can't do yet and is planned. Nothing here has a date. If one of the
 
 - [Prove that sorting keeps the original items](https://github.com/probita-ai/tsproof/issues/23): The sort example proves order and length only.
 - [Add number functions](https://github.com/probita-ai/tsproof/issues/43): `mean`, `meanBy`, and rounding to a number of decimals.
-- [Add copying, comparing and merging objects](https://github.com/probita-ai/tsproof/issues/48): For example `clone`, `isEqual` and `merge`.
+- [Add functions that copy, compare and merge objects](https://github.com/probita-ai/tsproof/issues/48): For example `cloneDeep`, `isEqual` and `merge`, for objects of any type. `{ ...a, ...b }` and `equal(a, b)` in contracts are done.
 
 ## Trust
 

@@ -116,6 +116,24 @@ export const count = <T>(xs: readonly T[], test: (x: T) => boolean): int => {
 
 If the message says the type for `T` is not clear, write it out: `none<int>()`. If `T` stands for an object that the caller can still change, pass a copy such as `{ ...item }`.
 
+## Map and Set
+
+`get` gives `undefined` for a missing key, so prove `map.has(key)` before `map.get(key)!`, or use `??`. State what happens to every other key with `forall(map, …)`:
+
+```ts
+export const setPrice = (prices: Map<string, int>, item: string, price: int): void => {
+  total();
+  modifies(prices);
+  ensures(() => prices.get(item) === price);
+  ensures(() => forall(old(prices), (k) => k === item || prices.get(k) === old(prices).get(k)));
+  prices.set(item, price);
+};
+```
+
+Keys must be `int`, `string` or `boolean`. Use `set`, `add`, `delete` and `clear` as statements of their own. Nothing is known about the order of `[...set]`. To name the keys in an invariant, list them first: `const keys = [...map.keys()]`.
+
+To say that contents did not change, or that a result is a copy, write `equal(result, xs)`.
+
 ## When a proof fails
 
 Each failed goal has a `kind`, often a `counterexample`, and a `hint`.

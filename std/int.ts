@@ -83,3 +83,15 @@ export const midpoint = (lo: int, hi: int): int => {
   ensures((r) => r === Math.floor((lo + hi) / 2));
   return lo + Math.floor((hi - lo) / 2);
 };
+
+/**
+ * A random integer from `lo` to `hi`, both included. For games and sampling, not for secrets.
+ * @example random(5, 5)
+ */
+export const random = (lo: int, hi: int): int => {
+  total();
+  requires(lo <= hi);
+  requires(hi - lo < Number.MAX_SAFE_INTEGER);
+  ensures((r) => lo <= r && r <= hi);
+  return lo + Math.floor(Math.random() * (hi - lo + 1));
+};

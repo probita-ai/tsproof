@@ -665,3 +665,14 @@ export const removeAt = <T>(xs: T[], position: int): T => {
   xs.pop();
   return removed;
 };
+
+/**
+ * One item of `xs`, picked at random.
+ * @example sample(["only"])
+ */
+export const sample = <T>(xs: readonly T[]): T => {
+  total();
+  requires(xs.length > 0);
+  ensures((r) => exists(0, xs.length, (i) => r === xs[i]!));
+  return xs[Math.floor(Math.random() * xs.length)]!;
+};

@@ -99,6 +99,21 @@ Proved about the result `r`:
 - `lo <= r && r <= hi`
 - `r === Math.floor((lo + hi) / 2)`
 
+### `random(lo: int, hi: int): int`
+
+A random integer from `lo` to `hi`, both included. For games and sampling, not for secrets.
+
+```ts
+random(5, 5); // 5
+```
+
+Requires:
+- `lo <= hi`
+- `hi - lo < Number.MAX_SAFE_INTEGER`
+
+Proved about the result `r`:
+- `lo <= r && r <= hi`
+
 ## Arrays
 
 `import { … } from "tsproof/std/array"`
@@ -646,6 +661,20 @@ Proved about the result `r`:
 - `xs.length === old(xs).length - 1`
 - `forall(0, position, (i) => xs[i] === old(xs)[i])`
 - `forall(position, xs.length, (i) => xs[i] === old(xs)[i + 1])`
+
+### `sample(xs: readonly T[]): T`
+
+One item of `xs`, picked at random.
+
+```ts
+sample(["only"]); // "only"
+```
+
+Requires:
+- `xs.length > 0`
+
+Proved about the result `r`:
+- `exists(0, xs.length, (i) => r === xs[i])`
 
 ## Sorted arrays
 

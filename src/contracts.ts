@@ -43,13 +43,21 @@ export const assert = (_condition: boolean): void => {};
 /** Take a fact without proof. Listed in the report as an assumption. */
 export const assume = (_condition: boolean): void => {};
 
-/** True when `p` holds for every integer i with lo <= i < hi. Contracts only. */
-export const forall = (_lo: int, _hi: int, _p: (i: int) => boolean): boolean => {
+/** Over the integers i with lo <= i < hi, or over the keys of a `Map` or the items of a `Set`. */
+export interface Quantifier {
+  (lo: int, hi: int, p: (i: int) => boolean): boolean;
+  <M extends ReadonlyMap<any, unknown> | ReadonlySet<any>>(map: M, p: (key: KeyOf<M>) => boolean): boolean;
+}
+/** The type of the keys. The result in `ensures((r) => …)` is any, and so are its keys. */
+export type KeyOf<M> = 0 extends 1 & M ? any : M extends ReadonlyMap<infer K, unknown> ? K : M extends ReadonlySet<infer K> ? K : never;
+
+/** True when `p` holds for every integer i with lo <= i < hi, or for every key of a `Map` or `Set`. Contracts only. */
+export const forall: Quantifier = (): boolean => {
   return true;
 };
 
-/** True when `p` holds for some integer i with lo <= i < hi. Contracts only. */
-export const exists = (_lo: int, _hi: int, _p: (i: int) => boolean): boolean => {
+/** True when `p` holds for some integer i with lo <= i < hi, or for some key of a `Map` or `Set`. Contracts only. */
+export const exists: Quantifier = (): boolean => {
   return true;
 };
 
@@ -58,6 +66,9 @@ export const exists = (_lo: int, _hi: int, _p: (i: int) => boolean): boolean => 
  * of items already handled. Contracts only.
  */
 export const index = (): int => 0;
+
+/** True when two values have the same contents, however deep. NaN equals NaN, and the order in a `Map` or `Set` does not count. Contracts only. */
+export const equal = <T>(_a: T, _b: T): boolean => true;
 
 /** Logical implication. Contracts only. */
 export const implies = (p: boolean, q: boolean): boolean => {
