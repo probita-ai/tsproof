@@ -5,6 +5,7 @@ import { type FunctionReport, type Report, verify } from "./api.ts";
 import { type AuditReport, audit } from "./audit.ts";
 import { emit } from "./build.ts";
 import { type DiffReport, diff } from "./diff.ts";
+import { VERSIONS } from "./pool.ts";
 import { writeTests } from "./tests.ts";
 
 const HELP = `tsproof: prove that TypeScript functions meet their contracts
@@ -25,6 +26,7 @@ const HELP = `tsproof: prove that TypeScript functions meet their contracts
   --verbose       list proved goals too
   --timeout MS    solver limit per goal (default 10000)
   --dump-smt DIR  save each goal as an SMT-LIB file
+  --version       show the versions of tsproof and the solver
 
 Exit codes: 0 proved, 1 not proved, 2 could not run (type errors, bad usage, no contracts)
 `;
@@ -74,7 +76,7 @@ const printSummary = (r: Report): void => {
   const parts = [`${n("verified")} verified`];
   for (const s of ["conditional", "failed", "unsupported", "trusted"]) if (n(s)) parts.push(`${n(s)} ${s === "failed" ? "not proved" : s}`);
   if (assumed) parts.push(`${assumed} assumed`);
-  console.log(`\n${r.ok ? color("green", "PASS") : color("red", "FAIL")}  ${parts.join(", ")}`);
+  console.log(`\n${r.ok ? color("green", "PASS") : color("red", "FAIL")}  ${parts.join(", ")}  ${color("dim", `(${r.solver})`)}`);
   const asked = r.functions.flatMap((f) => f.goals).filter((g) => g.second), said = (s: string): number => asked.filter((g) => g.second === s).length;
   if (asked.length) console.log(`Second solver: ${said("proved")} of ${asked.length} goals confirmed, ${said("unknown")} undecided, ${said("disagrees")} disagreed`);
   if (r.unchecked.length) console.log(color("dim", `Not checked, no contract: ${r.unchecked.join(", ")}`));
@@ -110,7 +112,7 @@ const main = async (): Promise<number> => {
   const { values: v, positionals } = parseArgs({
     allowPositionals: true,
     options: {
-      json: { type: "boolean", default: false }, verbose: { type: "boolean", default: false }, help: { type: "boolean", short: "h" },
+      json: { type: "boolean", default: false }, verbose: { type: "boolean", default: false }, help: { type: "boolean", short: "h" }, version: { type: "boolean" },
       timeout: { type: "string", default: "10000" }, out: { type: "string" }, "dump-smt": { type: "string" },
       guard: { type: "boolean", default: false }, tests: { type: "string" }, github: { type: "boolean", default: false },
       jobs: { type: "string" }, "no-cache": { type: "boolean", default: false }, base: { type: "string" }, second: { type: "string" },
@@ -118,6 +120,7 @@ const main = async (): Promise<number> => {
   });
   const [command, ...paths] = positionals;
   if (v.help) { console.log(HELP); return 0; }
+  if (v.version) { console.log(`tsproof ${VERSIONS.tsproof}, ${VERSIONS.solver}`); return 0; }
   const timeout = Number(v.timeout);
   const jobs = v.jobs === undefined ? undefined : Number(v.jobs);
   const cache = !v["no-cache"];

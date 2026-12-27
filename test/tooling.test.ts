@@ -93,8 +93,10 @@ test("annotations, hints and the report version", () => project(`${HEAD}export c
   assert.equal(r.status, 1);
   assert.match(r.stdout, /^::error file=a\.ts,line=2,col=\d+,title=tsproof::f, bounds: index in range: xs\[i\]!?%0ACounterexample: .*%0ACheck the index/m);
   assert.doesNotMatch(cli(dir, "check", "a.ts").stdout, /::error/);
-  const json = JSON.parse(cli(dir, "check", "a.ts", "--json").stdout) as { schema: number; functions: { goals: { hint?: string }[] }[] };
+  const json = JSON.parse(cli(dir, "check", "a.ts", "--json").stdout) as { schema: number; solver: string; functions: { goals: { hint?: string }[] }[] };
   assert.equal(json.schema, 1);
+  assert.match(json.solver, /^z3-solver \d+\.\d+\.\d+$/);
+  assert.ok(cli(dir, "check", "a.ts").stdout.includes(`(${json.solver})`) && cli(dir, "--version").stdout.includes(json.solver));
   assert.ok(json.functions[0]!.goals[0]!.hint);
   for (const bad of [["check", "a.ts", "--jobs", "0"], ["build", "a.ts", "--out", "x", "--tests", "y"]]) assert.equal(cli(dir, ...bad).status, 2);
 }));

@@ -49,7 +49,7 @@ Fix the comparison and it reports `✓ verified`. More in [examples/verified](ex
 | `tsproof audit src` | Finds contracts that are too weak to notice a changed body. |
 | `tsproof diff src --base main` | Fails if any contract is weaker than at a git ref. |
 
-Options: `--json`, `--github` (annotations for GitHub), `--verbose`, `--jobs N`, `--no-cache`, `--timeout MS`, `--second CMD`, `--dump-smt DIR`. Exit codes: 0 passed, 1 not passed, 2 could not run.
+Options: `--json`, `--github` (annotations for GitHub), `--verbose`, `--jobs N`, `--no-cache`, `--timeout MS`, `--second CMD`, `--dump-smt DIR`, `--version`. Exit codes: 0 passed, 1 not passed, 2 could not run.
 
 Goals are solved in parallel, and proofs are remembered in `node_modules/.cache/tsproof`, so only what changed is proved again. For a release, use `--no-cache` to prove everything from scratch.
 
@@ -257,6 +257,8 @@ Not supported, and reported as an error if used in a verified function: changing
 - Ordinary conditions at run time: enough stack and memory, no replaced built-ins such as `Math.max`, no getters or proxies posing as plain data, and arguments of the declared types (or `--guard`), with no fields beyond the declared ones where an object is spread over another.
 
 If Z3 can't decide a goal in time, the result is "not proved" with exit code 1, never a pass. Each release uses one exact version of Z3. A stronger `invariant`, or an `assert` as a stepping stone, usually helps.
+
+tsproof depends on one exact version of Z3, and each run shows the version it used, in case an override in your project changed it.
 
 To rely less on Z3, `tsproof check src --second "cvc5 --arrays-exp"` asks another solver to confirm each proof. You install that solver yourself, and any program that reads an SMT-LIB file and prints `sat`, `unsat` or `unknown` works. The run fails if the two disagree. Goals that the second one can't decide still count as proved, and the summary says how many there were. With cvc5 1.5.0 and a limit of 5 seconds, 583 of the 1,019 goals in `tsproof/std` are confirmed and none are disputed.
 

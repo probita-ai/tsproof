@@ -201,3 +201,37 @@ export const ok_same = (xs: (1 | 2)[]): (1 | 2)[] => { total(); fresh(); require
 const past = (x: int): int => { spec(); return [x][5]!; };
 export const bad_ensures_past = (x: int): int => { total(); ensures((r) => r === past(x)); return 0; };
 `), []));
+
+test("an object changed through a wider type", async () => assert.deepEqual(await mismatches(`
+type P = { a: 1 | 2 };
+type W = { a: int };
+type Q = { a: int };
+type N = { a: int | null };
+export const bad_type_param = (p: P): void => { modifies(p); const o: W = p; o.a = 5; };
+export const bad_type_null = (p: Q): void => { modifies(p); const o: N = p; o.a = null; };
+export const bad_type_text = (p: { k: "x" | "y" }): void => { modifies(p); const o: { k: string } = p; o.k = "zzz"; };
+export const bad_type_nested = (p: { q: P }): void => { modifies(p); const o: { q: W } = p; o.q = { a: 9 }; };
+export const bad_type_thrown = (p: P): void => { modifies(p); throws(true); const o: W = p; o.a = 5; throw new Error("x"); };
+export const bad_type_loop = (n: int): int => { requires(n === 1); ensures((r) => r === 1 || r === 2); const p: P = { a: 1 }; for (let i = 0; i < n; i++) { const o: W = p; o.a = 5; } return p.a; };
+export const bad_type_loop_text = (c: boolean): string => { ensures((r) => r === "x" || r === "y"); const p = { k: c ? "x" : "y" }; for (let i = 0; i < 1; i++) { const o: { k: string } = p; o.k = "z"; } return p.k; };
+export const ok_kept = (p: P): void => { modifies(p); ensures(() => p.a === 2); const o: W = p; o.a = 2; };
+export const ok_put_back = (p: P): void => { modifies(p); const o: W = p; o.a = 5; o.a = 1; };
+const look = (o: { a: int }): int => { total(); ensures((r) => r === o.a); return o.a; };
+export const ok_looked = (p: P): int => { modifies(p); ensures((r) => r === 1); p.a = 1; return look(p); };
+export const ok_new = (): int => { ensures((r) => r === 5); const p: P = { a: 1 }; const o: W = p; o.a = 5; return o.a; };
+`), []));
+
+test("literal types in contracts are neither assumed nor refused", async () => assert.deepEqual(await mismatches(`
+const one = (x: 1 | 2): 1 | 2 => { spec(); return x; };
+const flip = (s: "a" | "b"): "a" | "b" => { spec(); return s === "a" ? "b" : "a"; };
+type L = { a: 1 | 2 };
+export const ok_spec = (x: 1 | 2): int => { total(); ensures((r) => r === one(x)); return x; };
+export const ok_twice = (s: "a" | "b"): string => { total(); ensures((r) => r === flip(flip(s))); return s; };
+export const ok_choice = (c: boolean): int => { total(); ensures((r) => r === one(c ? 1 : 2)); return c ? 1 : 2; };
+export const ok_facts = (n: int): int => { total(); requires(n === 1 || n === 2); ensures((r) => (n === 1 || n === 2) && one(n) === r); return n; };
+export const ok_record = (n: int, x: L): int => { total(); requires(n === x.a); ensures((r) => r === n && T.equal({ a: n }, x) && T.equal(x, { a: n })); return n; };
+export const ok_grid = (grid: (1 | 2)[][], n: int): int => { total(); requires(n === 1); ensures((r) => r === n && [...grid, [n]].length === grid.length + 1); return n; };
+export const ok_longer = (xs: (1 | 2)[], n: int): int => { total(); requires(n === 3); ensures((r) => r === n && !T.equal([...xs, n], xs)); return n; };
+export const bad_ensures_grid = (grid: (1 | 2)[][], n: int): int => { total(); ensures((r) => [...grid, [n]][grid.length]![0] === r); ensures((r) => r === 1 || r === 2); return n; };
+export const ok_code = (c: boolean, s: string, u: { a: "x" } | null): int => { total(); ensures((r) => r === 0); const z = c ? u : { a: s }; return 0; };
+`), []));

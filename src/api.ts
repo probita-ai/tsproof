@@ -3,7 +3,7 @@ import path from "node:path";
 import ts from "typescript";
 import { type Fn, type Project, loadProject } from "./frontend.ts";
 import { hintFor } from "./hints.ts";
-import { Pool, defaultJobs } from "./pool.ts";
+import { Pool, VERSIONS, defaultJobs } from "./pool.ts";
 import { type Confirmer, type Second, confirmer } from "./second.ts";
 import { satisfiable, solve } from "./solver.ts";
 import { type FnGoals, Generator, type Obligation } from "./vcgen.ts";
@@ -40,6 +40,8 @@ export interface FunctionReport extends Location {
 export interface Report {
   /** Version of this format. It changes only when a field is removed or changes meaning. */
   schema: 1;
+  /** The solver package that ran, with its version, as in "z3-solver 5.5.0". */
+  solver: string;
   ok: boolean;
   functions: FunctionReport[];
   /** TypeScript errors, misplaced contracts, or nothing to verify. */
@@ -70,7 +72,7 @@ export const locate = (node: ts.Node): Location => {
 export const verify = async (paths: string[], opts: Options = {}): Promise<Report> => {
   const timeout = opts.timeout ?? 10_000;
   const project = loadProject(paths);
-  const report: Report = { schema: 1, ok: false, functions: [], errors: [], files: project.files.map((f) => f.fileName), unchecked: project.unchecked };
+  const report: Report = { schema: 1, solver: VERSIONS.solver, ok: false, functions: [], errors: [], files: project.files.map((f) => f.fileName), unchecked: project.unchecked };
   verifiedSources.set(report, project);
   for (const d of project.tsErrors) {
     const message = `TS${d.code}: ${ts.flattenDiagnosticMessageText(d.messageText, "\n")}`;

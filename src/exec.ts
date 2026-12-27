@@ -1,7 +1,7 @@
 import ts from "typescript";
 import { type Fn, THIS, classSort, baseClass, collectionSort, contractName, isSuperCall, resolveSymbol, sortOf } from "./frontend.ts";
 import {
-  OTHER, ASCII, SHARED, TooNarrow, and, type ArrayVal, type FnSort, type Lit, MAX_SAFE, type MapSort, type MapVal, SPACE, type RecordVal, type Scalar, type Sort, Unsupported, type Val, assemble, blank, couldBe, exactly, fill, holdsAggregate, inRange, isGeneric, isScalar,
+  OTHER, ASCII, SHARED, TooNarrow, and, type ArrayVal, type FnSort, type Lit, MAX_SAFE, type MapSort, type MapVal, SPACE, type RecordVal, type Scalar, type Sort, Unsupported, type Val, assemble, blank, couldBe, covers, exactly, fill, holdsAggregate, inRange, isGeneric, isScalar,
   itemAt, leaves, sameSort, seal, shapeOf, showSort, smtDouble, smtInt, smtScalar, smtString, unionOf, valueAt, widen,
 } from "./values.ts";
 import { type FnGoals, type Generator, type Obligation, isRandom } from "./vcgen.ts";
@@ -291,6 +291,7 @@ export class Exec {
       return [f, this.coerce({ k: "undefined" }, x.sort, this.fn.node, o.st, CODE)] as const;
     });
     o.st.heap.set(this.self!, { ...now, fields: Object.fromEntries(fields) });
+    this.settle(this.self!, this.fn.ret, o.st, this.fn.node);
     return v;
   }
 
@@ -362,6 +363,7 @@ export class Exec {
         if (fn.ret.k !== "void" && !this.accepts(fn.ret, "undefined")) this.prove("return", "every path returns a value", fn.node, "false", o.st);
         o.val = fn.ret.k === "void" ? { k: "void" } : this.coerce(this.accepts(fn.ret, "undefined") ? { k: "undefined" } : { k: "absent", sort: fn.ret }, fn.ret, fn.node, o.st, CODE);
       }
+      this.leave(o.st);
       if (fn.throws.length) this.prove("throws", `returns only when it should not throw: ${fn.throws.map((t) => t.getText()).join(" || ")}`, fn.throws[0]!, `(not ${this.throwing})`, o.st, o.node);
       if (fn.fresh) this.checkFresh(o);
       for (const e of fn.ensures) {
@@ -557,6 +559,7 @@ export class Exec {
    */
   private stored(v0: Val, elem: Sort, mark: number, at: ts.Expression, st: State, m: Mode): string[] {
     const v = this.coerce(v0, elem, at, st, m);
+    if (m.contract && !covers(elem, this.sortOfVal(v, st.heap))) throw new TooNarrow(at, `this may be something else than ${showSort(elem)}: ${at.getText()}`);
     if ([...this.refsIn(v, st.heap)].some((id) => id < mark)) throw new Unsupported(at, "this could still be changed from outside the array; put a copy in, such as { ...item } or items.slice()");
     return this.flat(this.snapshot(v, st.heap, at), elem, at);
   }
@@ -678,14 +681,15 @@ export class Exec {
       if (v.k !== to.k) return fail();
       const of = (to as { of?: Lit[] }).of;
       const known = !of || (v.lit !== undefined ? of.includes(v.lit) : v.of?.every((l) => of.includes(l)));
-      if (!known && m.contract) throw new TooNarrow(at, `this may be something else than ${of!.map((l) => JSON.stringify(l)).join(", ")}: ${at.getText()}`);
+      // Nothing is proved in a contract, so nothing may be claimed there.
+      if (!known && m.contract) return { k: v.k, t: v.t, lit: v.lit, of: v.of };
       if (!known) this.prove("type", `value is one of ${of!.map((l) => JSON.stringify(l)).join(", ")}: ${at.getText()}`, at, this.among(v.k, v.t, of!), st);
       return { k: v.k, t: v.t, lit: v.lit, of };
     }
     if (v.k !== to.k) return fail();
     if (v.k === "fn") return shapeOf(this.sortOfVal(v, st.heap)) === shapeOf(to) ? v : fail();
     if (v.k === "opaque" || v.k === "map") return this.fits(v, to, st.heap) ? v : fail();
-    if (v.k === "array" && to.k === "array") return sameSort(v.elem, to.elem) ? v : fail();
+    if (v.k === "array" && to.k === "array") return sameSort(v.elem, to.elem) || (m.contract && sameSort(widen(v.elem), widen(to.elem))) ? v : fail();
     if (v.k === "record" && to.k === "record") {
       if (v.cls !== to.cls || Object.keys(v.fields).some((f) => !Object.hasOwn(to.fields, f))) return fail();
       const fields = Object.entries(to.fields).map(([f, s]) => {
@@ -1882,6 +1886,8 @@ export class Exec {
       if (sameSort(x, y)) return { k: "bool", t: this.identical(a, b) };
       // One side may be written more narrowly, such as an object without its optional fields.
       const wide = [[a, y, b], [b, x, a]] as const, use = wide.find(([v, to]) => this.fits(v, to, st.heap));
+      // They may also differ only in which literals they allow, which says nothing about whether they are equal.
+      if (!use && sameSort(widen(x), widen(y))) return { k: "bool", t: this.identical(a, b) };
       if (!use) throw new Unsupported(e, `${showSort(x)} and ${showSort(y)} are different types, so equal(...) cannot compare them`);
       return { k: "bool", t: this.identical(this.coerce(use[0], use[1], e, st, m), use[2]) };
     }
@@ -1925,8 +1931,25 @@ export class Exec {
   private raise(st: State, at: ts.Node, message: string): void {
     const open = this.tries.at(-1);
     if (open) open.push(st);
-    else if (this.fn.throws.length && !this.later) this.prove("throws", `throws only when it should: ${this.fn.throws.map((t) => t.getText()).join(" || ")}`, at, this.throwing, st);
-    else this.prove("throw", message, at, "false", st);
+    else if (this.fn.throws.length && !this.later) {
+      this.leave(st);
+      this.prove("throws", `throws only when it should: ${this.fn.throws.map((t) => t.getText()).join(" || ")}`, at, this.throwing, st);
+    } else this.prove("throw", message, at, "false", st);
+  }
+
+  /**
+   * An object can be seen as a wider type, as in `const o: { a: int } = p` where `p.a` is 1 or 2, and changed through that.
+   * Wherever its first type is relied on again, it must still have it.
+   */
+  private settle(id: number, sort: Sort, st: State, at: ts.Node): void {
+    const now = { k: "ref", id } as Val;
+    if (sameSort(this.sortOfVal(now, st.heap), sort)) return;
+    const name = [...st.env].find(([, v]) => v.k === "ref" && v.id === id)?.[0].declarations?.[0];
+    this.coerce(now, sort, (name && ts.getNameOfDeclaration(name)) ?? at, st, CODE);
+  }
+  /** Callers know what may have changed only by its type. */
+  private leave(st: State): void {
+    for (const p of this.fn.params) if (this.fn.modifies.includes(p.symbol)) this.settle((this.entry.get(p.symbol) as { id: number }).id, p.sort, st, this.fn.node);
   }
 
   /** Making the error must not do anything else, and could not fail in some other way. */
@@ -2893,6 +2916,7 @@ export class Exec {
           o.st.index = `(+ ${head.index} 1)`;
           if (each.position) o.st.env.set(each.position, { k: "int", t: o.st.index });
         }
+        for (const id of writes.keys()) this.settle(id, this.sortOfVal(head.heap.get(id)!, head.heap), o.st, s);
         for (const i of invariants) this.prove("invariant", `kept by each iteration: ${i.getText()}`, i, this.bool(i, o.st, CONTRACT), o.st);
         if (measure) {
           const after = this.int(measure, o.st, CONTRACT);

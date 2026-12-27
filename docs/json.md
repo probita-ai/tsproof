@@ -5,6 +5,7 @@
 ```jsonc
 {
   "schema": 1,
+  "solver": "z3-solver 5.5.0",  // the solver that ran
   "ok": false,                 // true only if everything is proved
   "functions": [{
     "name": "max",             // "Class.method" for methods

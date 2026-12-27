@@ -73,6 +73,17 @@ export const widen = (s: Sort): Sort => {
   }
 };
 
+/** Whether every value of type `from` is surely a `to`, as far as limits to literal values go. */
+export const covers = (to: Sort, from: Sort): boolean => {
+  if (from.k === "union") return from.alts.every((a) => covers(to, a));
+  if (to.k === "union") return to.alts.some((a) => a.k === from.k && shapeOf(widen(a)) === shapeOf(widen(from)) && covers(a, from));
+  if (to.k === "array" && from.k === "array") return covers(to.elem, from.elem);
+  if (to.k === "map" && from.k === "map") return covers(to.key, from.key) && (!to.val || !from.val || covers(to.val, from.val));
+  if (to.k === "record" && from.k === "record") return Object.entries(from.fields).every(([f, x]) => !Object.hasOwn(to.fields, f) || covers(to.fields[f]!, x));
+  const limit = (to as { of?: Lit[] }).of;
+  return !limit || !!(from as { of?: Lit[] }).of?.every((l) => limit.includes(l));
+};
+
 /** JavaScript strings are UTF-16, so each code unit becomes one solver character and lengths agree. */
 export const smtString = (s: string): string =>
   `"${s.split("").map((c) => (/[A-Za-z0-9 ]/.test(c) ? c : `\\u{${c.charCodeAt(0).toString(16)}}`)).join("")}"`;
