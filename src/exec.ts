@@ -1,7 +1,7 @@
 import ts from "typescript";
 import { CLASSES, type Fn, THIS, classSort, baseClass, collectionSort, contractName, isSuperCall, resolveSymbol, sortOf } from "./frontend.ts";
 import {
-  OTHER, ASCII, SHARED, TooNarrow, and, type ArrayVal, type FnSort, type Lit, MAX_SAFE, type MapSort, type MapVal, SPACE, type RecordVal, type Scalar, type Sort, Unsupported, type Val, assemble, blank, couldBe, covers, exactly, fill, holdsAggregate, inRange, isGeneric, isScalar,
+  OTHER, ASCII, SHARED, TooNarrow, ambiguous, and, type ArrayVal, type FnSort, type Lit, MAX_SAFE, type MapSort, type MapVal, SPACE, type RecordVal, type Scalar, type Sort, Unsupported, type Val, assemble, blank, couldBe, covers, exactly, fill, holdsAggregate, inRange, isGeneric, isScalar,
   itemAt, leaves, sameSort, seal, shapeOf, showSort, smtDouble, smtInt, smtScalar, smtString, unionOf, valueAt, widen,
 } from "./values.ts";
 import { type FnGoals, type Generator, type Obligation, isRandom } from "./vcgen.ts";
@@ -618,6 +618,14 @@ export class Exec {
       case "void": case "null": case "undefined": return { k: v.k };
       default: return { k: v.k, of: v.of };
     }
+  }
+
+  /** The type of a value, with what is written out in it as literal types. */
+  private narrowest(v0: Val, heap: Heap): Sort {
+    const v = this.view(v0, heap);
+    if (isScalar(v) && v.lit !== undefined) return { k: v.k, of: [v.lit] };
+    if (v.k === "record") return { k: "record", name: v.name, cls: v.cls, fields: Object.fromEntries(Object.entries(v.fields).map(([f, x]) => [f, this.narrowest(x, heap)])) };
+    return this.sortOfVal(v, heap);
   }
 
   /** Could this value have this type? Decided from structure and literals alone. */
@@ -1733,20 +1741,28 @@ export class Exec {
     if (ts.isCallExpression(e) && e.typeArguments) e.typeArguments.forEach((t, i) => types.set(i, sortOf(this.checker, t)));
     else {
       // Items of an array fix the type exactly; a value on its own only suggests one.
-      const firm = new Map<number, Sort>(), loose = new Map<number, Sort[]>();
-      const match = (p: Sort, a: Sort, exact: boolean): void => {
-        if (p.k === "opaque") { if (exact) { if (!firm.has(p.id)) firm.set(p.id, a); } else loose.set(p.id, [...(loose.get(p.id) ?? []), a]); }
+      const firm = new Map<number, Sort>(), loose = new Map<number, Sort[]>(), tight = new Map<number, Sort[]>();
+      const match = (p: Sort, a: Sort, exact: boolean, into = loose): void => {
+        if (p.k === "opaque") { if (exact) { if (!firm.has(p.id)) firm.set(p.id, a); } else into.set(p.id, [...(into.get(p.id) ?? []), a]); }
         else if (p.k === "array" && a.k === "array") match(p.elem, a.elem, true);
         else if (p.k === "map" && a.k === "map") { if (p.val && a.val) match(p.val, a.val, true); }
-        else if (p.k === "record" && a.k === "record") { for (const [f, x] of Object.entries(p.fields)) if (Object.hasOwn(a.fields, f)) match(x, a.fields[f]!, exact); }
+        else if (p.k === "record" && a.k === "record") { for (const [f, x] of Object.entries(p.fields)) if (Object.hasOwn(a.fields, f)) match(x, a.fields[f]!, exact, into); }
         else if (p.k === "fn" && a.k === "fn") { p.params.forEach((x, i) => { if (a.params[i]) match(x, a.params[i]!, true); }); match(p.ret, a.ret, true); }
         else if (p.k === "union") {
           const own = p.alts.filter(isGeneric), fixed = p.alts.filter((x) => !isGeneric(x)).map((x) => x.k), rest = (a.k === "union" ? a.alts : [a]).filter((x) => !fixed.includes(x.k));
-          if (own.length === 1 && rest.length) match(own[0]!, unionOf(rest), exact);
+          if (own.length === 1 && rest.length) match(own[0]!, unionOf(rest), exact, into);
         }
       };
+      // An object literal adds nothing if it fits the type of another argument, as `{ kind: "dot" }` fits a union that has it.
+      const needed = (all: Sort[], narrow: Sort[]): Sort[] => {
+        if (!ambiguous(unionOf(all))) return all;
+        let left = all.map((s, i) => ({ s, t: narrow[i]! }));
+        for (const x of [...left]) if (left.some((y) => y !== x && sameKind(y.s, x.t) && covers(y.s, x.t))) left = left.filter((y) => y !== x);
+        return left.map((x) => x.s);
+      };
+      const sameKind = (to: Sort, from: Sort): boolean => (from.k === "union" ? from.alts.every((a) => sameKind(to, a)) : (to.k === "union" ? to.alts : [to]).some((a) => sameSort(widen(a), widen(from))));
       const settle = (): void => {
-        for (const [i, a] of loose) if (!firm.has(i)) types.set(i, a.some((s) => s.k === "number") && a.every((s) => s.k === "number" || s.k === "int") ? { k: "number" } : unionOf(a.map((s) => (isScalar(s) ? { k: s.k } : s))));
+        for (const [i, a] of loose) if (!firm.has(i)) types.set(i, a.some((s) => s.k === "number") && a.every((s) => s.k === "number" || s.k === "int") ? { k: "number" } : unionOf(needed(a, tight.get(i) ?? a).map((s) => (isScalar(s) ? { k: s.k } : s))));
         for (const [i, a] of firm) types.set(i, a);
       };
       const late: number[] = [];
@@ -1755,8 +1771,8 @@ export class Exec {
         const x = strip(given[i]!);
         if (p.sort.k === "fn" && !(ts.isIdentifier(x) && st.env.has(resolveSymbol(this.checker, x)!))) { late.push(i); return; }
         if (ts.isArrayLiteralExpression(x) && x.elements.length === 0) return;
-        const s = this.trial(() => { const t = fork(st); return this.sortOfVal(this.eval(x, t, m), t.heap); });
-        if (s) match(p.sort, s, false);
+        const s = this.trial(() => { const t = fork(st), v = this.eval(x, t, m); return [this.sortOfVal(v, t.heap), this.narrowest(v, t.heap)] as const; });
+        if (s) { match(p.sort, s[0], false); match(p.sort, s[1], false, tight); }
       });
       if (asked && isGeneric(callee.ret)) {
         const from = new Map(firm);
@@ -1792,6 +1808,7 @@ export class Exec {
       if (!s) throw new Unsupported(e, `the type for ${name} is not clear here; write it out, as in ${callee.name}<int>(…)`);
       const alts = s.k === "union" ? s.alts : [s];
       if (alts.some((a) => a.k === "null" || a.k === "undefined" || a.k === "void")) throw new Unsupported(e, `${name} would be ${showSort(s)} here, and a type argument cannot include null or undefined`);
+      if (ambiguous(s)) throw new Unsupported(e, `${name} would be ${showSort(s)} here, where two values can have the same contents without being the same alternative`);
       if (alts.some((a) => a.k === "fn") || leaves(s).length === 0) throw new Unsupported(e, `${name} cannot be ${showSort(s)}`);
     });
     if (!m.contract) this.inferred.set(e, types);
@@ -1890,6 +1907,8 @@ export class Exec {
       const hard = (s: Sort): boolean => s.k === "fn" || s.k === "void" || (s.k === "array" ? hard(s.elem) : s.k === "map" ? !!s.val && hard(s.val) : s.k === "record" ? Object.values(s.fields).some(hard) : s.k === "union" && s.alts.some(hard));
       const [x, y] = [this.sortOfVal(a, st.heap), this.sortOfVal(b, st.heap)];
       if (hard(x) || hard(y)) throw new Unsupported(e, `functions cannot be compared, so equal(...) does not work on ${showSort(x)}`);
+      const unclear = [x, y].find(ambiguous);
+      if (unclear) throw new Unsupported(e, `two values of type ${showSort(unclear)} can have the same contents without being the same alternative, so equal(...) cannot compare them; compare their fields`);
       if (sameSort(x, y)) return { k: "bool", t: this.identical(a, b) };
       // One side may be written more narrowly, such as an object without its optional fields.
       const wide = [[a, y, b], [b, x, a]] as const, use = wide.find(([v, to]) => this.fits(v, to, st.heap));

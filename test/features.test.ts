@@ -82,6 +82,13 @@ test("diff reports exactly the contract changes that lose something", () => proj
     const d = await diff([dir], "HEAD", 5000);
     assert.equal(d.functions[0]!.status, status, `${now} ${JSON.stringify(d)}`);
   }
+  // Two classes with the same fields may behave differently.
+  const two = `export class A { constructor(public n: int) {} }\nexport class B { constructor(public n: int) {} }\nexport const f = (a: A): int => { total(); ensures((r) => r === a.n); return a.n; };`;
+  write(two);
+  git("commit", "-qam", "classes");
+  assert.equal((await diff([dir], "HEAD", 5000)).functions.find((x) => x.name === "f")!.status, "ok");
+  write(two.replace("a: A", "a: B"));
+  assert.equal((await diff([dir], "HEAD", 5000)).functions.find((x) => x.name === "f")!.status, "review");
   write(BASE);
   git("commit", "-qam", "back");
   // Same text in the contract, but the definition underneath it moved.

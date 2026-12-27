@@ -117,12 +117,12 @@ export const showSort = (s: Sort | Val): string => {
 };
 
 /** A type as text. Written out by hand, because a field can have any name, also `name`. */
-const describe = (s: Sort, classes: boolean): string => {
+const describe = (s: Sort, classes: "number" | "name"): string => {
   const go = (x: Sort): string => {
     switch (x.k) {
       case "array": return `[${go(x.elem)}]`;
       case "map": return `map${x.dict ? "*" : ""}<${go(x.key)},${x.val ? go(x.val) : ""}>`;
-      case "record": return `${classes && x.cls !== undefined ? `class ${x.cls}` : ""}{${Object.entries(x.fields).map(([f, y]) => `${JSON.stringify(f)}:${go(y)}`).join()}}`;
+      case "record": return `${x.cls !== undefined ? `class ${classes === "name" ? x.name : x.cls} ` : ""}{${Object.entries(x.fields).map(([f, y]) => `${JSON.stringify(f)}:${go(y)}`).join()}}`;
       case "union": return `(${x.alts.map(go).join("|")})`;
       case "fn": return `(${x.params.map(go).join()})=>${go(x.ret)}`;
       case "opaque": return `#${x.id}${x.as ? `=${go(x.as)}` : ""}`;
@@ -133,11 +133,37 @@ const describe = (s: Sort, classes: boolean): string => {
   return go(s);
 };
 /** The whole type as text, for when two uses must have exactly the same one. */
-export const exactly = (s: Sort): string => describe(s, true);
-/** Structure only, for two versions of a program: class numbers differ between them. Within one program, use sameSort, or one class passes for another. */
-export const shapeOf = (s: Sort): string => describe(s, false);
+export const exactly = (s: Sort): string => describe(s, "number");
+/** For two versions of a program, where a class keeps its name but not its number. Within one program, use sameSort. */
+export const shapeOf = (s: Sort): string => describe(s, "name");
 /** The same type, down to which class it is. */
-export const sameSort = (a: Sort, b: Sort): boolean => describe(a, true) === describe(b, true);
+export const sameSort = (a: Sort, b: Sort): boolean => exactly(a) === exactly(b);
+/** Whether a value of each type could have the same contents. */
+const overlap = (a: Sort, b: Sort): boolean => {
+  if (a.k === "union") return a.alts.some((x) => overlap(x, b));
+  if (b.k === "union") return b.alts.some((x) => overlap(a, x));
+  // A type argument is never null or undefined, and OTHER is never a simple value.
+  for (const [x, y] of [[a, b], [b, a]] as const) if (x.k === "opaque") return x.id === OTHER ? !isScalar(y) && y.k !== "null" && y.k !== "undefined" : y.k !== "null" && y.k !== "undefined";
+  if (a.k === "fn" || b.k === "fn") return a.k === b.k;
+  if (a.k === "record" && b.k === "record") return [...new Set([...Object.keys(a.fields), ...Object.keys(b.fields)])].every((f) => overlap(Object.hasOwn(a.fields, f) ? a.fields[f]! : { k: "undefined" }, Object.hasOwn(b.fields, f) ? b.fields[f]! : { k: "undefined" }));
+  // Any two of these can be empty.
+  if ((a.k === "map" && (b.k === "map" || b.k === "record")) || (b.k === "map" && a.k === "record")) return true;
+  const x = (a as { of?: Lit[] }).of, y = (b as { of?: Lit[] }).of;
+  return a.k === b.k && (!x || !y || x.some((l) => y.includes(l)));
+};
+/**
+ * Whether two values of this type can have the same contents and yet be different alternatives, as in `A | B` for two
+ * classes with the same fields. The solver would call those different, and equal(...) at run time would not.
+ */
+export const ambiguous = (s: Sort): boolean => {
+  switch (s.k) {
+    case "union": return s.alts.some((a, i) => ambiguous(a) || s.alts.some((b, j) => j > i && overlap(a, b)));
+    case "array": return ambiguous(s.elem);
+    case "record": return Object.values(s.fields).some(ambiguous);
+    case "map": return !!s.val && ambiguous(s.val);
+    default: return false;
+  }
+};
 /**
  * Whether an object of type `a` could end up where a `b` is kept. Only a clear no counts: field order, literal types,
  * missing optional fields and extra fields of a child class all make no difference to which object it is.
