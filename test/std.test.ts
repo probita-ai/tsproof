@@ -165,10 +165,45 @@ export const unsorted = (xs: int[]): int => { total(); return sortedIndexOf(xs, 
   for (const n of ["unmet", "unsorted"]) assert.ok(fn(r, n).goals.some((g) => g.kind === "precondition" && g.status !== "proved"));
 });
 
+test("sorting, dictionaries and numbers agree with plain JavaScript", () => {
+  for (let k = 0; k < 2000; k++) {
+    const xs = Array.from({ length: random(1, 9) }, () => random(-6, 6)), ps = xs.map((x, id) => ({ x, id })), name = (p: { x: number }): string => `k${Math.abs(p.x)}`;
+    const groups: Record<string, typeof ps> = {};
+    for (const p of ps) (groups[name(p)] ??= []).push(p);
+    const eq = (a: unknown, b: unknown, what: string): void => assert.deepEqual(a, b, `${what} ${JSON.stringify(xs)}`);
+    eq(std.sort(xs), xs.toSorted((a, b) => a - b), "sort");
+    eq(std.sortText(xs.map(String)), xs.map(String).toSorted(), "sortText");
+    eq(std.sortBy(ps, (p) => p.x), ps.toSorted((a, b) => a.x - b.x), "sortBy");
+    eq(std.sortByDescending(ps, (p) => p.x), ps.toSorted((a, b) => b.x - a.x), "sortByDescending");
+    eq(std.shuffle(xs).sort(), [...xs].sort(), "shuffle");
+    eq(std.sampleSize(ps, 4).every((p, i, all) => ps.includes(p) && all.indexOf(p) === i), true, "sampleSize");
+    const o = Object.fromEntries(ps.map((p) => [`${p.id}`, p.x])), other = Object.fromEntries(ps.map((p) => [`${p.x}`, p.id])), names = ["0", "2", "x"], entries = Object.entries(o), big = (v: number): boolean => v > 0;
+    eq({ ...std.groupBy(ps, name) }, groups, "groupBy");
+    eq(std.countBy(ps, name), Object.fromEntries(Object.entries(groups).map(([n, g]) => [n, g.length])), "countBy");
+    eq(std.keyBy(ps, name), Object.fromEntries(ps.map((p) => [name(p), p])), "keyBy");
+    eq(std.pick(o, names), Object.fromEntries(entries.filter(([n]) => names.includes(n))), "pick");
+    eq(std.omit(o, names), Object.fromEntries(entries.filter(([n]) => !names.includes(n))), "omit");
+    eq(std.pickBy(o, big), Object.fromEntries(entries.filter(([, v]) => big(v))), "pickBy");
+    eq(std.omitBy(o, big), Object.fromEntries(entries.filter(([, v]) => !big(v))), "omitBy");
+    eq(std.mapValues(o, big), Object.fromEntries(entries.map(([n, v]) => [n, big(v)])), "mapValues");
+    eq(std.assign(o, other), { ...o, ...other }, "assign");
+    eq(std.defaults(o, other), { ...other, ...o }, "defaults");
+    eq(std.invert(std.mapValues(o, String)), Object.fromEntries(entries.map(([n, v]) => [String(v), n])), "invert");
+    eq(std.zipObject(xs.map(String), ps), Object.fromEntries(ps.map((p) => [String(p.x), p])), "zipObject");
+    const found = std.findKey(o, big);
+    eq(found === undefined ? entries.some(([, v]) => big(v)) : !big(o[found]!), false, "findKey");
+    eq([std.keys(o), std.values(o), std.isEmpty(o), std.isEmpty({}), std.has(o, "toString"), std.get(o, "toString", 7)], [Object.keys(o), Object.values(o), false, true, false, 7], "keys");
+    const fractions = xs.map((x) => x / 7);
+    eq(std.mean(fractions), fractions.reduce((a, b) => a + b, 0) / xs.length, "mean");
+    eq(std.meanBy(ps, (p) => p.x / 7), std.mean(fractions), "meanBy");
+    eq([std.roundTo(fractions[0]!, 100), std.floorTo(fractions[0]!, 100), std.ceilTo(fractions[0]!, 100)], [Math.round, Math.floor, Math.ceil].map((f) => f(fractions[0]! * 100) / 100), "roundTo");
+  }
+});
+
 test("every group can be imported on its own, with its contracts", async () => {
   const groups = Object.keys(JSON.parse(fs.readFileSync(path.join(root, "package.json"), "utf8")).exports).flatMap((k) => /^\.\/std\/(\w+)$/.exec(k)?.[1] ?? []);
   assert.deepEqual(groups.sort(), fs.readdirSync(path.join(root, "std")).filter((f) => f.endsWith(".ts") && f !== "index.ts").map((f) => path.basename(f, ".ts")).sort());
-  const calls: Record<string, string> = { nested: "chunk([n], 1).length", callback: "countIf([n], (x) => x > 0)", array: "count([n], 0)", int: "clamp(n, 0, 5)", sorted: "sortedIndex([1], n)", string: 'truncate("contract", 5).length' };
+  const calls: Record<string, string> = { nested: "chunk([n], 1).length", callback: "countIf([n], (x) => x > 0)", array: "count([n], 0)", int: "clamp(n, 0, 5)", sorted: "sortedIndex([1], n)", string: 'truncate("contract", 5).length', number: "mean([0.5]) > 9 ? 1 : 0", object: 'has<int>({}, "a") ? 1 : 0' };
   for (const g of groups) {
     const r = await check(`import { ${/^\w+/.exec(calls[g]!)![0]} } from "tsproof/std/${g}";
 export const f = (n: int): int => { total(); ensures((r) => r >= 0 && r <= 5); return ${calls[g]}; };`);

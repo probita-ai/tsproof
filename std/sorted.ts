@@ -1,4 +1,4 @@
-import { decreases, ensures, exists, forall, fresh, implies, index, type int, invariant, requires, total } from "tsproof";
+import { decreases, ensures, exists, forall, fresh, implies, index, type int, invariant, requires, sameItems, total } from "tsproof";
 import { midpoint } from "./int.ts";
 
 /**
@@ -113,4 +113,55 @@ export const sortedUnique = (xs: readonly int[]): int[] => {
     if (out.length === 0 || out[out.length - 1]! !== x) out.push(x);
   }
   return out;
+};
+
+/**
+ * A new array with the items of `xs` from low to high.
+ * @example sort([10, 9, 1])
+ */
+export const sort = (xs: readonly int[]): int[] => {
+  total();
+  fresh();
+  ensures((r) => sameItems(r, xs));
+  ensures((r) => forall(0, r.length, (j) => forall(0, j, (i) => r[i]! <= r[j]!)));
+  return xs.slice().sort((a, b) => a - b);
+};
+
+/**
+ * A new array with the texts in `xs` in the order of their UTF-16 codes, so capital letters come first.
+ * @example sortText(["b", "a", "B"])
+ */
+export const sortText = (xs: readonly string[]): string[] => {
+  total();
+  fresh();
+  ensures((r) => sameItems(r, xs) && forall(0, r.length, (j) => forall(0, j, (i) => r[i]! <= r[j]!)));
+  return xs.slice().sort();
+};
+
+/**
+ * A new array with the items of `xs` from the lowest `value` to the highest. Items with equal values keep their order.
+ * @example sortBy(["ccc", "a", "bb"], (x) => x.length)
+ */
+export const sortBy = <T>(xs: readonly T[], value: (x: T) => int): T[] => {
+  total();
+  fresh();
+  ensures((r) => sameItems(r, xs));
+  ensures((r) => forall(0, r.length, (j) => forall(0, j, (i) => value(r[i]!) <= value(r[j]!))));
+  const keyed = xs.map((x) => ({ item: x, key: value(x) }));
+  keyed.sort((a, b) => a.key - b.key);
+  return keyed.map((x) => x.item);
+};
+
+/**
+ * Like `sortBy`, from the highest `value` to the lowest.
+ * @example sortByDescending(["ccc", "a", "bb"], (x) => x.length)
+ */
+export const sortByDescending = <T>(xs: readonly T[], value: (x: T) => int): T[] => {
+  total();
+  fresh();
+  ensures((r) => sameItems(r, xs));
+  ensures((r) => forall(0, r.length, (j) => forall(0, j, (i) => value(r[i]!) >= value(r[j]!))));
+  const keyed = xs.map((x) => ({ item: x, key: value(x) }));
+  keyed.sort((a, b) => b.key - a.key);
+  return keyed.map((x) => x.item);
 };

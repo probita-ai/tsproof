@@ -1,4 +1,4 @@
-import { assert, decreases, ensures, exists, forall, fresh, implies, index, type int, invariant, modifies, old, requires, spec, total } from "tsproof";
+import { assert, decreases, ensures, exists, forall, fresh, implies, index, type int, invariant, modifies, old, requires, sameItems, spec, total } from "tsproof";
 
 /** Sum of the first `n` items. */
 export const sumTo = (xs: readonly int[], n: int): int => {
@@ -675,4 +675,37 @@ export const sample = <T>(xs: readonly T[]): T => {
   requires(xs.length > 0);
   ensures((r) => exists(0, xs.length, (i) => r === xs[i]!));
   return xs[Math.floor(Math.random() * xs.length)]!;
+};
+
+/**
+ * A new array with the items of `xs` in random order.
+ * @example shuffle([7, 7, 7])
+ */
+export const shuffle = <T>(xs: readonly T[]): T[] => {
+  total();
+  fresh();
+  ensures((r) => sameItems(r, xs));
+  const out = xs.slice();
+  for (let i = out.length - 1; i > 0; i--) {
+    invariant(i < out.length && sameItems(out, xs));
+    decreases(i);
+    const j = Math.floor(Math.random() * (i + 1)), x = out[i]!;
+    out[i] = out[j]!;
+    out[j] = x;
+  }
+  return out;
+};
+
+/**
+ * `n` items of `xs` picked at random, no position twice, or all of them if there are fewer.
+ * @example sampleSize([7, 7, 7], 2)
+ */
+export const sampleSize = <T>(xs: readonly T[], n: int): T[] => {
+  total();
+  fresh();
+  requires(n >= 0);
+  ensures((r) => r.length === (n < xs.length ? n : xs.length));
+  ensures((r) => forall(0, r.length, (i) => exists(0, xs.length, (j) => r[i]! === xs[j]!)));
+  const mixed = shuffle(xs);
+  return mixed.slice(0, n);
 };

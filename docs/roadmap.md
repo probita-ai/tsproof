@@ -6,7 +6,7 @@ What tsproof can't do yet and is planned. Nothing here has a date. If one of the
 
 - [Finish contracts on classes](https://github.com/probita-ai/tsproof/issues/21): Constructors of classes that extend another, and facts that hold for every object of a class.
 - [Support async functions](https://github.com/probita-ai/tsproof/issues/22): Other code can run at every `await`.
-- [Support more string methods](https://github.com/probita-ai/tsproof/issues/39): `split`, `join`, `parseInt`, and helpers such as `capitalize` and `camelCase`.
+- [Support more string methods](https://github.com/probita-ai/tsproof/issues/39): `parseInt`, and helpers that split text into words, such as `camelCase`.
 - [Support functions that return functions and keep state](https://github.com/probita-ai/tsproof/issues/44): For example `once` and `memoize`, and callbacks that change something, as in `forEachRight`.
 - [Support values of unknown type](https://github.com/probita-ai/tsproof/issues/47): Checking and converting data from outside.
 
@@ -14,9 +14,6 @@ What tsproof can't do yet and is planned. Nothing here has a date. If one of the
 
 [The full list of functions](https://github.com/probita-ai/tsproof/issues/49) shows which are done, which are planned and which are not.
 
-- [Prove that sorting keeps the original items](https://github.com/probita-ai/tsproof/issues/23): The sort example proves order and length only.
-- [Add functions for objects used as dictionaries](https://github.com/probita-ai/tsproof/issues/42): For example `countBy`, `pick` and `mapValues`. The language support is done.
-- [Add number functions](https://github.com/probita-ai/tsproof/issues/43): `mean`, `meanBy`, and rounding to a number of decimals.
 - [Add functions that copy, compare and merge objects](https://github.com/probita-ai/tsproof/issues/48): For example `cloneDeep`, `isEqual` and `merge`, for objects of any type. `{ ...a, ...b }` and `equal(a, b)` in contracts are done.
 
 ## Trust

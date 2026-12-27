@@ -181,3 +181,25 @@ export const pad = (s: string, length: int, fill: string): string => {
   const start = padStart(s, s.length + left, fill);
   return padEnd(start, length, fill);
 };
+
+/**
+ * `text` with its first letter in upper case. The first character must be ASCII, because others can become more than one.
+ * @example capitalize("hello world")
+ */
+export const capitalize = (text: string): string => {
+  total();
+  requires(text.charAt(0) <= "\u007f");
+  ensures((r) => r === text.charAt(0).toUpperCase() + text.slice(1));
+  return text.charAt(0).toUpperCase() + text.slice(1);
+};
+
+/**
+ * `text` with its first letter in lower case. The first character must be ASCII.
+ * @example lowerFirst("Hello World")
+ */
+export const lowerFirst = (text: string): string => {
+  total();
+  requires(text.charAt(0) <= "\u007f");
+  ensures((r) => r === text.charAt(0).toLowerCase() + text.slice(1));
+  return text.charAt(0).toLowerCase() + text.slice(1);
+};

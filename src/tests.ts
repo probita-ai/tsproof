@@ -9,6 +9,7 @@ const HELPERS: Record<string, string> = {
   forall: "const forall = (lo: any, hi: any, p?: (i: number) => boolean): boolean => { if (!p) return (lo instanceof Map || lo instanceof Set ? [...lo.keys()] : Object.keys(lo)).every((k) => hi(k)); for (let i = lo; i < hi; i++) if (!p(i)) return false; return true; };",
   exists: "const exists = (lo: any, hi: any, p?: (i: number) => boolean): boolean => { if (!p) return (lo instanceof Map || lo instanceof Set ? [...lo.keys()] : Object.keys(lo)).some((k) => hi(k)); for (let i = lo; i < hi; i++) if (p(i)) return true; return false; };",
   equal: 'const equal = (a: any, b: any): boolean => a === b || (a !== a && b !== b) || (!!a && !!b && typeof a === "object" && typeof b === "object" && (a instanceof Set || a instanceof Map ? b.size === a.size && [...a.keys()].every((k: any) => b.has(k) && (a instanceof Set || equal(a.get(k), b.get(k)))) : [...new Set([...Object.keys(a), ...Object.keys(b)])].every((k) => equal(a[k], b[k]))));',
+  sameItems: 'const equal = (a: any, b: any): boolean => a === b || (a !== a && b !== b) || (!!a && !!b && typeof a === "object" && typeof b === "object" && (a instanceof Set || a instanceof Map ? b.size === a.size && [...a.keys()].every((k: any) => b.has(k) && (a instanceof Set || equal(a.get(k), b.get(k)))) : [...new Set([...Object.keys(a), ...Object.keys(b)])].every((k) => equal(a[k], b[k])))); const sameItems = (a: any, b: any): boolean => { const left = [...b]; return a.length === b.length && a.every((x: any) => { const i = left.findIndex((y: any) => equal(x, y)); if (i >= 0) left.splice(i, 1); return i >= 0; }); };',
   implies: "const implies = (p: boolean, q: boolean): boolean => !p || q;",
 };
 
@@ -39,7 +40,7 @@ export const writeTests = (report: Report, dir: string): Written => {
     const needed = [...new Set([r.name, ...good.flatMap((t) => t.imports)])].sort();
     fs.writeFileSync(file, [
       MARK, `import assert from "node:assert/strict";`, `import { test } from "node:test";`, `import { ${needed.join(", ")} } from ${JSON.stringify(from)};`, "",
-      ...helpers.map((h) => HELPERS[h]!), ...(helpers.length ? [""] : []), good.map((t) => t.code).join("\n\n"), "",
+      ...helpers.filter((h) => h !== "equal" || !helpers.includes("sameItems")).map((h) => HELPERS[h]!), ...(helpers.length ? [""] : []), good.map((t) => t.code).join("\n\n"), "",
     ].join("\n"));
     out.written.push(file);
   }

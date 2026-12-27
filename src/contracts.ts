@@ -76,6 +76,9 @@ export const index = (): int => 0;
 /** True when two values have the same contents, however deep. NaN equals NaN, and the order in a `Map` or `Set` does not count. Contracts only. */
 export const equal = <T>(_a: T, _b: T): boolean => true;
 
+/** True when two arrays hold the same items, each as often, in any order. Contracts only. */
+export const sameItems = <T>(_a: readonly T[], _b: readonly T[]): boolean => true;
+
 /** Logical implication. Contracts only. */
 export const implies = (p: boolean, q: boolean): boolean => {
   return !p || q;

@@ -1,7 +1,7 @@
 export {
   at, compact, concat, count, countTo, difference, drop, dropRight, equals, fill, first, includes, indexOf,
   indexOfMax, indexOfMin, initial, intersection, isUnique, last, lastIndexOf, max, min, nth, pull, pullAll, range,
-  rangeRight, removeAt, replaceAll, reverse, sample, startsWith, sum, sumTo, swap, tail, take, takeRight, union, unique,
+  rangeRight, removeAt, replaceAll, reverse, sample, sampleSize, shuffle, startsWith, sum, sumTo, swap, tail, take, takeRight, union, unique,
   without, xor,
 } from "./array.ts";
 export {
@@ -17,8 +17,14 @@ export {
   chunk, column, flatMap, flatten, sizeByTo, sizeTo, unzip, zip, zipWith,
 } from "./nested.ts";
 export {
-  isSorted, sortedIndex, sortedIndexOf, sortedLastIndex, sortedLastIndexOf, sortedUnique,
+  isSorted, sort, sortBy, sortByDescending, sortText, sortedIndex, sortedIndexOf, sortedLastIndex, sortedLastIndexOf, sortedUnique,
 } from "./sorted.ts";
 export {
-  after, before, pad, padEnd, padStart, removePrefix, removeSuffix, repeat, repeatTo, trimEnd, trimStart, truncate,
+  after, before, capitalize, lowerFirst, pad, padEnd, padStart, removePrefix, removeSuffix, repeat, repeatTo, trimEnd, trimStart, truncate,
 } from "./string.ts";
+export {
+  addByTo, addTo, ceilTo, floorTo, mean, meanBy, roundTo,
+} from "./number.ts";
+export {
+  assign, countBy, countNameTo, defaults, findKey, get, groupBy, has, invert, isEmpty, keyBy, keys, mapValues, omit, omitBy, pick, pickBy, values, zipObject,
+} from "./object.ts";

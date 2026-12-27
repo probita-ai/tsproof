@@ -42,6 +42,14 @@
     "./api": {
       "types": "./dist/api.d.ts",
       "default": "./dist/api.js"
+    },
+    "./std/number": {
+      "types": "./dist/std/number.d.ts",
+      "default": "./dist/std/number.js"
+    },
+    "./std/object": {
+      "types": "./dist/std/object.d.ts",
+      "default": "./dist/std/object.js"
     }
   },
   "files": [

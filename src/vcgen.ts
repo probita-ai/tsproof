@@ -74,6 +74,9 @@ export const mutations = (p: Project, fn: Fn): Mutation[] => {
   return out;
 };
 
+/** One name for the counts of each kind of array, shared so that two versions of a program can meet. */
+const bags = new Map<string, string>();
+
 /** Functions that using this name may run. A property can be read and written, so it stands for its getter and its setter. */
 const behind = (p: Project, s: ts.Symbol | undefined): Fn[] => (s ? [p.fns.get(s), p.fns.get(p.setters.get(s)!)].filter((f) => !!f) : []);
 
@@ -193,6 +196,11 @@ export class Generator {
       this.varying = out;
     }
     return this.varying.has(fn);
+  }
+
+  bagName(sort: string): string {
+    if (!bags.has(sort)) bags.set(sort, this.fresh("bag"));
+    return bags.get(sort)!;
   }
 
   sameGroup(a: Fn, b: Fn): boolean { return this.recursive.get(a)!.has(b); }

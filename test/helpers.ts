@@ -27,8 +27,8 @@ export const fn = (r: Report, name: string): FunctionReport => {
  * `bad_<kind>_…` has an unproved goal of that kind, and `no_…` is refused as outside the subset.
  * Returns a description of every function that went another way.
  */
-export const mismatches = async (source: string): Promise<string[]> => {
-  const r = await check(source);
+export const mismatches = async (source: string, timeout?: number): Promise<string[]> => {
+  const r = await check(source, timeout);
   if (r.errors.length) return r.errors.map((e) => `${e.line}: ${e.message}`);
   const out: string[] = [];
   for (const f of r.functions) {

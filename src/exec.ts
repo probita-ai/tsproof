@@ -101,6 +101,10 @@ export class Exec {
   private loopVars = new Set<ts.Symbol>();
   /** Names for the arbitrary item in `each`. They are always bound again, so they never leak out of it. */
   private positions = new Set<string>();
+  /** Whether a contract here speaks of `sameItems`. Counting items costs time, so it is only done then. */
+  private counts = false;
+  /** Whether a contract or the code here uses `join` or `split`. */
+  private joins = false;
   /** Type of the items wanted from the call about to be evaluated, for `map`. */
   private wanted?: Sort;
   /** The whole type wanted from the call about to be evaluated, for generic functions. */
@@ -124,13 +128,74 @@ export class Exec {
       if (t && ts.isPropertyAccessExpression(t)) this.tracksRecords = this.tracksMaps = true;
       if (ts.isDeleteExpression(n)) this.tracksMaps = true;
       if (ts.isCallExpression(n)) {
-        if (ts.isPropertyAccessExpression(n.expression) && (n.expression.name.text === "push" || n.expression.name.text === "pop")) this.tracksArrays = true;
+        if (ts.isPropertyAccessExpression(n.expression) && (n.expression.name.text === "push" || n.expression.name.text === "pop" || n.expression.name.text === "sort")) this.tracksArrays = true;
         if (ts.isPropertyAccessExpression(n.expression) && WRITES.has(n.expression.name.text)) this.tracksMaps = true;
         if (this.callee(n)?.modifies.length) this.tracksArrays = this.tracksRecords = this.tracksMaps = true;
       }
       ts.forEachChild(n, visit);
     };
     fn.body.forEach(visit);
+    const speaks = (n: ts.Node, own = true): void => {
+      if (contractName(this.checker, n) === "sameItems") this.counts = true;
+      if (ts.isPropertyAccessExpression(n) && (n.name.text === "join" || n.name.text === "split")) this.joins = true;
+      const f = own && n !== fn.node && ts.isCallExpression(n) ? this.callee(n) : undefined;
+      if (f && f !== fn) for (const c of [...f.requires, ...f.ensures]) speaks(c, false);
+      ts.forEachChild(n, (c) => speaks(c, own));
+    };
+    speaks(fn.node);
+  }
+
+  /** How often each value occurs in an array: a solver array from values to numbers. */
+  private bag(a: ArrayVal): string {
+    const types = leaves(a.elem), sort = `(Array ${types.map((t) => `(Array Int ${t})`).join(" ")} Int (Array ${types.join(" ")} Int))`, name = this.g.bagName(sort);
+    this.out.decls.set(name, sort);
+    return `(select ${name} ${a.cols.join(" ")} ${a.len})`;
+  }
+  /** `a.join(separator)`. */
+  private joined(a: ArrayVal, separator: string): string {
+    const sort = "(Array (Array Int String) Int String String)", name = this.g.bagName(sort);
+    this.out.decls.set(name, sort);
+    return `(select ${name} ${a.cols[0]} ${a.len} ${separator})`;
+  }
+  /** The items of `a`, and for objects also each of their fields by itself, as arrays. */
+  private columns(a: ArrayVal): ArrayVal[] {
+    const out = [a];
+    if (a.elem.k === "record") {
+      let n = 0;
+      for (const s of Object.values(a.elem.fields)) {
+        const size = leaves(s).length;
+        if (size) out.push(...this.columns({ k: "array", elem: s, cols: a.cols.slice(n, n + size), len: a.len }));
+        n += size;
+      }
+    }
+    return out;
+  }
+  /** The counts after one item more or less. */
+  private more(bag: string, item: string[], by: 1 | -1): string { return `(store ${bag} ${item.join(" ")} (+ (select ${bag} ${item.join(" ")}) ${by === 1 ? "1" : "(- 1)"}))`; }
+  /** Say how the counts of `next` follow from those of `now`, when `gone` was taken out and `item` put in. */
+  private recount(now: ArrayVal, next: ArrayVal, gone: string[] | undefined, item: string[] | undefined, st: State): void {
+    if (this.joins && now.elem.k === "string" && item && !gone) {
+      const s = this.g.fresh("s"), t = this.joined(next, s);
+      st.facts.push(`(forall ((${s} String)) (! (= ${t} (ite (= ${now.len} 0) ${item[0]} (str.++ ${this.joined(now, s)} ${s} ${item[0]}))) :pattern (${t})))`);
+    }
+    if (!this.counts) return;
+    let b = this.bag(now);
+    if (gone) b = this.more(b, gone, -1);
+    if (item) b = this.more(b, item, 1);
+    st.facts.push(`(= ${this.bag(next)} ${b})`);
+  }
+  /** A value is counted at least once exactly when it is somewhere in the array. */
+  private occurs(a: ArrayVal, st: State): void {
+    const types = leaves(a.elem), i = this.g.fresh("i"), at = this.g.fresh("where"), xs = types.map(() => this.g.fresh("x")), bag = this.g.fresh("bag"), cols = types.map(() => this.g.fresh("col"));
+    this.out.decls.set(at, `(Array ${types.join(" ")} Int)`);
+    this.out.decls.set(bag, `(Array ${types.join(" ")} Int)`);
+    cols.forEach((c, n) => this.out.decls.set(c, `(Array Int ${types[n]})`));
+    const item = cols.map((c) => `(select ${c} ${i})`), where = `(select ${at} ${xs.join(" ")})`, n = `(select ${bag} ${xs.join(" ")})`;
+    st.facts.push(
+      `(= ${bag} ${this.bag(a)})`, ...cols.map((c, k) => `(= ${c} ${a.cols[k]})`),
+      `(forall ((${i} Int)) (! (=> (and (<= 0 ${i}) (< ${i} ${a.len})) (<= 1 (select ${bag} ${item.join(" ")}))) ${item.map((t) => `:pattern (${t})`).join(" ")}))`,
+      `(forall (${xs.map((x, k) => `(${x} ${types[k]})`).join(" ")}) (! (and (<= 0 ${n}) (=> (<= 1 ${n}) (and (<= 0 ${where}) (< ${where} ${a.len}) ${cols.map((c, k) => `(= (select ${c} ${where}) ${xs[k]})`).join(" ")}))) :pattern (${n})))`,
+    );
   }
 
   callee(e: ts.CallExpression): Fn | undefined {
@@ -695,6 +760,13 @@ export class Exec {
     const triggers = (cols: string[], n: string): string => cols.map((c) => `:pattern ((select ${c} ${n}))`).join(" ");
     if (name === "map") {
       st.facts.push(`(= ${out.len} ${xs.len})`, `(forall ((${i} Int)) (! (=> ${inside} ${and(out.cols.map((c, n) => `(= (select ${c} ${i}) ${made[n]})`))}) ${triggers(out.cols, i)}))`);
+      // Where the new items, or fields of them, are taken over as they are, they occur as often as before.
+      if (this.counts) {
+        const was = made.map((t) => (t.startsWith("(select ") && t.endsWith(` ${i})`) ? t.slice(8, -i.length - 2) : i));
+        this.columns({ ...out, cols: was }).forEach((c, n) => {
+          if (c.cols.every((t) => !t.includes(i))) st.facts.push(`(= ${this.bag(this.columns(out)[n]!)} ${this.bag(c)})`);
+        });
+      }
       return this.made(out, st, m);
     }
     // filter: `from` says where each kept item came from, and `to` where each item that passes went.
@@ -1136,7 +1208,8 @@ export class Exec {
       return { k: "bool", t: `(select ${o.has} ${k})` };
     }
     if (op === K.EqualsToken || COMPOUND.has(op)) throw new Unsupported(e, "assignment is only supported as a statement");
-    return this.arith(op, this.eval(e.left, st, m), this.eval(e.right, st, m), e, st, m);
+    const [left, right] = [this.eval(e.left, st, m), this.eval(e.right, st, m)];
+    return this.arith(op, right.k === "number" ? this.lengthAsNumber(e.left, left) : left, left.k === "number" ? this.lengthAsNumber(e.right, right) : right, e, st, m);
   }
 
   /** `===`. Different types are never equal; arrays and objects would compare identity. */
@@ -1314,8 +1387,9 @@ export class Exec {
     let cols = base?.cols ?? types.map((t, i) => `((as const (Array Int ${t})) ${empty[i]})`);
     const start = base?.len ?? "0";
     vals.forEach((v, i) => {
-      const parts = this.stored(v, kind, mark, items[i]!, st, m);
+      const parts = this.stored(v, kind, mark, items[i]!, st, m), place = (n: number): string => (base ? (n ? `(+ ${start} ${n})` : start) : String(n)), before: ArrayVal = { k: "array", elem: kind, cols, len: place(i) };
       cols = cols.map((c, n) => `(store ${c} ${base ? `(+ ${start} ${i})` : i} ${parts[n]})`);
+      this.recount(before, { k: "array", elem: kind, cols, len: place(i + 1) }, undefined, parts, st);
     });
     return this.made({ k: "array", elem: kind, cols, len: base ? (size ? `(+ ${start} ${size})` : start) : String(size) }, st, m);
   }
@@ -1334,7 +1408,18 @@ export class Exec {
     const isMethod = callee && callee.params[0]?.symbol === THIS;
     if (this.isGlobal(e.expression, "String") && e.arguments.length === 1) return this.asText(this.eval(e.arguments[0]!, st, m), e, st, m);
     if (access && !callee && this.isGlobal(access.expression, "Object")) {
-      const [x, y] = e.arguments, name = access.name.text, o = x && this.as(this.eval(x, st, m), (v) => v.k === "map" && !!v.dict, x, st, m);
+      const [x, y] = e.arguments, name = access.name.text;
+      if (name === "is" && x && y) {
+        // A whole number written out counts as a number here, and -0 differs from 0.
+        const [a, b] = [x, y].map((n): Val => {
+          const v = this.eval(n, st, m), s = strip(n);
+          if (v.k !== "int" || v.lit === undefined) return v;
+          return { k: "number", t: smtDouble(ts.isPrefixUnaryExpression(s) && s.operator === K.MinusToken && v.lit === 0 ? -0 : (v.lit as number)) };
+        }) as [Val, Val];
+        if (a.k !== "number" || b.k !== "number") throw new Unsupported(e, "Object.is compares two values of type number here; use === for others");
+        return { k: "bool", t: `(= ${a.t} ${b.t})` };
+      }
+      const o = x && this.as(this.eval(x, st, m), (v) => v.k === "map" && !!v.dict, x, st, m);
       if (o?.k !== "map" || !o.dict) throw new Unsupported(e, `Object.${name} works on dictionaries here, such as Record<string, int>`);
       if (name === "hasOwn" && y) return { k: "bool", t: `(select ${o.has} ${this.str(y, st, m)})` };
       if (name !== "keys" && name !== "values") throw new Unsupported(e, `Object.${name} is not supported${name === "entries" ? " outside for...of" : ""}`);
@@ -1681,6 +1766,19 @@ export class Exec {
       if (!use) throw new Unsupported(e, `${showSort(x)} and ${showSort(y)} are different types, so equal(...) cannot compare them`);
       return { k: "bool", t: this.identical(this.coerce(use[0], use[1], e, st, m), use[2]) };
     }
+    if (name === "sameItems") {
+      const [a, b] = e.arguments.map((x) => this.as(this.eval(x, st, m), (v) => v.k === "array", x, st, m)) as [ArrayVal, ArrayVal];
+      if (a.k !== "array" || b.k !== "array" || leaves(a.elem).join() !== leaves(b.elem).join() || shapeOf(a.elem) !== shapeOf(b.elem)) throw new Unsupported(e, "sameItems(...) takes two arrays of the same type");
+      // Counting needs one form for each value. Optional values and arrays keep more than can be seen, so two equal ones may differ in it.
+      const plain = (s: Sort): boolean => isScalar(s) || s.k === "null" || s.k === "undefined" || (s.k === "opaque" && (!s.as || plain(s.as))) || (s.k === "record" && Object.values(s.fields).every(plain)) || (s.k === "union" && !s.alts.some((x) => leaves(x).length));
+      if (!plain(a.elem)) throw new Unsupported(e, `sameItems(...) cannot count items of type ${showSort(a.elem)}, only simple values and objects whose fields all have one type`);
+      if (m.quant || m.specBody) throw new Unsupported(e, "sameItems is not supported inside forall, exists or a spec function");
+      this.occurs(a, st);
+      this.occurs(b, st);
+      const i = this.g.fresh("i");
+      st.facts.push(`(=> (and (= ${a.len} ${b.len}) (forall ((${i} Int)) (=> (and (<= 0 ${i}) (< ${i} ${a.len})) ${and(a.cols.map((c, n) => `(= (select ${c} ${i}) (select ${b.cols[n]} ${i}))`))}))) (= ${this.bag(a)} ${this.bag(b)}))`);
+      return { k: "bool", t: `(and (= ${a.len} ${b.len}) (= ${this.bag(a)} ${this.bag(b)}))` };
+    }
     if (name === "implies") {
       const a = this.bool(e.arguments[0]!, st, m);
       const b = this.under(a, st, (s) => this.bool(e.arguments[1]!, s, m));
@@ -1952,6 +2050,12 @@ export class Exec {
       if (v.k === "int") return v;
       if (v.k === "number") return { k: "number", t: `(fp.roundToIntegral ${{ floor: "RTN", ceil: "RTP", trunc: "RTZ" }[name]} ${v.t})` };
     }
+    if (isMath && name === "round") {
+      if (v.k === "int") return v;
+      // Halves go up, also below zero. The fraction is exact, and Math.ceil keeps the sign of a zero.
+      const [down, up] = ["RTN", "RTP"].map((r) => `(fp.roundToIntegral ${r} x)`);
+      if (v.k === "number") return { k: "number", t: `(let ((x ${v.t})) (ite (fp.geq (fp.sub RNE x ${down}) ${smtDouble(0.5)}) ${up} ${down}))` };
+    }
     if (!isMath && (v.k === "number" || v.k === "int")) {
       const isNum = v.k === "number";
       if (name === "isNaN") return { k: "bool", t: isNum ? `(fp.isNaN ${v.t})` : "false" };
@@ -1960,6 +2064,14 @@ export class Exec {
       if (name === "isInteger") return { k: "bool", t: isNum ? `(and ${finite} (fp.eq ${v.t} (fp.roundToIntegral RTZ ${v.t})))` : "true" };
     }
     return no();
+  }
+
+  /** A length may be used among numbers. Another int may not: it can be -0, which is 0 as an int but not as a number. */
+  private lengthAsNumber(e0: ts.Expression, v: Val): Val {
+    const e = strip(e0);
+    if (v.k !== "int" || !ts.isPropertyAccessExpression(e) || ts.isOptionalChain(e) || e.name.text !== "length") return v;
+    const type = this.checker.getNonNullableType(this.checker.getTypeAtLocation(e.expression));
+    return this.checker.isArrayType(type) || type.flags & ts.TypeFlags.StringLike ? { k: "number", t: `((_ to_fp 11 53) RNE (to_real ${v.t}))` } : v;
   }
 
   /** Any value that fits. Each use gives another one. */
@@ -2039,6 +2151,14 @@ export class Exec {
       st.facts.push(`(forall ((${i} Int)) (! (=> (and (<= 0 ${i}) (< ${i} ${copy.len})) ${and(copy.cols.map((c, n) => `(= (select ${c} ${i}) (select ${o.cols[n]} (+ ${from} ${i})))`))}) ${copy.cols.map((c) => `:pattern ((select ${c} ${i}))`).join(" ")}))`);
       return this.made(copy, st, m);
     }
+    if (name === "join" && args.length <= 1) {
+      if (o.elem.k !== "string") throw new Unsupported(e, "join works on arrays of strings here");
+      if (m.quant || m.specBody) throw new Unsupported(e, "join is not supported inside forall, exists or a spec function");
+      const separator = args[0] ? this.str(args[0], st, m) : '","', t = this.joined(o, separator);
+      st.facts.push(`(=> (= ${o.len} 0) (= ${t} ""))`, `(=> (= ${o.len} 1) (= ${t} (select ${o.cols[0]} 0)))`);
+      return { k: "string", t };
+    }
+    if (name === "sort") return this.sort(e, target, o, st, m, alone);
     if (name === "push" || name === "pop") {
       if (m.contract || !alone) throw new Unsupported(e, `${name} changes the array, so use it in a statement of its own`);
       if (target.k !== "ref") throw new Unsupported(e, "this array was not made here and is not listed in modifies(...), so it cannot be changed");
@@ -2048,22 +2168,100 @@ export class Exec {
         const mark = this.g.nextId, v = this.stored(this.evalAs(args[0]!, o.elem, st, m), o.elem, mark, args[0]!, st, m);
         const now = this.view(target, st.heap) as ArrayVal;
         this.prove("length", `array length stays valid: ${e.getText()}`, e, `(< ${now.len} ${MAX_LENGTH})`, st);
-        st.heap.set(target.id, { ...now, cols: now.cols.map((c, i) => `(store ${c} ${now.len} ${v[i]})`), len: `(+ ${now.len} 1)` });
+        const next: ArrayVal = { ...now, cols: now.cols.map((c, i) => `(store ${c} ${now.len} ${v[i]})`), len: `(+ ${now.len} 1)` };
+        st.heap.set(target.id, next);
+        this.recount(now, next, undefined, v, st);
         return { k: "int", t: `(+ ${now.len} 1)` };
       }
       if (name === "pop" && args.length === 0) {
         const some = `(> ${o.len} 0)`;
-        st.heap.set(target.id, { ...o, len: `(ite ${some} (- ${o.len} 1) 0)` });
+        const next: ArrayVal = { ...o, len: `(ite ${some} (- ${o.len} 1) 0)` };
+        st.heap.set(target.id, next);
+        if (this.counts) st.facts.push(`(=> ${some} (= ${this.bag(next)} ${this.more(this.bag(o), o.cols.map((c) => `(select ${c} (- ${o.len} 1))`), -1)}))`);
         return this.maybe(some, itemAt(o, `(- ${o.len} 1)`), e, st, m);
       }
     }
     return no();
   }
+  /**
+   * `xs.sort((a, b) => key(a) - key(b))`, or `key(b) - key(a)` to go down. JavaScript promises a stable result if the
+   * function orders the items consistently, which any int key does.
+   */
+  private sort(e: ts.CallExpression, target: Val, xs: ArrayVal, st: State, m: Mode, alone: boolean): Val {
+    if (m.contract || (!alone && target.k === "ref" && [...st.env.values()].some((v) => this.refsIn(v, st.heap).has(target.id)))) throw new Unsupported(e, "sort changes the array, so use it in a statement of its own");
+    if (target.k !== "ref") throw new Unsupported(e, "this array was not made here and is not listed in modifies(...), so it cannot be sorted; sort a copy, as in xs.slice().sort(…)");
+    const how = (): never => { throw new Unsupported(e.arguments[0] ?? e, "write the order as a difference of two int keys, as in xs.sort((a, b) => a.age - b.age)"); };
+    const maybe = (s: Sort): boolean => s.k === "undefined" || s.k === "void" || s.k === "opaque" || (s.k === "union" && s.alts.some(maybe));
+    if (maybe(xs.elem)) throw new Unsupported(e, "undefined goes last without asking the function, so items that may be undefined cannot be sorted here; sort objects that hold them, or use sortBy from tsproof/std");
+    const text = !e.arguments.length && xs.elem.k === "string";
+    if (!e.arguments.length && !text) throw new Unsupported(e, "without a function, sort compares items as text, so 10 comes before 9; write xs.sort((a, b) => a - b)");
+    if (e.arguments.length > 1) return how();
+    if (text) return this.sorted(e, target, xs, true, (item) => (item as { t: string }).t, "str.<=", st);
+    const f = this.callback(e.arguments[0], 2, e), body = strip(f.body);
+    if (f.invariants.length || f.params.length !== 2 || !ts.isBinaryExpression(body) || body.operatorToken.kind !== K.MinusToken) return how();
+    const [a, b] = f.params as [ts.Symbol, ts.Symbol];
+    const uses = (n: ts.Node, s: ts.Symbol): boolean => (ts.isIdentifier(n) && resolveSymbol(this.checker, n) === s) || !!ts.forEachChild(n, (c) => uses(c, s) || undefined);
+    // The same key on both sides: the two only differ in which item they read.
+    const same = (n: ts.Node, own: ts.Symbol): string => (ts.isIdentifier(n) && resolveSymbol(this.checker, n) === own ? "#" : n.getChildCount() ? n.getChildren().map((c) => same(c, own)).join(" ") : n.getText());
+    const up = uses(body.left, a), [left, right] = up ? [a, b] : [b, a];
+    if (uses(body.left, right) || uses(body.right, left) || same(strip(body.left), left) !== same(strip(body.right), right)) return how();
+    return this.sorted(e, target, xs, up, (item, s, i) => {
+      const known = new Set(this.out.decls.keys());
+      s.facts.push(`(and (<= 0 ${i}) (< ${i} ${xs.len}))`, ...this.known(item));
+      s.env.set(left, item);
+      const k = this.as(this.eval(body.left, s, CODE), () => true, body.left, s, CODE);
+      if (k.k !== "int") return how();
+      if ([...this.out.decls.keys()].some((d) => !known.has(d) && !this.positions.has(d))) throw new Unsupported(body, "this key is too complex; work it out first and keep it in the items");
+      return k.t;
+    }, "<=", st);
+  }
+
+  /** Puts the items of `target` in the order of their keys, and says where each one came from and went. */
+  private sorted(e: ts.CallExpression, target: Val & { k: "ref" }, xs: ArrayVal, up: boolean, key: (item: Val, st: State, i: string) => string, most: string, st: State): Val {
+    const at = (v: ArrayVal, name: string): { i: string; key: string } => {
+      const i = this.g.fresh(name);
+      this.positions.add(i);
+      this.out.decls.set(i, "Int");
+      return { i, key: key(itemAt(v, i), fork(st), i) };
+    };
+    at(xs, "at"); // Checks the key for every item there is.
+    const goals = this.out.obligations.length, id = target.id;
+    const out = this.freshVal({ k: "array", elem: xs.elem }, "sorted", st) as ArrayVal, p = at(out, "p"), q = at(out, "q");
+    this.out.obligations.length = goals;
+    const [from, to, i] = ["from", "to", "i"].map((n) => this.g.fresh(n)) as [string, string, string], source = xs.cols.map(() => this.g.fresh("source")), types = leaves(xs.elem);
+    this.out.decls.set(from, "(Array Int Int)");
+    this.out.decls.set(to, "(Array Int Int)");
+    source.forEach((c, n) => this.out.decls.set(c, `(Array Int ${types[n]})`));
+    const inside = (t: string): string => `(<= 0 ${t}) (< ${t} ${xs.len})`, was = `(select ${from} ${i})`, went = `(select ${to} ${i})`, item = (c: string, n: string): string => `(select ${c} ${n})`;
+    const pair = out.cols.map((c) => `:pattern (${item(c, p.i)} ${item(c, q.i)})`).join(" ");
+    st.facts.push(
+      `(= ${out.len} ${xs.len})`, ...source.map((c, n) => `(= ${c} ${xs.cols[n]})`),
+      `(forall ((${i} Int)) (! (=> (and ${inside(i)}) (and ${inside(was)} (= (select ${to} ${was}) ${i}) ${out.cols.map((c, n) => `(= ${item(c, i)} ${item(source[n]!, was)})`).join(" ")})) ${out.cols.map((c) => `:pattern (${item(c, i)})`).join(" ")} :pattern (${was})))`,
+      `(forall ((${i} Int)) (! (=> (and ${inside(i)}) (and ${inside(went)} (= (select ${from} ${went}) ${i}))) ${source.map((c) => `:pattern (${item(c, i)})`).join(" ")} :pattern (${went})))`,
+      `(forall ((${p.i} Int) (${q.i} Int)) (! (=> (and (<= 0 ${p.i}) (< ${p.i} ${q.i}) (< ${q.i} ${xs.len})) (and (${most} ${up ? `${p.key} ${q.key}` : `${q.key} ${p.key}`}) (=> (= ${p.key} ${q.key}) (< (select ${from} ${p.i}) (select ${from} ${q.i}))))) ${pair}))`,
+    );
+    if (this.counts) this.columns(out).forEach((c, n) => st.facts.push(`(= ${this.bag(c)} ${this.bag(this.columns(xs)[n]!)})`));
+    st.heap.set(id, out);
+    this.touch(id, "items");
+    return target;
+  }
+
   /** String methods that the solver has no exact match for. */
   private text(e: ts.CallExpression, name: string, s: string, st: State, m: Mode): Val | undefined {
     const args = e.arguments;
     const plain = (why: string): void => { if (m.quant || m.specBody) throw new Unsupported(e, `${name} is not supported inside forall, exists or a spec function${why}`); };
     const need = (message: string, goal: string): void => { if (!m.contract) this.prove("argument", `${message}: ${e.getText()}`, e, goal, st); };
+    if (name === "split" && args.length === 1) {
+      if (m.contract) throw new Unsupported(e, "split is not supported in contracts; say what joining the parts gives, as in r.join(separator) === text");
+      const separator = this.str(args[0]!, st, m), out = this.freshVal({ k: "array", elem: { k: "string" } }, "parts", st) as ArrayVal, i = this.g.fresh("i"), part = `(select ${out.cols[0]} ${i})`;
+      need("the separator is not empty", `(not (= ${separator} ""))`);
+      st.facts.push(
+        // No engine has strings of more than 2^31 characters, so the parts always leave room for more items.
+        `(<= 1 ${out.len} (+ (str.len ${s}) 1))`, `(<= ${out.len} 2147483648)`, `(= ${this.joined(out, separator)} ${s})`, `(= (= ${out.len} 1) (not (str.contains ${s} ${separator})))`, `(=> (= ${out.len} 1) (= (select ${out.cols[0]} 0) ${s}))`,
+        `(forall ((${i} Int)) (! (=> (and (<= 0 ${i}) (< ${i} ${out.len})) (and (not (str.contains ${part} ${separator})) (<= (str.len ${part}) (str.len ${s})))) :pattern (${part})))`,
+      );
+      return this.made(out, st, m);
+    }
     if (name === "lastIndexOf" && args.length === 1) {
       plain("");
       const p = this.str(args[0]!, st, m), t = `(js_lastindex ${s} ${p})`;
@@ -2352,7 +2550,9 @@ export class Exec {
       const i = this.int(t.argumentExpression, st, CODE);
       this.prove("bounds", `index in range: ${t.getText()}`, t, `(and (<= 0 ${i}) (< ${i} ${now.len}))`, st);
       const x = this.stored(v, now.elem, mark, from ?? t, st, CODE);
-      st.heap.set(a.id, { ...now, cols: now.cols.map((c, n) => `(store ${c} ${i} ${x[n]})`) });
+      const next: ArrayVal = { ...now, cols: now.cols.map((c, n) => `(store ${c} ${i} ${x[n]})`) };
+      st.heap.set(a.id, next);
+      this.recount(now, next, now.cols.map((c) => `(select ${c} ${i})`), x, st);
       this.touch(a.id, "items");
       return;
     }

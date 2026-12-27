@@ -114,6 +114,81 @@ Requires:
 Proved about the result `r`:
 - `lo <= r && r <= hi`
 
+## Numbers with a fraction
+
+`import { … } from "tsproof/std/number"`
+
+### `mean(xs: readonly number[]): number`
+
+The average of `xs`. Each addition and the division are rounded, and one NaN makes it NaN.
+
+```ts
+mean([4, 2, 8, 6]); // 5
+```
+
+Requires:
+- `xs.length > 0`
+
+Proved about the result `r`:
+- `Object.is(r, addTo(xs, xs.length) / xs.length)`
+
+### `meanBy(xs: readonly T[], value: (x: T) => number): number`
+
+The average of what `value` gives for each item.
+
+```ts
+meanBy(["a", "bbb"], (x) => x.length); // 2
+```
+
+Requires:
+- `xs.length > 0`
+
+Proved about the result `r`:
+- `Object.is(r, addByTo(xs, value, xs.length) / xs.length)`
+
+### `roundTo(x: number, parts: number): number`
+
+`x` rounded to the nearest multiple of `1 / parts`, so 100 gives two decimals. Halves go up.
+It works on the number that is stored: 1.005 is stored as slightly less, so it gives 1 and not 1.01.
+
+```ts
+roundTo(3.14159, 100); // 3.14
+```
+
+Requires:
+- `parts >= 1`
+
+Proved about the result `r`:
+- `Object.is(r, Math.round(x * parts) / parts)`
+
+### `floorTo(x: number, parts: number): number`
+
+`x` rounded down to a multiple of `1 / parts`, so 100 gives two decimals.
+
+```ts
+floorTo(3.14159, 100); // 3.14
+```
+
+Requires:
+- `parts >= 1`
+
+Proved about the result `r`:
+- `Object.is(r, Math.floor(x * parts) / parts)`
+
+### `ceilTo(x: number, parts: number): number`
+
+`x` rounded up to a multiple of `1 / parts`, so 100 gives two decimals.
+
+```ts
+ceilTo(3.14159, 100); // 3.15
+```
+
+Requires:
+- `parts >= 1`
+
+Proved about the result `r`:
+- `Object.is(r, Math.ceil(x * parts) / parts)`
+
 ## Arrays
 
 `import { … } from "tsproof/std/array"`
@@ -676,6 +751,32 @@ Requires:
 Proved about the result `r`:
 - `exists(0, xs.length, (i) => r === xs[i])`
 
+### `shuffle(xs: readonly T[]): T[]`
+
+A new array with the items of `xs` in random order.
+
+```ts
+shuffle([7, 7, 7]); // [7,7,7]
+```
+
+Proved about the result `r`:
+- `sameItems(r, xs)`
+
+### `sampleSize(xs: readonly T[], n: int): T[]`
+
+`n` items of `xs` picked at random, no position twice, or all of them if there are fewer.
+
+```ts
+sampleSize([7, 7, 7], 2); // [7,7]
+```
+
+Requires:
+- `n >= 0`
+
+Proved about the result `r`:
+- `r.length === (n < xs.length ? n : xs.length)`
+- `forall(0, r.length, (i) => exists(0, xs.length, (j) => r[i] === xs[j]))`
+
 ## Sorted arrays
 
 `import { … } from "tsproof/std/sorted"`
@@ -770,6 +871,53 @@ Proved about the result `r`:
 - `forall(0, r.length, (j) => forall(0, j, (i) => r[i] < r[j]))`
 - `forall(0, r.length, (i) => exists(0, xs.length, (k) => xs[k] === r[i]))`
 - `forall(0, xs.length, (k) => exists(0, r.length, (i) => r[i] === xs[k]))`
+
+### `sort(xs: readonly int[]): int[]`
+
+A new array with the items of `xs` from low to high.
+
+```ts
+sort([10, 9, 1]); // [1,9,10]
+```
+
+Proved about the result `r`:
+- `sameItems(r, xs)`
+- `forall(0, r.length, (j) => forall(0, j, (i) => r[i] <= r[j]))`
+
+### `sortText(xs: readonly string[]): string[]`
+
+A new array with the texts in `xs` in the order of their UTF-16 codes, so capital letters come first.
+
+```ts
+sortText(["b", "a", "B"]); // ["B","a","b"]
+```
+
+Proved about the result `r`:
+- `sameItems(r, xs) && forall(0, r.length, (j) => forall(0, j, (i) => r[i] <= r[j]))`
+
+### `sortBy(xs: readonly T[], value: (x: T) => int): T[]`
+
+A new array with the items of `xs` from the lowest `value` to the highest. Items with equal values keep their order.
+
+```ts
+sortBy(["ccc", "a", "bb"], (x) => x.length); // ["a","bb","ccc"]
+```
+
+Proved about the result `r`:
+- `sameItems(r, xs)`
+- `forall(0, r.length, (j) => forall(0, j, (i) => value(r[i]) <= value(r[j])))`
+
+### `sortByDescending(xs: readonly T[], value: (x: T) => int): T[]`
+
+Like `sortBy`, from the highest `value` to the lowest.
+
+```ts
+sortByDescending(["ccc", "a", "bb"], (x) => x.length); // ["ccc","bb","a"]
+```
+
+Proved about the result `r`:
+- `sameItems(r, xs)`
+- `forall(0, r.length, (j) => forall(0, j, (i) => value(r[i]) >= value(r[j])))`
 
 ## Functions that take a function
 
@@ -1469,9 +1617,300 @@ Proved about the result `r`:
 - `r.length === Math.max(s.length, length)`
 - `r === (length <= s.length ? s : repeatTo(fill, Math.floor((length - s.length) / 2)) + s + repeatTo(fill, length - s.length - Math.floor((length - s.length) / 2)))`
 
+### `capitalize(text: string): string`
+
+`text` with its first letter in upper case. The first character must be ASCII, because others can become more than one.
+
+```ts
+capitalize("hello world"); // "Hello world"
+```
+
+Requires:
+- `text.charAt(0) <= "\u007f"`
+
+Proved about the result `r`:
+- `r === text.charAt(0).toUpperCase() + text.slice(1)`
+
+### `lowerFirst(text: string): string`
+
+`text` with its first letter in lower case. The first character must be ASCII.
+
+```ts
+lowerFirst("Hello World"); // "hello World"
+```
+
+Requires:
+- `text.charAt(0) <= "\u007f"`
+
+Proved about the result `r`:
+- `r === text.charAt(0).toLowerCase() + text.slice(1)`
+
+## Objects used as dictionaries
+
+`import { … } from "tsproof/std/object"`
+
+### `has(object: Readonly<Record<string, V>>, key: string): boolean`
+
+Whether `key` was put in `object`. Names such as "toString", which every object has, do not count.
+
+```ts
+has({ a: 1 }, "toString"); // false
+```
+
+Proved about the result `r`:
+- `r === (key in object)`
+
+### `get(object: Readonly<Record<string, V>>, key: string, other: V): V`
+
+The value under `key`, or `other` if it is not there.
+
+```ts
+get({ a: 1 }, "b", 0); // 0
+```
+
+Proved about the result `r`:
+- `r === (key in object ? object[key] : other)`
+
+### `keys(object: Readonly<Record<string, V>>): string[]`
+
+The keys of `object`, each once.
+
+```ts
+keys({ a: 1, b: 2 }); // ["a","b"]
+```
+
+Proved about the result `r`:
+- `forall(0, r.length, (i) => r[i] in object)`
+- `forall(object, (k) => exists(0, r.length, (i) => r[i] === k))`
+- `forall(0, r.length, (j) => forall(0, j, (i) => r[i] !== r[j]))`
+
+### `values(object: Readonly<Record<string, V>>): V[]`
+
+The values of `object`.
+
+```ts
+values({ a: 1, b: 2 }); // [1,2]
+```
+
+Proved about the result `r`:
+- `forall(0, r.length, (i) => exists(object, (k) => object[k] === r[i]))`
+- `forall(object, (k) => exists(0, r.length, (i) => r[i] === object[k]))`
+
+### `isEmpty(object: Readonly<Record<string, V>>): boolean`
+
+Whether `object` has no keys.
+
+```ts
+isEmpty({}); // true
+```
+
+Proved about the result `r`:
+- `r === forall(object, (_k) => false)`
+
+### `assign(a: Readonly<Record<string, V>>, b: Readonly<Record<string, V>>): Record<string, V>`
+
+Everything in `a` and `b`. Where both have a key, `b` wins.
+
+```ts
+assign({ a: 1, b: 1 }, { b: 2 }); // {"a":1,"b":2}
+```
+
+Requires:
+- `!("__proto__" in b)`
+
+Proved about the result `r`:
+- `forall(r, (k) => k in a || k in b)`
+- `forall(b, (k) => k in r && r[k] === b[k])`
+- `forall(a, (k) => k in r && (k in b || r[k] === a[k]))`
+
+### `defaults(object: Readonly<Record<string, V>>, other: Readonly<Record<string, V>>): Record<string, V>`
+
+`object` with what is missing filled in from `other`.
+
+```ts
+defaults({ a: 1 }, { a: 5, b: 5 }); // {"a":1,"b":5}
+```
+
+Requires:
+- `!("__proto__" in object)`
+
+Proved about the result `r`:
+- `forall(r, (k) => k in object || k in other)`
+- `forall(object, (k) => k in r && r[k] === object[k])`
+- `forall(other, (k) => k in r && (k in object || r[k] === other[k]))`
+
+### `pick(object: Readonly<Record<string, V>>, names: readonly string[]): Record<string, V>`
+
+The entries of `object` whose key is in `names`.
+
+```ts
+pick({ a: 1, b: 2, c: 3 }, ["a", "c"]); // {"a":1,"c":3}
+```
+
+Requires:
+- `forall(0, names.length, (i) => names[i] !== "__proto__")`
+
+Proved about the result `r`:
+- `forall(r, (k) => k in object && r[k] === object[k] && exists(0, names.length, (i) => names[i] === k))`
+- `forall(0, names.length, (i) => implies(names[i] in object, names[i] in r))`
+
+### `omit(object: Readonly<Record<string, V>>, names: readonly string[]): Record<string, V>`
+
+The entries of `object` whose key is not in `names`.
+
+```ts
+omit({ a: 1, b: 2, c: 3 }, ["a", "c"]); // {"b":2}
+```
+
+Proved about the result `r`:
+- `forall(r, (k) => k in object && r[k] === object[k]) && forall(0, names.length, (i) => !(names[i] in r))`
+- `forall(object, (k) => k in r || exists(0, names.length, (i) => names[i] === k))`
+
+### `pickBy(object: Readonly<Record<string, V>>, test: (value: V) => boolean): Record<string, V>`
+
+The entries of `object` whose value passes `test`.
+
+```ts
+pickBy({ a: 1, b: 5 }, (v) => v > 2); // {"b":5}
+```
+
+Requires:
+- `!("__proto__" in object)`
+
+Proved about the result `r`:
+- `forall(r, (k) => k in object && r[k] === object[k] && test(object[k]))`
+- `forall(object, (k) => implies(test(object[k]), k in r))`
+
+### `omitBy(object: Readonly<Record<string, V>>, test: (value: V) => boolean): Record<string, V>`
+
+The entries of `object` whose value does not pass `test`.
+
+```ts
+omitBy({ a: 1, b: 5 }, (v) => v > 2); // {"a":1}
+```
+
+Requires:
+- `!("__proto__" in object)`
+
+Proved about the result `r`:
+- `forall(r, (k) => k in object && r[k] === object[k] && !test(object[k]))`
+- `forall(object, (k) => test(object[k]) || k in r)`
+
+### `mapValues(object: Readonly<Record<string, V>>, change: (value: V) => R): Record<string, R>`
+
+A new object with the same keys, where each value went through `change`.
+
+```ts
+mapValues({ a: 1, b: 2 }, (v) => v * 10); // {"a":10,"b":20}
+```
+
+Requires:
+- `!("__proto__" in object)`
+
+Proved about the result `r`:
+- `forall(r, (k) => k in object && r[k] === change(object[k])) && forall(object, (k) => k in r)`
+
+### `invert(object: Readonly<Record<string, string>>): Record<string, string>`
+
+Keys become values and values become keys. If two keys have the same value, one of them is kept.
+
+```ts
+invert({ a: "x", b: "y" }); // {"x":"a","y":"b"}
+```
+
+Requires:
+- `forall(object, (k) => object[k] !== "__proto__")`
+
+Proved about the result `r`:
+- `forall(r, (k) => r[k] in object && object[r[k]] === k) && forall(object, (k) => object[k] in r)`
+
+### `findKey(object: Readonly<Record<string, V>>, test: (value: V) => boolean): string | undefined`
+
+A key whose value passes `test`, or undefined.
+
+```ts
+findKey({ a: 1, b: 5 }, (v) => v > 2); // "b"
+```
+
+Proved about the result `r`:
+- `(r === undefined ? forall(object, (k) => !test(object[k])) : r in object && test(object[r]))`
+
+### `zipObject(names: readonly string[], values: readonly V[]): Record<string, V>`
+
+An object with `names` as keys and the values at the same positions. For a name that comes twice, the last one counts.
+
+```ts
+zipObject(["a", "b"], [1, 2]); // {"a":1,"b":2}
+```
+
+Requires:
+- `names.length <= values.length && forall(0, names.length, (i) => names[i] !== "__proto__")`
+
+Proved about the result `r`:
+- `forall(0, names.length, (i) => names[i] in r)`
+- `forall(r, (k) => exists(0, names.length, (i) => names[i] === k && r[k] === values[i]))`
+
+### `countBy(xs: readonly T[], name: (x: T) => string): Record<string, int>`
+
+How many items have each name.
+
+```ts
+countBy(["one", "two", "three"], (x) => String(x.length)); // {"3":2,"5":1}
+```
+
+Requires:
+- `forall(0, xs.length, (i) => name(xs[i]) !== "__proto__")`
+
+Proved about the result `r`:
+- `forall(0, xs.length, (i) => name(xs[i]) in r && r[name(xs[i])] === countNameTo(xs, name, name(xs[i]), xs.length))`
+- `forall(r, (k) => r[k] > 0 && exists(0, xs.length, (i) => name(xs[i]) === k))`
+
+### `keyBy(xs: readonly T[], name: (x: T) => string): Record<string, T>`
+
+The items under their names. If two have the same name, the last one is kept.
+
+```ts
+keyBy(["a", "bb", "cc"], (x) => String(x.length)); // {"1":"a","2":"cc"}
+```
+
+Requires:
+- `forall(0, xs.length, (i) => name(xs[i]) !== "__proto__")`
+
+Proved about the result `r`:
+- `forall(0, xs.length, (i) => name(xs[i]) in r)`
+- `forall(r, (k) => name(r[k]) === k && exists(0, xs.length, (i) => xs[i] === r[k]))`
+
+### `groupBy(xs: readonly T[], name: (x: T) => string): Record<string, T[]>`
+
+The items in groups, each under the name that its items have.
+
+```ts
+groupBy(["one", "two", "three"], (x) => String(x.length)); // {"3":["one","two"],"5":["three"]}
+```
+
+Requires:
+- `forall(0, xs.length, (i) => name(xs[i]) !== "__proto__")`
+
+Proved about the result `r`:
+- `forall(0, xs.length, (i) => name(xs[i]) in r)`
+- `forall(r, (k) => forall(0, r[k].length, (j) => name(r[k]![j]) === k))`
+- `forall(0, xs.length, (i) => exists(0, r[name(xs[i])].length, (j) => r[name(xs[i])]![j] === xs[i]))`
+
 ## For contracts only
 
 These define what totals and counts mean. Calling them in running code throws an error.
+
+### `addTo(xs: readonly number[], n: int): number`
+
+Sum of the first `n` items, added from left to right and rounded after each step as `+` does.
+
+Defined as `n <= 0 ? 0 : addTo(xs, n - 1) + xs[n - 1]`.
+
+### `addByTo(xs: readonly T[], value: (x: T) => number, n: int): number`
+
+Like `addTo`, for what `value` gives for each item.
+
+Defined as `n <= 0 ? 0 : addByTo(xs, value, n - 1) + value(xs[n - 1])`.
 
 ### `sumTo(xs: readonly int[], n: int): int`
 
@@ -1514,3 +1953,9 @@ Defined as `n <= 0 ? 0 : sizeByTo(xs, make, n - 1) + make(xs[n - 1]).length`.
 `s` written `n` times in a row.
 
 Defined as `n <= 0 ? "" : repeatTo(s, n - 1) + s`.
+
+### `countNameTo(xs: readonly T[], name: (x: T) => string, key: string, n: int): int`
+
+How many of the first `n` items have the name `key`.
+
+Defined as `n <= 0 ? 0 : countNameTo(xs, name, key, n - 1) + (name(xs[n - 1]) === key ? 1 : 0)`.

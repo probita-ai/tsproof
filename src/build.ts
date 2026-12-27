@@ -51,7 +51,7 @@ export const emit = (outDir: string, report: Report, guard = false): string[] =>
       if (cuts.some((c) => n.getStart() >= c.from && n.end <= c.to)) return;
       const kept = guard && cuts.some((c) => c.text === "if (!(" && c.from === n.getStart());
       const helper = contractName(project.checker, n);
-      if (guard && helper && ["forall", "exists", "implies", "equal"].includes(helper)) {
+      if (guard && helper && ["forall", "exists", "implies", "equal", "sameItems"].includes(helper)) {
         cuts.push({ from: n.getStart(), to: (n as ts.CallExpression).expression.end, text: `$tsproof.${helper}` });
         guarded = true;
         (n as ts.CallExpression).arguments.forEach(visit);
@@ -80,7 +80,7 @@ export const emit = (outDir: string, report: Report, guard = false): string[] =>
 };
 
 /** Run-time versions of the quantifiers, on one line so that line numbers stay put. */
-const HELPERS = "const $tsproof: any = { equal: (a: any, b: any): boolean => a === b || (a !== a && b !== b) || (!!a && !!b && typeof a === \"object\" && typeof b === \"object\" && (a instanceof Set || a instanceof Map ? b.size === a.size && [...a.keys()].every((k: any) => b.has(k) && (a instanceof Set || $tsproof.equal(a.get(k), b.get(k)))) : [...new Set([...Object.keys(a), ...Object.keys(b)])].every((k) => $tsproof.equal(a[k], b[k])))), forall: (lo: any, hi: any, p?: any) => { if (!p) return (lo instanceof Map || lo instanceof Set ? [...lo.keys()] : Object.keys(lo)).every((k: any) => hi(k)); for (let i = lo; i < hi; i++) if (!p(i)) return false; return true; }, exists: (lo: any, hi: any, p?: any) => { if (!p) return (lo instanceof Map || lo instanceof Set ? [...lo.keys()] : Object.keys(lo)).some((k: any) => hi(k)); for (let i = lo; i < hi; i++) if (p(i)) return true; return false; }, implies: (p: any, q: any) => !p || q }; ";
+const HELPERS = "const $tsproof: any = { equal: (a: any, b: any): boolean => a === b || (a !== a && b !== b) || (!!a && !!b && typeof a === \"object\" && typeof b === \"object\" && (a instanceof Set || a instanceof Map ? b.size === a.size && [...a.keys()].every((k: any) => b.has(k) && (a instanceof Set || $tsproof.equal(a.get(k), b.get(k)))) : [...new Set([...Object.keys(a), ...Object.keys(b)])].every((k) => $tsproof.equal(a[k], b[k])))), sameItems: (a: any, b: any): boolean => { const left = [...b]; return a.length === b.length && a.every((x: any) => { const i = left.findIndex((y: any) => $tsproof.equal(x, y)); if (i >= 0) left.splice(i, 1); return i >= 0; }); }, forall: (lo: any, hi: any, p?: any) => { if (!p) return (lo instanceof Map || lo instanceof Set ? [...lo.keys()] : Object.keys(lo)).every((k: any) => hi(k)); for (let i = lo; i < hi; i++) if (!p(i)) return false; return true; }, exists: (lo: any, hi: any, p?: any) => { if (!p) return (lo instanceof Map || lo instanceof Set ? [...lo.keys()] : Object.keys(lo)).some((k: any) => hi(k)); for (let i = lo; i < hi; i++) if (p(i)) return true; return false; }, implies: (p: any, q: any) => !p || q }; ";
 
 /** A run-time test that `x` has this type. */
 const shape = (x: string, s: Sort): string => {
