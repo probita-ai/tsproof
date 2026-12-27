@@ -531,13 +531,19 @@ export class Exec {
     const k = this.g.fresh("k"), type = leaves(v.key)[0], own = `(select ${v.has} ${k})`;
     return `(and (<= 0 ${v.size}) (forall ((${k} ${type})) (! (=> ${own} (> ${v.size} 0)) :pattern (${own}))) (=> (> ${v.size} 0) (exists ((${k} ${type})) ${own})))`;
   }
-  /** The simple parts of a value of the given type. */
+  /**
+   * The simple parts of a value of the given type. An alternative that does not hold may have anything left in it,
+   * which must not make two equal values differ, so it is cleared.
+   */
   private flat(v: Val, s: Sort, at: ts.Node): string[] {
     if (v.k === "absent") return blank(s);
     if (s.k === "array" && v.k === "array") return [...v.cols, v.len];
     if (s.k === "map" && v.k === "map") return [v.has, ...v.cols, v.size];
     if (s.k === "record" && v.k === "record") return Object.entries(s.fields).flatMap(([f, x]) => this.flat(v.fields[f]!, x, at));
-    if (s.k === "union" && v.k === "union") return [v.tag, ...s.alts.flatMap((x, i) => this.flat(v.alts[i]!, x, at))];
+    if (s.k === "union" && v.k === "union") return [v.tag, ...s.alts.flatMap((x, i) => {
+      const none = blank(x);
+      return this.flat(v.alts[i]!, x, at).map((t, j) => (t === none[j] || v.tag === String(i) ? t : /^\d+$/.test(v.tag) ? none[j]! : `(ite (= ${v.tag} ${i}) ${t} ${none[j]})`));
+    })];
     if (isScalar(v) && v.k === s.k) return [v.t];
     if (v.k === "opaque" && s.k === "opaque" && v.id === s.id) return v.parts;
     if (v.k === "fn" && s.k === "fn") return v.ts;
@@ -660,7 +666,7 @@ export class Exec {
       if (kept.length === 0) return fail();
       this.require(v, kept, at, st, m);
       const parts = kept.map((i) => this.under(`(= ${v.tag} ${i})`, st, (s) => this.coerce(v.alts[i]!, to, at, s, m)));
-      return parts.slice(0, -1).reduceRight((rest, p, i) => this.ite(`(= ${v.tag} ${kept[i]})`, p, rest, at, st, m), parts.at(-1)!);
+      return this.onlyIf(v, kept, parts.slice(0, -1).reduceRight((rest, p, i) => this.ite(`(= ${v.tag} ${kept[i]})`, p, rest, at, st, m), parts.at(-1)!), at, st, m);
     }
     if (v.k === "union") {
       const kept = v.alts.flatMap((a, i) => (this.fits(a, to, st.heap) ? [i] : []));
@@ -699,11 +705,19 @@ export class Exec {
     const message = lost.every(isNullish) ? `is not ${[...new Set(lost.map((a) => showSort(a)))].join(" or ")}` : `is ${kept.map((i) => showSort(this.sortOfVal(v.alts[i]!, st.heap))).join(" or ")}`;
     this.prove("type", `${message}: ${at.getText()}`, at, anyOf(kept.map((i) => `(= ${v.tag} ${i})`)), st);
   }
+  /** Some value of the type that nothing is known about. It is always the same one, so that a contract means the same each time. */
+  private anything(s: Sort): Val { return assemble(s, leaves(s).map((l) => this.g.bagName(l))); }
+  /** A contract may use a union as something it is not, as in `r!` for undefined, and learns nothing from it. */
+  private onlyIf(v: Extract<Val, { k: "union" }>, kept: number[], then: Val, at: ts.Node, st: State, m: Mode): Val {
+    if (!m.contract || kept.length === v.alts.length || kept.some((i) => v.tag === String(i))) return then;
+    const value = this.snapshot(then, st.heap, at), r = this.ite(anyOf(kept.map((i) => `(= ${v.tag} ${i})`)), value, this.anything(this.sortOfVal(value, st.heap)), at, st, m);
+    return r.k === "record" && value.k === "record" ? { ...r, literal: value.literal } : r;
+  }
   /** Use a union as one of the given alternatives. */
   private pick(v: Extract<Val, { k: "union" }>, kept: number[], at: ts.Node, st: State, m: Mode): Val {
     this.require(v, kept, at, st, m);
-    const parts = kept.map((i) => { const a = v.alts[i]!; return a.k === "absent" ? this.freshVal(a.sort, "missing", st) : a; });
-    return parts.slice(0, -1).reduceRight((rest, p, i) => this.ite(`(= ${v.tag} ${kept[i]})`, p, rest, at, st, m), parts.at(-1)!);
+    const parts = kept.map((i) => { const a = v.alts[i]!; return a.k !== "absent" ? a : m.contract ? this.anything(a.sort) : this.freshVal(a.sort, "missing", st); });
+    return this.onlyIf(v, kept, parts.slice(0, -1).reduceRight((rest, p, i) => this.ite(`(= ${v.tag} ${kept[i]})`, p, rest, at, st, m), parts.at(-1)!), at, st, m);
   }
   /** Narrow a union to the kinds an operation works on. */
   private as(v0: Val, want: (v: Val) => boolean, at: ts.Node, st: State, m: Mode): Exclude<Val, { k: "ref" }> {
@@ -1633,7 +1647,7 @@ export class Exec {
   private sealed(v: Val, to: Sort, heap: Heap, out: Heap, at: ts.Node): Val {
     if (v.k === "absent") return { k: "absent", sort: to };
     if (to.k === "opaque" && !to.as) return v;
-    if (to.k === "opaque") return { ...to, parts: this.flat(this.coerceSealed(v, to.as!, heap), to.as!, at) };
+    if (to.k === "opaque") return { ...to, parts: this.flat(this.snapshot(v, heap), to.as!, at) };
     if (v.k === "ref") {
       const now = this.view(v, heap), next = this.sealed(now, to, heap, out, at) as Held, had = out.get(v.id);
       if (had && had !== heap.get(v.id) && !sameSort(this.sortOfVal(had, out), this.sortOfVal(next, out))) throw new Unsupported(at, "this object is given twice, with two different types");
@@ -1669,24 +1683,6 @@ export class Exec {
     }
     return v;
   }
-  /** Contents only: whatever a type argument holds is kept as it is now. */
-  private coerceSealed(v: Val, to: Sort, heap: Heap): Val {
-    const now = this.snapshot(v, heap);
-    if (now.k === "absent") return { k: "absent", sort: to };
-    // Alternatives that do not hold may have anything left in them, which must not make two equal values differ.
-    const clean = (x: Val): Val => {
-      if (x.k === "record") return { ...x, fields: Object.fromEntries(Object.entries(x.fields).map(([f, y]) => [f, clean(y)])) };
-      if (x.k !== "union") return x;
-      return { ...x, alts: x.alts.map((a, i): Val => {
-        const s = this.sortOfVal(a, heap);
-        if (a.k === "absent" || !leaves(s).length) return a;
-        const none = blank(s);
-        return assemble(s, this.flat(clean(a), s, this.fn.node).map((t, j) => (t === none[j] ? t : `(ite (= ${x.tag} ${i}) ${t} ${none[j]})`)));
-      }) };
-    };
-    return clean(now);
-  }
-
   /** Evaluate only to learn something, and leave no trace. */
   private trial<T>(f: () => T): T | undefined {
     const { obligations, assumptions, decls } = this.out, n = obligations.length, a = assumptions.length, before = new Map(decls);
@@ -2215,7 +2211,7 @@ export class Exec {
       if (!m.contract) this.prove("length", `array length is valid: ${made.getText()}`, made, `(<= 0 ${n} ${MAX_LENGTH})`, st);
       const declared = made.typeArguments?.[0] && sortOf(this.checker, made.typeArguments[0]);
       const mark = this.g.nextId;
-      const v = this.view(declared ? this.evalAs(args[0]!, declared, st, m) : this.as(this.eval(args[0]!, st, m), (x) => isScalar(x), args[0]!, st, m), st.heap);
+      const v = declared ? this.evalAs(args[0]!, declared, st, m) : this.as(this.eval(args[0]!, st, m), (x) => isScalar(x), args[0]!, st, m);
       const elem = (declared ?? { k: v.k }) as Sort;
       const types = leaves(elem);
       const parts = this.stored(v, elem, mark, args[0]!, st, m), out = { ...(this.freshVal({ k: "array", elem }, "filled", st) as ArrayVal), len: n }, i = this.g.fresh("i");
@@ -2631,7 +2627,9 @@ export class Exec {
   }
   /** Take a key out, and say whether it was there. */
   private drop(id: number, v: MapVal, key: string, st: State): string {
-    const was = `(select ${v.has} ${key})`, has = this.g.fresh("has"), next: MapVal = { ...v, has, size: `(ite ${was} (- ${v.size} 1) ${v.size})` };
+    const was = `(select ${v.has} ${key})`, has = this.g.fresh("has"), none = v.val ? blank(v.val) : [];
+    // Nothing may be left behind that would make two equal maps differ.
+    const next: MapVal = { ...v, has, cols: v.cols.map((c, i) => `(store ${c} ${key} ${none[i]})`), size: `(ite ${was} (- ${v.size} 1) ${v.size})` };
     st.heap.set(id, next);
     this.out.decls.set(has, leaves(this.sortOfVal(v, st.heap))[0]!);
     st.facts.push(`(= ${has} (store ${v.has} ${key} false))`, this.counted(next));

@@ -252,6 +252,9 @@ const LETTER = (from: string, to: string, by: string): string =>
   `(ite (and (str.<= "${from}" c) (str.<= c "${to}") (= (str.len c) 1)) (str.from_code (${by} (str.to_code c) 32)) c)`;
 const range = (a: string, b = a): string => `(re.range "\\u{${a}}" "\\u{${b}}")`;
 
+/** Names that every goal and every spec function may use, each with its solver type. */
+export const SHARED = new Map<string, string>();
+
 /** Values of a type parameter. Nothing is known about them except whether two are the same. */
 export const ANY = "(declare-sort TsAny 0)\n(declare-const ts_any TsAny)";
 

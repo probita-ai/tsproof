@@ -1,6 +1,6 @@
 import type { Pool } from "./pool.ts";
 import type { FnGoals, Obligation, SpecDef } from "./vcgen.ts";
-import { ANY, PRELUDE, STRINGS, type Val, and, assemble, isScalar, itemAt } from "./values.ts";
+import { ANY, PRELUDE, SHARED, STRINGS, type Val, and, assemble, isScalar, itemAt } from "./values.ts";
 
 export interface Answer {
   status: "proved" | "failed" | "unknown";
@@ -26,10 +26,10 @@ export const script = (goals: FnGoals, asserts: string[], specs: Iterable<SpecDe
   const defs = all.filter((s) => need.has(s.name))
     // While proving that a spec function terminates, nothing about its value may be assumed.
     .map((s) => (s.fn === goals.fn ? s.declare : s.define));
-  const decls = [...goals.decls].filter(([n]) => need.has(n)).map(([n, s]) => `(declare-const ${n} ${s})`);
+  const decls = [...new Map([...SHARED, ...goals.decls])].filter(([n]) => need.has(n)).map(([n, s]) => `(declare-const ${n} ${s})`);
   const text = [...defs, ...asserts].join("\n");
   const strings = Object.entries(STRINGS).flatMap(([name, def]) => (text.includes(`(${name} `) ? [def] : []));
-  return [`(set-option :timeout ${timeout})`, PRELUDE.trim(), ...([text, ...decls].some((x) => /\bTsAny\b|\bts_any\b/.test(x)) ? [ANY] : []), ...strings, ...defs, ...decls, ...asserts.map((a) => `(assert ${a})`), "(check-sat)"].join("\n");
+  return [`(set-option :timeout ${timeout})`, PRELUDE.trim(), ...([text, ...decls].some((x) => /\bTsAny\b|\bts_any\b/.test(x)) ? [ANY] : []), ...strings, ...decls, ...defs, ...asserts.map((a) => `(assert ${a})`), "(check-sat)"].join("\n");
 };
 
 /** Collects the terms of a value, and later writes it as JavaScript using what the solver found for them. */

@@ -198,7 +198,7 @@ export const clear = (xs: int[]): void => {
 };
 ```
 
-Say what stays the same as well as what changes: callers know nothing about a changed array beyond the `ensures`. Mark a function `fresh()` when it returns a new array or object, so that callers may change the result.
+In a contract, test that a value is there before using it: `r !== undefined && r > 0`, not `r! > 0`, which cannot be proved when `r` may be `undefined`. Say what stays the same as well as what changes: callers know nothing about a changed array beyond the `ensures`. Mark a function `fresh()` when it returns a new array or object, so that callers may change the result.
 
 ## Arrays of objects and arrays
 

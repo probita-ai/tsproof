@@ -130,3 +130,52 @@ export const bad_ensures_differ = (): { p: int[]; q: int[] } => { total(); fresh
 export const ok_alike = (): { p: int[]; q: int[] } => { total(); fresh(); ensures((r) => eq<int[]>(r.p, r.q) && T.equal(r.p, r.q)); const p: int[] = [1]; const q: int[] = [1, 2]; q.pop(); return { p, q }; };
 export const bad_ensures_union = (c: boolean): { p: int | string; q: int | string } => { total(); fresh(); requires(!c); ensures((r) => !eq<int | string>(r.p, r.q)); const p: int | string = c ? 5 : "a"; const q: int | string = "a"; return { p, q }; };
 `, 5000), []));
+
+test("filling an array does not copy what it is filled with", async () => assert.deepEqual(await mismatches(`
+type A = { a: int };
+export const no_record = (): int => { total(); ensures((n) => n === 1); const r: A = { a: 1 }; const out: A[] = new Array<A>(1).fill(r); r.a = 5; return out[0]!.a; };
+export const no_array = (): int => { total(); ensures((n) => n === 1); const r: int[] = [1]; const out: int[][] = new Array<int[]>(2).fill(r); r.push(2); return out[0]!.length; };
+export const no_map = (): int => { total(); ensures((n) => n === 1); const r = new Map<int, int>([[1, 1]]); const out = new Array<Map<int, int>>(2).fill(r); r.set(2, 2); return out[0]!.size; };
+export const no_param = (xs: int[]): int => { total(); modifies(xs); requires(xs.length === 1); ensures((n) => n === 1); const w = new Array<int[]>(1).fill(xs); xs.push(2); return w[0]!.length; };
+export const no_inside = (): int => { total(); ensures((n) => n === 1); const r: int[] = [1]; const w = { p: new Array<int[]>(1).fill(r) }; r.push(2); return w.p[0]!.length; };
+export const no_given = (r: int[]): int[][] => { total(); fresh(); modifies(r); ensures((o) => o.length === 1); return new Array<int[]>(1).fill(r); };
+export const ok_new = (): A[] => { total(); fresh(); ensures((o) => o.length === 2 && o[1]!.a === 1); return new Array<A>(2).fill({ a: 1 }); };
+export const ok_scalar = (): int[] => { total(); fresh(); ensures((o) => o.length === 2 && o[1] === 7); return new Array<int>(2).fill(7); };
+`), []));
+
+test("nothing left over makes two equal values differ", async () => assert.deepEqual(await mismatches(`
+const eq = <V>(a: V, b: V): boolean => { spec(); return T.equal(a, b); };
+type U = int | string;
+type O = { m?: int };
+type D = Record<string, int>;
+export const bad_ensures_items = (c: boolean): { p: U[]; q: U[] } => { total(); fresh(); requires(!c); ensures((r) => !eq<U[]>(r.p, r.q)); const x: U = c ? 5 : "a"; return { p: [x], q: ["a"] }; };
+export const bad_ensures_fill = (c: boolean): { p: U[]; q: U[] } => { total(); fresh(); requires(!c); ensures((r) => !eq<U[]>(r.p, r.q)); const x: U = c ? 5 : "a"; const y: U = "a"; return { p: new Array<U>(2).fill(x), q: new Array<U>(2).fill(y) }; };
+export const bad_ensures_values = (c: boolean): { p: Map<int, U>; q: Map<int, U> } => { total(); fresh(); requires(!c); ensures((r) => !eq<Map<int, U>>(r.p, r.q)); const x: U = c ? 5 : "a"; return { p: new Map<int, U>([[1, x]]), q: new Map<int, U>([[1, "a"]]) }; };
+export const bad_ensures_field = (c: boolean): { p: { a: U[] }; q: { a: U[] } } => { total(); fresh(); requires(!c); ensures((r) => !eq<{ a: U[] }>(r.p, r.q)); const x: U = c ? 5 : "a"; const a: U[] = [x]; const b: U[] = ["a"]; return { p: { a }, q: { a: b } }; };
+export const bad_ensures_optional = (c: boolean): { p: O[]; q: O[] } => { total(); fresh(); requires(c); ensures((r) => !eq<O[]>(r.p, r.q)); const x: int | undefined = c ? undefined : 5; return { p: [{ m: x }], q: [{}] }; };
+export const bad_ensures_undefined = (c: boolean): { p: (int | undefined)[]; q: (int | undefined)[] } => { total(); fresh(); requires(c); ensures((r) => !eq<(int | undefined)[]>(r.p, r.q)); const x: int | undefined = c ? undefined : 5; return { p: [x], q: [undefined] }; };
+export const bad_ensures_deleted = (): { p: Map<int, int>; q: Map<int, int> } => { total(); fresh(); ensures((r) => !eq<Map<int, int>>(r.p, r.q)); const p = new Map<int, int>([[1, 2]]); p.delete(1); const q = new Map<int, int>([[1, 3]]); q.delete(1); return { p, q }; };
+export const bad_ensures_dictionary = (): { p: D; q: D } => { total(); fresh(); ensures((r) => !eq<D>(r.p, r.q)); const p: D = { a: 2 }; delete p["a"]; const q: D = { a: 3 }; delete q["a"]; return { p, q }; };
+export const bad_ensures_changed = (): { p: U[]; q: U[] } => { total(); fresh(); ensures((r) => !eq<U[]>(r.p, r.q)); const p: U[] = [5]; p[0] = "a"; return { p, q: ["a"] }; };
+export const ok_items = (c: boolean): { p: U[]; q: U[] } => { total(); fresh(); requires(!c); ensures((r) => eq<U[]>(r.p, r.q)); const x: U = c ? 5 : "a"; return { p: [x], q: ["a"] }; };
+export const ok_values = (c: boolean): { p: Map<int, U>; q: Map<int, U> } => { total(); fresh(); requires(!c); ensures((r) => eq<Map<int, U>>(r.p, r.q)); const x: U = c ? 5 : "a"; return { p: new Map<int, U>([[1, x]]), q: new Map<int, U>([[1, "a"]]) }; };
+export const bad_ensures_missing = (): D => { total(); fresh(); ensures((r) => r["a"] === 0); return {}; };
+export const bad_ensures_gone = (): D => { total(); fresh(); ensures((r) => r["a"]! === 0); const p: D = { a: 2 }; delete p["a"]; return p; };
+export const bad_ensures_map_gone = (): Map<int, int> => { total(); fresh(); ensures((r) => r.get(1)! === 0); const p = new Map<int, int>([[1, 2]]); p.delete(1); return p; };
+`, 5000), []));
+
+test("a contract learns nothing from a value that is not there", async () => assert.deepEqual(await mismatches(`
+type O = { m?: int };
+const five = (m: ReadonlyMap<int, int>): boolean => { spec(); return m.get(1)! === 5; };
+const zero = (m: ReadonlyMap<int, int>): boolean => { spec(); return m.get(1)! === 0; };
+export const bad_ensures_left = (c: boolean): int | undefined => { total(); requires(c); ensures((r) => r! === 5); return c ? undefined : 5; };
+export const bad_ensures_spec = (): Map<int, int> => { total(); fresh(); ensures((r) => zero(r)); const m = new Map<int, int>([[1, 5]]); m.delete(1); return m; };
+export const bad_ensures_kind = (x: int | string | undefined): boolean => { total(); requires(x === undefined); ensures(() => typeof x! === "string"); return true; };
+export const bad_ensures_item = (): (int | undefined)[] => { total(); fresh(); ensures((r) => r[0]! === 0); return [undefined]; };
+export const bad_ensures_all = (): (int | undefined)[] => { total(); fresh(); ensures((r) => forall(0, 1, (i) => r[i]! === 0)); return [undefined]; };
+export const bad_ensures_field = (): O => { total(); fresh(); ensures((r) => r.m! === 0); return {}; };
+export const bad_ensures_never = (): Map<int, int> => { total(); fresh(); ensures((r) => r.get(1)! === 0); return new Map<int, int>(); };
+export const ok_checked = (x: int | undefined): int => { total(); requires(x !== undefined && x > 3); ensures((r) => r > 3 && r === x!); return x!; };
+export const ok_entry = (): Map<int, O> => { total(); fresh(); ensures((r) => r.has(1) && r.get(1)!.m === 5); return new Map<int, O>([[1, { m: 5 }]]); };
+export const ok_spec = (): Map<int, int> => { total(); fresh(); ensures((r) => five(r)); return new Map<int, int>([[1, 5]]); };
+`), []));

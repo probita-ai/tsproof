@@ -240,7 +240,7 @@ Not supported, and reported as an error if used in a verified function: changing
 
 - tsproof's model of JavaScript. The tests compare its operators with the real engine, and random programs with what it proves about them, but the translation itself is not proved.
 - Z3, the TypeScript compiler and your JavaScript engine.
-- Your contracts. A proof shows that code meets its contract, not that the contract says what you meant. Inside a contract, an item outside the array and a division by zero stand for some value that nothing is known about, not for `undefined` or `NaN`. Check the length or the divisor there first, as in `xs.length > 0 && xs[0] === 5`.
+- Your contracts. A proof shows that code meets its contract, not that the contract says what you meant. Inside a contract, an item outside the array, `x!` where `x` is `undefined` or `null`, and a division by zero stand for some value that nothing is known about, not for `undefined` or `NaN`. Check first, as in `xs.length > 0 && xs[0] === 5` or `r !== undefined && r > 0`.
 - Everything listed as `assume` or `trusted`. A trusted function must list everything it changes in `modifies`.
 - Functions passed to verified code. tsproof checks the ones that verified code passes. Any other caller must pass a function that has no side effects, does not throw, and gives the same result for the same input.
 - Ordinary conditions at run time: enough stack and memory, no replaced built-ins such as `Math.max`, no getters or proxies posing as plain data, and arguments of the declared types (or `--guard`), with no fields beyond the declared ones where an object is spread over another.

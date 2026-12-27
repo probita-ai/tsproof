@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import ts from "typescript";
 import { type Fn, type Project, baseClass, contractName, resolveSymbol } from "./frontend.ts";
 import { COMPOUND, Exec, type State, emptyState, substitutes } from "./exec.ts";
-import { type Val, Unsupported, isScalar, leaves, shapeOf, type Sort, assemble, smtScalar } from "./values.ts";
+import { type Val, Unsupported, isScalar, leaves, shapeOf, type Sort, assemble, smtScalar, SHARED } from "./values.ts";
 
 export interface Obligation {
   kind: string;
@@ -209,7 +209,7 @@ export class Generator {
   }
 
   bagName(sort: string): string {
-    if (!bags.has(sort)) bags.set(sort, this.fresh("bag"));
+    if (!bags.has(sort)) { bags.set(sort, this.fresh("bag")); SHARED.set(bags.get(sort)!, sort); }
     return bags.get(sort)!;
   }
 
