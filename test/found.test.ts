@@ -115,3 +115,18 @@ export const no_make = async (): Promise<Box> => { total(); fresh(); ensures((r)
 export const no_kid = async (): Promise<Kid> => { total(); fresh(); ensures((r) => r.v === 1); return new Kid(); };
 export const ok_fine = async (): Promise<Fine> => { total(); fresh(); ensures((r) => r.v === 1); return new Fine(); };
 `), []));
+
+test("contracts learn nothing from beyond the end of an array", async () => assert.deepEqual(await mismatches(`
+export const bad_ensures_popped = (xs: int[]): void => { total(); modifies(xs); requires(xs.length === 0); ensures(() => xs.length === 0 && xs[0] === 5); xs.push(5); xs.pop(); };
+export const bad_ensures_fresh = (): int[] => { total(); fresh(); ensures((r) => r.length === 0 && r[0] === 5); const xs = [5]; xs.pop(); return xs; };
+export const bad_ensures_empty = (): int[] => { total(); fresh(); ensures((r) => r[0] === 0); return []; };
+export const bad_ensures_filled = (n: int): int[] => { total(); fresh(); requires(n >= 0 && n < 9); ensures((r) => r.length === n && r[n]! === 5); return new Array<int>(n).fill(5); };
+export const bad_ensures_exists = (xs: int[]): void => { total(); modifies(xs); requires(xs.length === 0); ensures(() => exists(0, 1, (i) => xs[i]! === 5)); xs.push(5); xs.pop(); };
+export const ok_filled = (n: int): int[] => { total(); fresh(); requires(n >= 0 && n < 9); ensures((r) => r.length === n && forall(0, n, (i) => r[i]! === 5)); return new Array<int>(n).fill(5); };
+export const ok_popped = (xs: int[]): void => { total(); modifies(xs); requires(xs.length === 2); ensures(() => xs.length === 1 && xs[0] === old(xs)[0]); xs.pop(); };
+export const ok_inside = (xs: readonly int[]): int[][] => { total(); fresh(); ensures((r) => forall(0, xs.length, (i) => r[i]!.length === 1 && r[i]![0]! === xs[i]!)); return xs.map((x) => [x]); };
+const eq = <V>(a: V, b: V): boolean => { spec(); return T.equal(a, b); };
+export const bad_ensures_differ = (): { p: int[]; q: int[] } => { total(); fresh(); ensures((r) => !eq<int[]>(r.p, r.q)); const p: int[] = [1]; const q: int[] = [1, 2]; q.pop(); return { p, q }; };
+export const ok_alike = (): { p: int[]; q: int[] } => { total(); fresh(); ensures((r) => eq<int[]>(r.p, r.q) && T.equal(r.p, r.q)); const p: int[] = [1]; const q: int[] = [1, 2]; q.pop(); return { p, q }; };
+export const bad_ensures_union = (c: boolean): { p: int | string; q: int | string } => { total(); fresh(); requires(!c); ensures((r) => !eq<int | string>(r.p, r.q)); const p: int | string = c ? 5 : "a"; const q: int | string = "a"; return { p, q }; };
+`, 5000), []));

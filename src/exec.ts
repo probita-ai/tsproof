@@ -147,6 +147,16 @@ export class Exec {
     speaks(fn.node);
   }
 
+  /**
+   * What lies beyond the end of an array made here. Nothing is known about it, so a contract that looks there learns nothing.
+   * It is the same for every array, so two with the same items are still equal.
+   */
+  private beyond(type: string): string {
+    const sort = `(Array Int ${type})`, name = this.g.bagName(sort);
+    this.out.decls.set(name, sort);
+    this.positions.add(name);
+    return name;
+  }
   /** How often each value occurs in an array: a solver array from values to numbers. */
   private bag(a: ArrayVal): string {
     const types = leaves(a.elem), sort = `(Array ${types.map((t) => `(Array Int ${t})`).join(" ")} Int (Array ${types.join(" ")} Int))`, name = this.g.bagName(sort);
@@ -1461,8 +1471,8 @@ export class Exec {
     if (base && !sameSort(base.elem, kind)) throw new Unsupported(e, `expected ${showSort({ k: "array", elem: kind })}, found ${showSort(base)}`);
     const size = items.length;
     if (!m.contract && base && size) this.prove("length", `array length stays valid: ${e.getText()}`, e, `(<= (+ ${base.len} ${size}) ${MAX_LENGTH})`, st);
-    const types = leaves(kind), empty = blank(kind);
-    let cols = base?.cols ?? types.map((t, i) => `((as const (Array Int ${t})) ${empty[i]})`);
+    const types = leaves(kind);
+    let cols = base?.cols ?? types.map((t) => this.beyond(t));
     const start = base?.len ?? "0";
     vals.forEach((v, i) => {
       const parts = this.stored(v, kind, mark, items[i]!, st, m), place = (n: number): string => (base ? (n ? `(+ ${start} ${n})` : start) : String(n)), before: ArrayVal = { k: "array", elem: kind, cols, len: place(i) };
@@ -1663,7 +1673,18 @@ export class Exec {
   private coerceSealed(v: Val, to: Sort, heap: Heap): Val {
     const now = this.snapshot(v, heap);
     if (now.k === "absent") return { k: "absent", sort: to };
-    return now;
+    // Alternatives that do not hold may have anything left in them, which must not make two equal values differ.
+    const clean = (x: Val): Val => {
+      if (x.k === "record") return { ...x, fields: Object.fromEntries(Object.entries(x.fields).map(([f, y]) => [f, clean(y)])) };
+      if (x.k !== "union") return x;
+      return { ...x, alts: x.alts.map((a, i): Val => {
+        const s = this.sortOfVal(a, heap);
+        if (a.k === "absent" || !leaves(s).length) return a;
+        const none = blank(s);
+        return assemble(s, this.flat(clean(a), s, this.fn.node).map((t, j) => (t === none[j] ? t : `(ite (= ${x.tag} ${i}) ${t} ${none[j]})`)));
+      }) };
+    };
+    return clean(now);
   }
 
   /** Evaluate only to learn something, and leave no trace. */
@@ -1877,6 +1898,8 @@ export class Exec {
       s.env.set(this.checker.getSymbolAtLocation(f.parameters[0]!.name)!, { k: "int", t: v });
       const body = this.bool(f.body, s, { ...m, quant: true });
       const range = `(and (<= ${lo} ${v}) (< ${v} ${hi}))`;
+      // Before a loop starts, an invariant is often about no items at all. Left in, that would only distract the solver.
+      if (/^\d+$/.test(lo) && /^\d+$/.test(hi) && Number(lo) >= Number(hi)) return { k: "bool", t: String(name === "forall") };
       return { k: "bool", t: name === "forall" ? `(forall ((${v} Int)) (=> ${range} ${body}))` : `(exists ((${v} Int)) (and ${range} ${body}))` };
     }
     throw new Unsupported(e, `${name}(...) is not allowed here`);
@@ -2195,7 +2218,9 @@ export class Exec {
       const v = this.view(declared ? this.evalAs(args[0]!, declared, st, m) : this.as(this.eval(args[0]!, st, m), (x) => isScalar(x), args[0]!, st, m), st.heap);
       const elem = (declared ?? { k: v.k }) as Sort;
       const types = leaves(elem);
-      return this.made({ k: "array", elem, cols: this.stored(v, elem, mark, args[0]!, st, m).map((t, i) => `((as const (Array Int ${types[i]})) ${t})`), len: n }, st, m);
+      const parts = this.stored(v, elem, mark, args[0]!, st, m), out = { ...(this.freshVal({ k: "array", elem }, "filled", st) as ArrayVal), len: n }, i = this.g.fresh("i");
+      st.facts.push(...out.cols.map((c, j) => `(forall ((${i} Int)) (! (= (select ${c} ${i}) (ite (and (<= 0 ${i}) (< ${i} ${n})) ${parts[j]} (select ${this.beyond(types[j]!)} ${i}))) :pattern ((select ${c} ${i}))))`));
+      return this.made(out, st, m);
     }
     if (name === "toString" && args.length === 0) return this.asText(this.eval(f.expression, st, m), e, st, m);
     const target = this.eval(f.expression, st, m);
@@ -2257,7 +2282,8 @@ export class Exec {
       }
       if (name === "pop" && args.length === 0) {
         const some = `(> ${o.len} 0)`;
-        const next: ArrayVal = { ...o, len: `(ite ${some} (- ${o.len} 1) 0)` };
+        // The slot is emptied too, or a contract could still see what was there.
+        const types = leaves(o.elem), next: ArrayVal = { ...o, cols: o.cols.map((c, i) => `(store ${c} (- ${o.len} 1) (select ${this.beyond(types[i]!)} (- ${o.len} 1)))`), len: `(ite ${some} (- ${o.len} 1) 0)` };
         st.heap.set(target.id, next);
         if (this.counts) st.facts.push(`(=> ${some} (= ${this.bag(next)} ${this.more(this.bag(o), o.cols.map((c) => `(select ${c} (- ${o.len} 1))`), -1)}))`);
         return this.maybe(some, itemAt(o, `(- ${o.len} 1)`), e, st, m);

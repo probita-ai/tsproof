@@ -411,7 +411,8 @@ export const without = (xs: readonly int[], value: int): int[] => {
   const out: int[] = [];
   for (const x of xs) {
     invariant(out.length === index() - countTo(xs, value, index()) && out.length <= index());
-    invariant(forall(0, out.length, (i) => out[i]! !== value && exists(0, index(), (k) => xs[k]! === out[i]!)));
+    invariant(forall(0, out.length, (i) => out[i]! !== value));
+    invariant(forall(0, out.length, (i) => exists(0, index(), (k) => xs[k]! === out[i]!)));
     invariant(forall(0, index(), (k) => implies(xs[k]! !== value, exists(0, out.length, (i) => out[i]! === xs[k]!))));
     if (x === value) continue;
     out.push(x);
