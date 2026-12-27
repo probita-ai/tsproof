@@ -146,7 +146,7 @@ npx tsproof check src</pre>
 </section>
 <section id="library">
 <h2>Use the library</h2>
-<p><code>tsproof/std</code> has ${count} functions for integers, integer arrays and strings. Each one is proved to do what its contract says, to always finish, and never to overflow a safe integer, as long as its “Requires” conditions hold. Those conditions are not checked at run time.</p>
+<p><code>tsproof/std</code> has ${count} functions for integers, numbers, arrays, strings, objects used as dictionaries and values of unknown type. Each one is proved to do what its contract says, to always finish, and never to overflow a safe integer, as long as its “Requires” conditions hold. Those conditions are not checked at run time.</p>
 <pre>npm install tsproof
 
 import { clamp, sum } from "tsproof/std";</pre>
