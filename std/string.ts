@@ -65,7 +65,8 @@ export const before = (s: string, separator: string): string => {
  */
 export const after = (s: string, separator: string): string => {
   total();
-  ensures((r) => implies(s.includes(separator), s.endsWith(r) && r.length === s.length - s.indexOf(separator) - separator.length));
+  ensures((r) => implies(s.includes(separator), s.endsWith(r)));
+  ensures((r) => implies(s.includes(separator), r.length === s.length - s.indexOf(separator) - separator.length));
   ensures((r) => implies(!s.includes(separator), r === ""));
   const at = s.indexOf(separator);
   if (at < 0) return "";

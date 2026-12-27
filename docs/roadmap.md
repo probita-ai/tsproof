@@ -6,7 +6,7 @@ What tsproof can't do yet and is planned. Nothing here has a date. If one of the
 
 - [Let contracts describe when a function throws](https://github.com/probita-ai/tsproof/issues/18): Today every `throw` must be proved unreachable.
 - [Support Map and Set](https://github.com/probita-ai/tsproof/issues/20): Lookups, counting and removing duplicates.
-- [Allow contracts on constructors and setters](https://github.com/probita-ai/tsproof/issues/21): Methods, static methods and getters can have them.
+- [Finish contracts on classes](https://github.com/probita-ai/tsproof/issues/21): Setters, constructors of classes that extend another, and facts that hold for every object of a class.
 - [Support async functions](https://github.com/probita-ai/tsproof/issues/22): Other code can run at every `await`.
 - [Support more string methods](https://github.com/probita-ai/tsproof/issues/39): `split`, `join`, and helpers such as `capitalize` and `camelCase`. `trim`, `replace`, padding and others are done.
 - [Support objects used as dictionaries](https://github.com/probita-ai/tsproof/issues/42): `Record<string, T>` and keys held in a variable, for functions such as `countBy`.

@@ -102,7 +102,22 @@ If `from` and `to` were the same wallet, the promise would be false. So every ca
 
 ### Class methods
 
-Methods can have contracts that mention `this`. A method that overrides one with a contract needs its own, and it must accept every call the original accepts and promise at least as much. Static methods and getters can have contracts too. Constructors and setters can't, and contracts can't use a getter.
+Methods can have contracts that mention `this`. A method that overrides one with a contract needs its own, and it must accept every call the original accepts and promise at least as much. Static methods, getters and constructors can have contracts too. Setters can't, and contracts can't use a getter.
+
+```ts
+export class Wallet {
+  readonly limit: int;
+
+  constructor(public coins: int) {
+    total();
+    requires(0 <= coins && coins <= 1000);
+    ensures(() => this.coins === coins && this.limit === 1000);
+    this.limit = 1000;
+  }
+}
+```
+
+After `new Wallet(10)`, callers know what the constructor promises. A constructor that does nothing but store its parameters needs no contract. Constructors of classes that extend another class can't have one yet, and such classes can't be made with `new` in verified code.
 
 ### Generic functions
 
@@ -145,7 +160,7 @@ Three things a passing proof does not tell you:
       yet results differ for a = 0, b = -1
 ```
 
-**Did someone weaken it to get a pass?** This matters when an AI agent writes both the code and the contract. `diff` asks the solver, not a text comparison, so rewording a contract is fine and loosening it is not. It also flags a removed `total()` and an added `assume` or `trusted`. Run it in CI against your main branch.
+**Did someone weaken it to get a pass?** This matters when an AI agent writes both the code and the contract. `diff` asks the solver, not a text comparison, so rewording a contract is fine and loosening it is not. Making a function generic is fine too, if its old callers are still promised as much. It also flags a removed `total()` and an added `assume` or `trusted`. Run it in CI against your main branch.
 
 **What if the caller isn't checked?** Proofs cover verified callers only. `--guard` protects exported functions from everyone else. A guard runs its `requires` in full on each call, so one with nested `forall` can cost more than the function itself. Guards use ordinary JavaScript arithmetic.
 
@@ -178,6 +193,7 @@ The [VS Code extension](editors/vscode) shows which functions are proved, and wh
 - **Values:** `int`, `number`, `boolean`, `string`, plain records, arrays of any of these (also nested), optional fields, `null` and `undefined`, literal types, unions, and class instances.
 - **Operators:** arithmetic, comparison, `&&`, `||`, `!`, `??`, `?.`, `? :`, `typeof`, and `&`, `|`, `^`, `~`, `<<`, `>>` and `>>>` on `int`.
 - **Statements:** `let` and `const`, `if`, `switch`, `while`, `for`, `for...of` over arrays and `array.entries()`, `break`, `continue`, destructuring with defaults, and assignment to variables, array items and fields.
+- **Objects:** `new` for your own classes (see [class methods](#class-methods)).
 - **Calls:** recursion, functions and methods with contracts, some `Math` and `Number` functions, `slice`, `push` and `pop` on arrays, `every`, `some`, `find`, `findIndex`, `map`, `filter` and `reduce` with an arrow function written in place, and most string methods (below).
 - **Strings:** `<`, `<=`, `>`, `>=`, `includes`, `startsWith`, `endsWith`, `indexOf`, `lastIndexOf`, `charAt`, `charCodeAt`, `slice`, `replace` and `replaceAll` with two strings, `repeat`, `padStart`, `padEnd`, `trim`, `trimStart`, `trimEnd`, and `toUpperCase` and `toLowerCase` on text that is proved to be ASCII. New text given to `replace` must be proved to have no `$`, which JavaScript treats specially.
 - **Generic functions:** proved once for every type (see [above](#generic-functions)). Generic interfaces and type aliases work too, but not generic classes.

@@ -69,6 +69,21 @@ test("diff reports exactly the contract changes that lose something", () => proj
     if (message) assert.match(f.findings.map((x) => x.message).join("\n"), message, name);
     assert.equal(d.ok, d.functions.every((x) => x.status === "ok"));
   }
+  // A function may become generic, if it still promises its old callers as much.
+  const one = `export const f = (xs: int[], n: int): int => { total(); requires(xs.length > 0); ensures((r) => r === xs[0]!); return xs[0]!; };`;
+  write(one);
+  git("commit", "-qam", "one type");
+  const any = one.replace("(xs: int[], n: int): int", "<T>(xs: T[], n: int): T");
+  for (const [now, status] of [
+    [any, "ok"], [any.replace("n: int", "n: T"), "ok"], [any.replace("r === xs[0]!", "r === xs[0]! || n > 3"), "weaker"], [any.replace("xs.length > 0", "xs.length > 1"), "weaker"],
+    [any.replace("n: int", "n: string"), "review"],
+  ] as const) {
+    write(now);
+    const d = await diff([dir], "HEAD", 5000);
+    assert.equal(d.functions[0]!.status, status, `${now} ${JSON.stringify(d)}`);
+  }
+  write(BASE);
+  git("commit", "-qam", "back");
   // Same text in the contract, but the definition underneath it moved.
   write(BASE.replace("2 * n", "2 * n + 0 * n + 1").replace("return a + a", "return a + a + 1"));
   const moved = await diff([dir], "HEAD", 5000);

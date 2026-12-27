@@ -1,5 +1,5 @@
 import ts from "typescript";
-import { type Fn, THIS, contractName, resolveSymbol, sortOf } from "./frontend.ts";
+import { type Fn, THIS, classSort, contractName, resolveSymbol, sortOf } from "./frontend.ts";
 import {
   ASCII, and, type ArrayVal, type FnSort, type Lit, MAX_SAFE, SPACE, type RecordVal, type Scalar, type Sort, Unsupported, type Val, assemble, blank, fill, holdsAggregate, inRange, isGeneric, isScalar,
   itemAt, leaves, sameSort, seal, shapeOf, showSort, smtDouble, smtInt, smtScalar, smtString, unionOf,
@@ -94,7 +94,7 @@ export class Exec {
     this.fn = fn;
     this.out = out;
     this.checker = g.p.checker;
-    if (fn.fresh || fn.modifies.length) this.tracksArrays = this.tracksRecords = true;
+    if (fn.fresh || fn.modifies.length || ts.isConstructorDeclaration(fn.node)) this.tracksArrays = this.tracksRecords = true;
     const visit = (n: ts.Node): void => {
       const target = ts.isBinaryExpression(n) && n.operatorToken.kind >= K.FirstAssignment && n.operatorToken.kind <= K.LastAssignment ? n.left
         : (ts.isPrefixUnaryExpression(n) || ts.isPostfixUnaryExpression(n)) && (n.operator === K.PlusPlusToken || n.operator === K.MinusMinusToken) ? n.operand : undefined;
@@ -126,6 +126,81 @@ export class Exec {
     this.entryHeap = new Map(st.heap);
   }
 
+  /** The object a constructor is making. */
+  private self?: number;
+  /** Start a constructor: parameters that are fields are stored first, then the initial values of the others. */
+  private construct(st: State): void {
+    const { node } = this.fn, sort = this.fn.ret as Extract<Sort, { k: "record" }>;
+    if (!ts.isConstructorDeclaration(node)) return;
+    const visit = (n: ts.Node): void => {
+      if (n.kind === K.ThisKeyword) {
+        const p = n.parent;
+        if (!ts.isPropertyAccessExpression(p) || !Object.hasOwn(sort.fields, p.name.text)) throw new Unsupported(n, "a constructor can only use 'this' to read or set a field, because the object is not complete yet");
+      }
+      ts.forEachChild(n, visit);
+    };
+    this.fn.body.forEach(visit);
+    const unset = Object.fromEntries(Object.entries(sort.fields).map(([f, s]) => [f, { k: "absent", sort: s } as Val]));
+    const given = new Map(node.parameters.map((p, i) => [p, st.env.get(this.fn.params[i]!.symbol)!] as const));
+    const v = this.identify({ k: "record", name: sort.name, cls: sort.cls, fields: { ...unset, ...this.initial(node.parent as ts.ClassDeclaration, sort, given, st) } }, st) as { k: "ref"; id: number };
+    this.self = v.id;
+    st.env.set(THIS, v);
+  }
+  /** Fields that have a value before the body of the constructor runs. */
+  private initial(c: ts.ClassDeclaration, sort: Extract<Sort, { k: "record" }>, given: Map<ts.ParameterDeclaration, Val>, st: State): Record<string, Val> {
+    const out: Record<string, Val> = {};
+    for (const [p, v] of given) if (ts.isParameterPropertyDeclaration(p, p.parent)) out[(p.name as ts.Identifier).text] = v;
+    for (const m of c.members) {
+      if (!ts.isPropertyDeclaration(m) || !m.initializer || m.modifiers?.some((x) => x.kind === K.StaticKeyword)) continue;
+      // These run outside any contract, so a call here could lead back to this class unseen.
+      const plain = (n: ts.Node): void => {
+        if (n.kind === K.ThisKeyword || ts.isCallExpression(n) || ts.isNewExpression(n)) throw new Unsupported(n, "the initial value of a field cannot use 'this' or call anything; set it in the constructor");
+        ts.forEachChild(n, plain);
+      };
+      plain(m.initializer);
+      const f = (m.name as ts.Identifier).text;
+      out[f] = this.evalAs(m.initializer, sort.fields[f]!, st, CODE);
+    }
+    return out;
+  }
+  /** The finished object. Every field must have been set. */
+  private finish(o: Outcome): Val {
+    const v = o.st.env.get(THIS)!, now = this.view(v, o.st.heap) as RecordVal;
+    const fields = Object.entries(now.fields).map(([f, x]) => {
+      if (x.k !== "absent") return [f, x] as const;
+      if (!this.accepts(x.sort, "undefined")) throw new Unsupported(o.node ?? this.fn.node, `'${f}' is not set on every path through the constructor`);
+      return [f, this.coerce({ k: "undefined" }, x.sort, this.fn.node, o.st, CODE)] as const;
+    });
+    o.st.heap.set(this.self!, { ...now, fields: Object.fromEntries(fields) });
+    return v;
+  }
+
+  /** `new C(…)`. Without a contract, only a class whose constructor does nothing but store its parameters is understood. */
+  private create(e: ts.NewExpression, st: State, m: Mode): Val {
+    if (m.contract) throw new Unsupported(e, "contracts cannot make objects");
+    const symbol = resolveSymbol(this.checker, e.expression), c = symbol?.declarations?.[0], args = [...(e.arguments ?? [])];
+    if (!symbol || !c || !ts.isClassDeclaration(c) || !c.name || symbol.declarations!.length !== 1 || c.getSourceFile().isDeclarationFile) throw new Unsupported(e, `'new ${e.expression.getText()}' is not in the verified subset`);
+    if (args.some(ts.isSpreadElement)) throw new Unsupported(e, "spread arguments are not supported");
+    const fn = this.g.p.fns.get(symbol);
+    if (fn?.error) throw new Unsupported(e, `'${fn.name}' is not usable: ${fn.error.message}`);
+    if (fn) return this.invoke(fn, args, false, e, st, m, false);
+    const maker = c.members.filter(ts.isConstructorDeclaration);
+    if (maker.length > 1 || maker[0]?.body?.statements.length || c.heritageClauses?.some((h) => h.token === K.ExtendsKeyword)) throw new Unsupported(e, `the constructor of '${c.name.text}' has no contract`);
+    const sort = classSort(this.checker, c, symbol) as Extract<Sort, { k: "record" }>, params = maker[0]?.parameters ?? [];
+    if (args.length !== params.length) throw new Unsupported(e, "wrong number of arguments");
+    const given = new Map([...params].map((p, i) => {
+      if (!ts.isIdentifier(p.name) || p.questionToken || p.initializer || p.dotDotDotToken || !p.type) throw new Unsupported(e, "the parameters of this constructor must be plain, typed and required");
+      return [p, this.evalAs(args[i]!, sortOf(this.checker, p.type), st, m)] as const;
+    }));
+    const known = this.initial(c, sort, given, st);
+    const fields = Object.entries(sort.fields).map(([f, s]) => {
+      if (Object.hasOwn(known, f)) return [f, known[f]!] as const;
+      if (!this.accepts(s, "undefined")) throw new Unsupported(e, `'${f}' is never set`);
+      return [f, this.coerce({ k: "undefined" }, s, e, st, m)] as const;
+    });
+    return this.made({ k: "record", name: sort.name, cls: sort.cls, fields: Object.fromEntries(fields) }, st, m);
+  }
+
   run(inputs?: Map<ts.Symbol, Val>, inputHeap?: Heap): void {
     const { fn } = this;
     const st = emptyState();
@@ -142,15 +217,19 @@ export class Exec {
     }
     this.out.trivial = this.anyResult(st);
     if (!fn.node.body || !ts.isBlock(fn.node.body)) throw new Unsupported(fn.node, "a verified function needs a block body");
+    const maker = ts.isConstructorDeclaration(fn.node);
+    if (maker) this.construct(st);
     this.outcomes = this.block(fn.body, st);
     for (const o of this.outcomes) {
-      if (o.how === "next") {
+      if (maker) o.val = this.finish(o);
+      else if (o.how === "next") {
         if (fn.ret.k !== "void" && !this.accepts(fn.ret, "undefined")) this.prove("return", "every path returns a value", fn.node, "false", o.st);
         o.val = fn.ret.k === "void" ? { k: "void" } : this.coerce(this.accepts(fn.ret, "undefined") ? { k: "undefined" } : { k: "absent", sort: fn.ret }, fn.ret, fn.node, o.st, CODE);
       }
       if (fn.fresh) this.checkFresh(o);
       for (const e of fn.ensures) {
         const env = new Map(this.entry);
+        if (maker) env.set(THIS, o.val!);
         const r = e.parameters[0];
         if (r) env.set(this.checker.getSymbolAtLocation(r.name)!, o.val!);
         const s: State = { ...o.st, env, index: undefined, old: this.entryHeap, clause: true };
@@ -173,6 +252,7 @@ export class Exec {
       const result = this.freshVal(fn.ret, "result", st);
       const goals = fn.ensures.map((e) => {
         const env = new Map(this.entry);
+        if (ts.isConstructorDeclaration(fn.node)) env.set(THIS, result);
         if (e.parameters[0]) env.set(this.checker.getSymbolAtLocation(e.parameters[0].name)!, result);
         return this.bool(e.body as ts.Expression, { ...st, env, index: undefined, old: this.entryHeap, clause: true }, CONTRACT);
       });
@@ -860,6 +940,7 @@ export class Exec {
     if (ts.isObjectLiteralExpression(e)) return this.object(e, st, m);
     if (ts.isArrayLiteralExpression(e)) return this.arrayLiteral(e, st, m);
     if (ts.isCallExpression(e)) return this.call(e, st, m);
+    if (ts.isNewExpression(e)) return this.create(e, st, m);
     throw new Unsupported(e, `${K[e.kind]} is not in the verified subset`);
   }
 
@@ -935,6 +1016,7 @@ export class Exec {
       return { k: "int", t };
     };
     const o = this.view(o0, st.heap);
+    if (o0.k === "ref" && o0.id === this.self && o.k === "record" && o.fields[name]?.k === "absent") throw new Unsupported(e, `'${name}' is read before it is set`);
     if (o.k !== "union") return read(o);
     // Read the field from whichever alternative holds; the ones without it must be impossible.
     const real = o.alts.map((a) => (a.k === "absent" ? this.freshVal(a.sort, "missing", st) : this.view(a, st.heap)));
@@ -1239,7 +1321,8 @@ export class Exec {
     // An object given to the callee could end up inside an array that it changes or returns, and later change there unseen.
     const kept = (s: Sort): Sort[] => (s.k === "array" ? inside(s.elem) : s.k === "record" ? Object.values(s.fields).flatMap(kept) : s.k === "union" ? s.alts.flatMap(kept) : []);
     const inside = (s: Sort): Sort[] => (s.k === "array" ? [s, ...inside(s.elem)] : s.k === "record" ? [s, ...Object.values(s.fields).flatMap(inside)] : s.k === "union" ? s.alts.flatMap(inside) : []);
-    const slots = [...(callee.fresh ? kept(ret) : []), ...targets.flatMap((i) => { const s = sorts[i]!; return s.k === "record" && this.g.replaces(callee) ? Object.values(s.fields).flatMap(inside) : kept(s); })].map(shapeOf);
+    const maker = ts.isConstructorDeclaration(callee.node);
+    const slots = [...(maker ? Object.values((ret as Extract<Sort, { k: "record" }>).fields).flatMap(inside) : callee.fresh ? kept(ret) : []), ...targets.flatMap((i) => { const s = sorts[i]!; return s.k === "record" && this.g.replaces(callee) ? Object.values(s.fields).flatMap(inside) : kept(s); })].map(shapeOf);
     if (slots.length) args.forEach((a, i) => {
       // What this object held is forgotten below, after checking that nothing else refers to it.
       if (targets.includes(i) && this.g.replaces(callee)) return;
@@ -1260,7 +1343,9 @@ export class Exec {
     const before: Heap = new Map(start.heap);
     for (const i of targets) this.forget((args[i] as { id: number }).id, undefined, st, e, this.g.replaces(callee));
     let result = this.freshVal(ret, callee.name.replace(/.*\./, ""), st);
-    if (callee.fresh) result = this.identifyAll(result, st);
+    // The object is new, but what its fields hold may have been given to the constructor.
+    if (maker) env.set(THIS, result = this.made(result as RecordVal, st, m));
+    else if (callee.fresh) result = this.identifyAll(result, st);
     else if (holdsAggregate(ret) && args.some((a) => this.refsIn(a, st.heap).size)) {
       throw new Unsupported(e, `the result of '${callee.name}' might be one of its arguments, which can change; mark '${callee.name}' as fresh() if it returns a new one`);
     }
@@ -1429,6 +1514,7 @@ export class Exec {
       return;
     }
     const fields = Object.entries(now.fields).map(([f, v]) => {
+      if (v.k === "absent") return [f, v] as const; // Not set yet, in a constructor.
       const s = this.sortOfVal(v, st.heap);
       if ((parts && !parts.has(f)) || (holdsAggregate(s) && !replaced)) return [f, v] as const;
       // Afterwards the field may or may not be what it was, so nothing else may be able to change the old one.
@@ -1742,9 +1828,10 @@ export class Exec {
     }
     if (ts.isReturnStatement(s)) {
       if (!s.expression) {
-        if (this.fn.ret.k !== "void") throw new Unsupported(s, "return needs a value");
+        if (this.fn.ret.k !== "void" && !ts.isConstructorDeclaration(this.fn.node)) throw new Unsupported(s, "return needs a value");
         return [{ how: "return", st, val: { k: "void" }, node: s }];
       }
+      if (ts.isConstructorDeclaration(this.fn.node)) throw new Unsupported(s, "a constructor cannot return a value");
       this.effectful = strip(s.expression);
       return [{ how: "return", st, val: this.evalAs(s.expression, this.fn.ret, st, CODE), node: s }];
     }

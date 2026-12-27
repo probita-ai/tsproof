@@ -68,3 +68,79 @@ export const no_plainGetter = (b: Box): int => { total(); return b.plain; };
 export const no_getterInContract = (b: Box): int => { total(); ensures((r) => r === b.longest); return b.longest; };
 export const no_setGetter = (b: Box): void => { total(); modifies(b); (b as { longest: int }).longest = 1; };
 `).then((xs) => xs.map((x) => x.split(":").slice(0, 2).join(":"))), []));
+
+const MADE = `
+interface Item { price: int }
+class Point { constructor(readonly x: int, public y: int) {} sum(): int { total(); requires(this.x === 1 && this.y === 2); ensures((r) => r === 3); return this.x + this.y; } }
+class Tally { count = 0; names: string[] = []; last?: string; add(n: string): void { total(); modifies(this); requires(this.count < 9); ensures(() => this.count === old(this.count) + 1); this.count++; this.last = n; } }
+class Range { readonly size: int; constructor(readonly lo: int, readonly hi: int) { total(); requires(lo <= hi && lo > -1000 && hi < 1000); ensures(() => this.lo === lo && this.hi === hi && this.size === hi - lo && this.size >= 0); this.size = hi - lo; } }
+class Cart { items: Item[] = []; total = 0; constructor(first: Item) { total(); ensures(() => this.items.length === 1 && this.items[0]!.price === first.price && this.total === 0); this.items = [first]; } }
+class Bag { constructor(public items: int[]) { total(); ensures(() => this.items.length === items.length); } }
+class Loose { constructor(public items: int[]) {} }
+class Holder { constructor(public item: Item) { total(); ensures(() => this.item.price === item.price); } }
+class Vague { n: int; constructor(n: int) { total(); ensures(() => this.n >= n); this.n = n; } }
+class Plain { n: int; constructor(n: int) { this.n = n; } }
+class Slow { constructor(public n: int) { ensures(() => this.n === n); } }
+class Child extends Point {}
+`;
+test("making objects with new", async () => assert.deepEqual(await mismatches(`${MADE}
+export const ok_simple = (): int => { total(); ensures((r) => r === 3); return new Point(1, 2).sum(); };
+export const bad_precondition_simple = (): int => { total(); return new Point(2, 2).sum(); };
+export const ok_change = (): int => { total(); ensures((r) => r === 6); const p = new Point(1, 2); p.y = 5; return p.x + p.y; };
+export const ok_initial = (): Tally => { total(); fresh(); ensures((r) => r.count === 1); const t = new Tally(); assert(t.names.length === 0 && t.last === undefined); t.add("a"); return t; };
+export const ok_contract = (n: int): int => { total(); requires(n > 0 && n < 10); ensures((r) => r === n); return new Range(0, n).size; };
+export const bad_precondition_contract = (n: int): int => { total(); return new Range(0, n).size; };
+export const ok_onlyContract = (): int => { total(); ensures((r) => r >= 3); return new Vague(3).n; };
+export const bad_ensures_onlyContract = (): int => { total(); ensures((r) => r === 3); return new Vague(3).n; };
+export const ok_cart = (): int => { total(); ensures((r) => r === 4); return new Cart({ price: 4 }).items[0]!.price; };
+export const ok_changeMade = (): int => { total(); ensures((r) => r === 7); const v = new Vague(3); v.n = 7; return v.n; };
+export const no_noContract = (): int => { total(); return new Plain(1).n; };
+export const no_child = (): int => { total(); return new Child(1, 2).x; };
+export const no_notTotal = (): int => { total(); return new Slow(1).n; };
+export const no_date = (): int => { total(); const d = new Date(); return 1; };
+export const no_inContract = (): int => { total(); ensures((r) => r === new Point(1, 2).x); return 1; };
+`), []));
+
+test("a new object that keeps an argument cannot hide a later change", async () => assert.deepEqual(await mismatches(`${MADE}
+export const no_kept = (): int => { total(); ensures((r) => r === 1); const xs = [1]; const b = new Bag(xs); xs.push(2); return b.items.length; };
+export const no_keptOther = (xs: int[]): int => { total(); requires(xs.length === 1 && xs[0]! === 1); ensures((r) => r === 1); const b = new Bag(xs); b.items[0] = 5; return xs[0]!; };
+export const no_keptInItem = (): int => { total(); ensures((r) => r === 1); const p: Item = { price: 1 }; const c = new Cart(p); p.price = 2; return c.items[0]!.price; };
+export const no_keptObject = (): int => { total(); ensures((r) => r === 1); const p: Item = { price: 1 }; const c = new Holder(p); p.price = 2; return c.item.price; };
+export const bad_ensures_seen = (): int => { total(); ensures((r) => r === 1); const xs = [1]; const b = new Loose(xs); xs.push(2); return b.items.length; };
+export const ok_seen = (): int => { total(); ensures((r) => r === 2); const xs = [1]; const b = new Loose(xs); xs.push(2); return b.items.length; };
+export const ok_copy = (): int => { total(); ensures((r) => r === 1); const xs = [1]; const b = new Bag(xs.slice()); xs.push(2); return b.items.length; };
+export const ok_two = (): int => { total(); ensures((r) => r === 1); const a = new Vague(1), b = new Vague(1); a.n = 1; b.n = 9; return a.n; };
+export const no_freshHolds = (xs: int[]): Loose => { total(); fresh(); return new Loose(xs); };
+`), []));
+
+test("contracts on constructors", async () => {
+  const one = async (cls: string, more = ""): Promise<string> => {
+    const r = await check(`${cls}\n${more}`);
+    return r.errors.length ? `error: ${r.errors[0]!.message}` : r.functions.map((f) => `${f.name} ${f.status} ${f.error?.message ?? f.goals.filter((g) => g.status !== "proved").map((g) => g.kind).join()}`).join("; ");
+  };
+  const got = await Promise.all([
+    one("class A { constructor(public n: int) { total(); ensures(() => this.n === n); } }"),
+    one("class A { n: int; constructor(n: int) { total(); ensures(() => this.n === n); this.n = 0; } }"),
+    one("class A { n = 3; constructor(m: int) { total(); ensures(() => this.n === (m > 0 ? 4 : 3)); if (m > 0) this.n++; } }"),
+    one("class A { n?: int; constructor(m: int) { total(); ensures(() => implies(m <= 0, this.n === undefined)); if (m > 0) this.n = m; } }"),
+    one("class A { n!: int; constructor(m: int) { total(); ensures(() => this.n > 0); if (m > 0) this.n = m; } }"),
+    one("class A { n!: int; k: int; constructor() { total(); ensures(() => this.k === 0); this.k = this.n; } }"),
+    one("class A { n!: int; constructor(m: int) { total(); requires(m > 0); ensures(() => this.n >= 0); for (let i = 0; i < m; i++) { decreases(m - i); this.n = 1; } } }"),
+    one("class A { n = 0; constructor() { total(); ensures(() => this.n === 0); this.reset(); } reset(): void { this.n = 1; } }"),
+    one("class A { n = 0; constructor() { total(); ensures(() => this.n === 0); const me = this; me.n = 1; } }"),
+    one("class A { n = 0; constructor() { total(); ensures(() => this.n === old(this.n)); } }"),
+    one("class A { constructor(public n: int) { total(); requires(this.n > 0); ensures(() => this.n === n); } }"),
+    one("class A extends Array<int> { constructor() { super(); total(); } }"),
+    one("class B { constructor(readonly z: int) {} } class A extends B { constructor() { super(1); ensures(() => this.z === 1); } }"),
+    one("class A { n = 1; constructor(m: int) { total(); ensures(() => this.n > 0 || true); this.n = m; } }"),
+    one("class A { constructor(public n: int) { total(); decreases(n); ensures(() => this.n === n); if (n > 0) again(n - 1); } }", "export const again = (n: int): void => { total(); decreases(n); requires(n >= 0); const a = new A(n); };"),
+    one("class A { constructor(public n: int) { total(); ensures(() => this.n === n); again(n); } }", "export const again = (n: int): void => { total(); const a = new A(n); };"),
+    one("class A { n = again(); }", "export const again = (): int => { total(); return new A().n; };"),
+  ]);
+  const want = [
+    /verified/, /failed ensures/, /verified/, /verified/, /'n' is not set on every path/, /'n' is read before it is set/, /'n' is not set on every path/,
+    /can only use 'this' to read or set a field/, /can only use 'this' to read or set a field/, /old\(\.\.\.\) can only be used on what existed/, /'this' is only supported in class methods/,
+    /error: total/, /error: ensures/, /failed trivial/, /again failed decreases/, /recursion needs decreases/, /field 'n' needs a type/,
+  ];
+  got.forEach((g, i) => assert.match(g, want[i]!));
+});

@@ -459,6 +459,16 @@ export const intersectionWith = <T>(xs: readonly T[], ys: readonly T[], same: (x
   return out;
 };
 
+// `push`, described one item at a time. The solver needs that where many facts mention the array.
+const append = <T>(xs: T[], x: T): void => {
+  total();
+  modifies(xs);
+  requires(xs.length < 4_294_967_295);
+  ensures(() => xs.length === old(xs).length + 1 && xs[old(xs).length]! === x);
+  ensures(() => forall(0, old(xs).length, (i) => xs[i]! === old(xs)[i]!));
+  xs.push(x);
+};
+
 // One step of `unionWith`, on its own so that the solver sees fewer facts at once.
 const addNew = <T>(out: T[], x: T, same: (x: T, y: T) => boolean): void => {
   total();
@@ -570,7 +580,7 @@ export const sortedUniqueBy = <T>(xs: readonly T[], key: (x: T) => int): T[] => 
     invariant(forall(0, out.length, (j) => forall(0, j, (i) => key(out[i]!) < key(out[j]!))));
     invariant(forall(0, out.length, (i) => exists(0, index(), (k) => xs[k]! === out[i]!)));
     invariant(forall(0, index(), (k) => exists(0, out.length, (i) => key(out[i]!) === key(xs[k]!))));
-    if (out.length === 0 || key(out[out.length - 1]!) !== key(x)) out.push(x);
+    if (out.length === 0 || key(out[out.length - 1]!) !== key(x)) append(out, x);
   }
   return out;
 };
@@ -595,15 +605,11 @@ export const partition = <T>(xs: readonly T[], test: (x: T) => boolean): { pass:
     invariant(forall(0, fail.length, (i) => !test(fail[i]!) && exists(0, index(), (k) => xs[k]! === fail[i]!)));
     invariant(forall(0, index(), (k) => implies(test(xs[k]!), exists(0, pass.length, (i) => pass[i]! === xs[k]!))));
     invariant(forall(0, index(), (k) => implies(!test(xs[k]!), exists(0, fail.length, (i) => fail[i]! === xs[k]!))));
-    if (test(x)) {
-      pass.push(x);
-      assert(pass[pass.length - 1]! === x);
-      assert(exists(0, pass.length, (i) => pass[i]! === x));
-    } else {
-      fail.push(x);
-      assert(fail[fail.length - 1]! === x);
-      assert(exists(0, fail.length, (i) => fail[i]! === x));
-      assert(forall(0, index(), (k) => implies(!test(xs[k]!), exists(0, fail.length, (i) => fail[i]! === xs[k]!))));
+    if (test(x)) append(pass, x);
+    else {
+      append(fail, x);
+      assert(fail[fail.length - 1]! === x && !test(fail[fail.length - 1]!));
+      assert(forall(0, fail.length - 1, (i) => !test(fail[i]!) && exists(0, index(), (k) => xs[k]! === fail[i]!)));
     }
   }
   return { pass, fail };

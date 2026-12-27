@@ -1344,7 +1344,8 @@ after("key=a=b", "="); // "a=b"
 ```
 
 Proved about the result `r`:
-- `implies(s.includes(separator), s.endsWith(r) && r.length === s.length - s.indexOf(separator) - separator.length)`
+- `implies(s.includes(separator), s.endsWith(r))`
+- `implies(s.includes(separator), r.length === s.length - s.indexOf(separator) - separator.length)`
 - `implies(!s.includes(separator), r === "")`
 
 ### `truncate(s: string, max: int): string`

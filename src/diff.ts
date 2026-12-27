@@ -8,7 +8,7 @@ import { Pool } from "./pool.ts";
 import { solve } from "./solver.ts";
 import { Exec, substitutes } from "./exec.ts";
 import { type FnGoals, Generator, type SpecDef } from "./vcgen.ts";
-import { Unsupported, shapeOf } from "./values.ts";
+import { type Sort, Unsupported, fill, sameSort, shapeOf } from "./values.ts";
 
 export interface Finding { kind: "weaker" | "review"; message: string; example?: { label: string; value: string }[] }
 export interface FunctionDiff { name: string; file: string; line: number; status: "ok" | "weaker" | "review"; findings: Finding[] }
@@ -69,7 +69,8 @@ export const diff = async (paths: string[], ref: string, timeout: number): Promi
   const g0 = new Generator(before), g1 = new Generator(now);
   const changedSpecs = shareSpecs(before, g0, now, g1, current, key);
 
-  const compare = async (old: Fn, fresh: Fn, add: (k: Finding["kind"], m: string, e?: Finding["example"]) => void): Promise<void> => {
+  const compare = async (old: Fn, fresh0: Fn, add: (k: Finding["kind"], m: string, e?: Finding["example"]) => void): Promise<void> => {
+    const fresh = old.error || fresh0.error ? fresh0 : specialized(old, fresh0);
     if (old.total && !fresh.total) add("weaker", "total() was removed: termination is no longer proved");
     if (old.fresh && !fresh.fresh) add("weaker", "fresh() was removed: the result may now be shared");
     fresh.params.forEach((p, i) => {
@@ -113,6 +114,27 @@ export const diff = async (paths: string[], ref: string, timeout: number): Promi
   pool.close();
   report.ok = report.functions.every((f) => f.status === "ok");
   return report;
+};
+
+/**
+ * A function that has become generic, at the types it had before. Callers of the old version use it that way.
+ * Not for `number`: there, `===` on a T and on a number differ for NaN, so those are left for a person to review.
+ */
+const specialized = (old: Fn, fresh: Fn): Fn => {
+  if (!fresh.node.typeParameters || old.node.typeParameters || old.params.length !== fresh.params.length) return fresh;
+  const types = new Map<number, Sort>();
+  const match = (g: Sort, s: Sort): boolean => {
+    if (g.k === "opaque") { const known = types.get(g.id); if (!known) types.set(g.id, s); return !known || sameSort(known, s); }
+    if (g.k === "array" && s.k === "array") return match(g.elem, s.elem);
+    if (g.k === "record" && s.k === "record") return Object.entries(g.fields).every(([f, x]) => Object.hasOwn(s.fields, f) && match(x, s.fields[f]!));
+    if (g.k === "union" && s.k === "union") return g.alts.length === s.alts.length && g.alts.every((x, i) => match(x, s.alts[i]!));
+    if (g.k === "fn" && s.k === "fn") return g.params.length === s.params.length && g.params.every((x, i) => match(x, s.params[i]!)) && match(g.ret, s.ret);
+    return g.k === s.k;
+  };
+  if (!fresh.params.every((p, i) => match(p.sort, old.params[i]!.sort)) || !match(fresh.ret, old.ret)) return fresh;
+  const plain = (s: Sort): boolean => s.k === "int" || s.k === "bool" || s.k === "string";
+  if (![...types.values()].every(plain)) return fresh;
+  return { ...fresh, params: fresh.params.map((p) => ({ ...p, sort: fill(p.sort, types) })), ret: fill(fresh.ret, types) };
 };
 
 /** Spec functions with the same meaning in both versions get one definition, so goals can equate them. */

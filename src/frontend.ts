@@ -6,7 +6,7 @@ import { type Lit, type Sort, Unsupported, fill, leaves, unionOf } from "./value
 export interface Fn {
   id: number;
   name: string;
-  node: ts.FunctionDeclaration | ts.ArrowFunction | ts.FunctionExpression | ts.MethodDeclaration | ts.GetAccessorDeclaration;
+  node: ts.FunctionDeclaration | ts.ArrowFunction | ts.FunctionExpression | ts.MethodDeclaration | ts.GetAccessorDeclaration | ts.ConstructorDeclaration;
   file: ts.SourceFile;
   symbol: ts.Symbol;
   params: { name: string; symbol: ts.Symbol; sort: Sort }[];
@@ -129,6 +129,14 @@ export const baseClass = (checker: ts.TypeChecker, c: ts.ClassLikeDeclaration): 
   return parent && resolveSymbol(checker, parent.expression)?.declarations?.find(ts.isClassLike);
 };
 
+/** The type of a field that starts as a plain literal. As for `let`, an integer literal means int. */
+const literalSort = (e: ts.Expression): Sort | undefined => {
+  if (ts.isStringLiteral(e)) return { k: "string" };
+  if (e.kind === ts.SyntaxKind.TrueKeyword || e.kind === ts.SyntaxKind.FalseKeyword) return { k: "bool" };
+  const n = ts.isPrefixUnaryExpression(e) && e.operator === ts.SyntaxKind.MinusToken ? e.operand : e;
+  return ts.isNumericLiteral(n) ? { k: Number.isSafeInteger(Number(n.text)) ? "int" : "number" } : undefined;
+};
+
 /** Data fields of a class, parents first. Methods and accessors are left out, so using one is refused. */
 export const classSort = (checker: ts.TypeChecker, c: ts.ClassLikeDeclaration, symbol: ts.Symbol, depth = 0): Sort => {
   const fields: Record<string, Sort> = {};
@@ -149,7 +157,9 @@ export const classSort = (checker: ts.TypeChecker, c: ts.ClassLikeDeclaration, s
   for (const m of c.members) {
     if (ts.isPropertyDeclaration(m)) {
       if (m.modifiers?.some((x) => x.kind === ts.SyntaxKind.StaticKeyword || x.kind === ts.SyntaxKind.AccessorKeyword)) continue;
-      add(m, m.name, m.type, !!m.questionToken);
+      const start = !m.type && m.initializer && literalSort(m.initializer);
+      if (start && ts.isIdentifier(m.name) && !Object.hasOwn(fields, m.name.text)) fields[m.name.text] = start;
+      else add(m, m.name, m.type, !!m.questionToken);
     } else if (ts.isConstructorDeclaration(m)) {
       for (const p of m.parameters) if (ts.isParameterPropertyDeclaration(p, m)) add(p, p.name, p.type, !!p.questionToken);
     }
@@ -320,7 +330,7 @@ export const loadProject = (paths: string[], sources?: Sources): Project => {
       const symbol = checker.getSymbolAtLocation(name)!;
       const has = (n: string): boolean => headers.some((h) => h.name === n);
       const fn: Fn = {
-        id: id++, name: owner ? `${owner.name!.text}.${name.text}` : name.text, node, file, symbol, params: [], ret: { k: "void" }, requires: [], ensures: [],
+        id: id++, name: owner ? `${owner.name!.text}.${ts.isConstructorDeclaration(node) ? "constructor" : name.text}` : name.text, node, file, symbol, params: [], ret: { k: "void" }, requires: [], ensures: [],
         total: has("total"), spec: has("spec"), trusted: has("trusted"), modifies: [], fresh: has("fresh"), overrides: [], library: isLibrary(file), body: statements.slice(headers.length),
       };
       fns.set(symbol, fn);
@@ -328,7 +338,11 @@ export const loadProject = (paths: string[], sources?: Sources): Project => {
         if (node.modifiers?.some((m) => m.kind === ts.SyntaxKind.AsyncKeyword) || node.asteriskToken) {
           throw new Unsupported(name, "async functions and generators are not supported");
         }
-        if (owner && !isStatic) {
+        if (ts.isConstructorDeclaration(node)) {
+          if (owner!.heritageClauses?.some((h) => h.token === ts.SyntaxKind.ExtendsKeyword)) throw new Unsupported(name, "constructors of classes that extend another are not supported");
+          for (const h of ["spec", "fresh", "trusted"]) if (has(h)) throw new Unsupported(name, `${h}() is not for constructors`);
+          fn.ret = classSort(checker, owner!, symbol);
+        } else if (owner && !isStatic) {
           if (owner.typeParameters) throw new Unsupported(name, "generic classes are not supported");
           const c = checker.getSymbolAtLocation(owner.name!)!;
           fn.params.push({ name: "this", symbol: THIS, sort: classSort(checker, owner, c) });
@@ -337,10 +351,14 @@ export const loadProject = (paths: string[], sources?: Sources): Project => {
           if (!ts.isIdentifier(p.name) || p.questionToken || p.initializer || p.dotDotDotToken || !p.type) {
             throw new Unsupported(p, "parameters must be plain, typed and required");
           }
-          fn.params.push({ name: p.name.text, symbol: checker.getSymbolAtLocation(p.name)!, sort: paramSort(checker, p.type) });
+          // `constructor(public n: int)` makes both a parameter and a field. The body means the parameter.
+          const symbol = ts.isParameterPropertyDeclaration(p, node) ? checker.getSymbolsOfParameterPropertyDeclaration(p, p.name.text)[0]! : checker.getSymbolAtLocation(p.name)!;
+          fn.params.push({ name: p.name.text, symbol, sort: paramSort(checker, p.type) });
         }
-        if (!node.type) throw new Unsupported(name, "a verified function needs an explicit return type");
-        fn.ret = sortOf(checker, node.type);
+        if (!ts.isConstructorDeclaration(node)) {
+          if (!node.type) throw new Unsupported(name, "a verified function needs an explicit return type");
+          fn.ret = sortOf(checker, node.type);
+        }
         for (const { name: h, call } of headers) {
           const arg = call.arguments[0];
           if (h === "modifies") {
@@ -360,6 +378,7 @@ export const loadProject = (paths: string[], sources?: Sources): Project => {
             if (!arg || !ts.isArrowFunction(arg) || ts.isBlock(arg.body) || arg.parameters.length > 1) {
               throw new Unsupported(call, "write ensures((result) => condition)");
             }
+            if (ts.isConstructorDeclaration(node) && arg.parameters.length) throw new Unsupported(call, "write ensures(() => condition) in a constructor, and use this");
             fn.ensures.push(arg);
           }
         }
@@ -377,6 +396,8 @@ export const loadProject = (paths: string[], sources?: Sources): Project => {
       if (ts.isFunctionDeclaration(s) && s.name && s.body) add(s, s.name);
       else if (ts.isClassDeclaration(s) && s.name) {
         for (const m of s.members) {
+          // Known by its class, which is the name written after `new`.
+          if (ts.isConstructorDeclaration(m) && m.body) add(m, s.name, s);
           if ((ts.isMethodDeclaration(m) || ts.isGetAccessorDeclaration(m)) && m.body && ts.isIdentifier(m.name)) add(m, m.name, s, isStaticMember(m));
         }
       }
