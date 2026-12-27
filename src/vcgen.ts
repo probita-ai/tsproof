@@ -126,6 +126,8 @@ export class Generator {
       visit(fn.node);
       calls.set(fn, out);
     }
+    // A call to a method may reach any method that overrides it.
+    for (const fn of this.p.fns.values()) for (const base of fn.overrides) calls.get(base)?.add(fn);
     const reach = (from: Fn): Set<Fn> => {
       const seen = new Set<Fn>();
       const todo = [...calls.get(from)!];

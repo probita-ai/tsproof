@@ -144,6 +144,8 @@ To say that contents did not change, or that a result is a copy, write `equal(re
 
 To say that a function only changes the order, write `sameItems(result, xs)`. Use it for sorting and shuffling, and repeat it in the loop invariant. For a sort, `xs.slice().sort((a, b) => a - b)` is already understood, and so is `split`: joining the parts with the same separator gives the text back.
 
+In an `async` function, parameters must be simple values such as `int` and `string`, because other code could change an array during an `await`. Write `await load(id)` directly where the result is needed, and give each async function its own contract, or mark one that calls the outside world as `trusted()`.
+
 ## When a proof fails
 
 Each failed goal has a `kind`, often a `counterexample`, and a `hint`.

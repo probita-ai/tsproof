@@ -175,8 +175,11 @@ export class Exec {
   /** Say how the counts of `next` follow from those of `now`, when `gone` was taken out and `item` put in. */
   private recount(now: ArrayVal, next: ArrayVal, gone: string[] | undefined, item: string[] | undefined, st: State): void {
     if (this.joins && now.elem.k === "string" && item && !gone) {
-      const s = this.g.fresh("s"), t = this.joined(next, s);
-      st.facts.push(`(forall ((${s} String)) (! (= ${t} (ite (= ${now.len} 0) ${item[0]} (str.++ ${this.joined(now, s)} ${s} ${item[0]}))) :pattern (${t})))`);
+      // Patterns cannot hold a choice, so the array gets a name of its own.
+      const s = this.g.fresh("s"), len = this.g.fresh("len"), items = this.g.fresh("items"), t = this.joined({ ...next, cols: [items], len }, s);
+      this.out.decls.set(len, "Int");
+      this.out.decls.set(items, "(Array Int String)");
+      st.facts.push(`(= ${len} ${next.len})`, `(= ${items} ${next.cols[0]})`, `(forall ((${s} String)) (! (= ${t} (ite (= ${now.len} 0) ${item[0]} (str.++ ${this.joined(now, s)} ${s} ${item[0]}))) :pattern (${t})))`);
     }
     if (!this.counts) return;
     let b = this.bag(now);
@@ -257,6 +260,7 @@ export class Exec {
       // These run outside any contract, so a call here could lead back to this class unseen.
       const plain = (n: ts.Node): void => {
         if (n.kind === K.ThisKeyword || ts.isCallExpression(n) || (ts.isNewExpression(n) && !this.isCollection(n))) throw new Unsupported(n, "the initial value of a field cannot use 'this' or call anything; set it in the constructor");
+        if (ts.isSpreadElement(n) || (ts.isPropertyAccessExpression(n) && (resolveSymbol(this.checker, n.name)?.flags ?? 0) & ts.SymbolFlags.Accessor)) throw new Unsupported(n, "the initial value of a field cannot use a getter or a spread; set it in the constructor");
         ts.forEachChild(n, plain);
       };
       plain(m.initializer);
@@ -792,7 +796,9 @@ export class Exec {
       st.facts.push(`(= ${out.len} ${xs.len})`, `(forall ((${i} Int)) (! (=> ${inside} ${and(out.cols.map((c, n) => `(= (select ${c} ${i}) ${made[n]})`))}) ${triggers(out.cols, i)}))`);
       // Where the new items, or fields of them, are taken over as they are, they occur as often as before.
       if (this.counts) {
-        const was = made.map((t) => (t.startsWith("(select ") && t.endsWith(` ${i})`) ? t.slice(8, -i.length - 2) : i));
+        // Only an array with one index, not a function of several arguments of which this is the last.
+        const whole = (t: string): boolean => { let open = 0; return ![...t].some((c) => { open += c === "(" ? 1 : c === ")" ? -1 : 0; return open === 0 && c === " "; }); };
+        const was = made.map((t) => (t.startsWith("(select ") && t.endsWith(` ${i})`) && whole(t.slice(8, -i.length - 2)) ? t.slice(8, -i.length - 2) : i));
         this.columns({ ...out, cols: was }).forEach((c, n) => {
           if (c.cols.every((t) => !t.includes(i))) st.facts.push(`(= ${this.bag(this.columns(out)[n]!)} ${this.bag(c)})`);
         });
@@ -865,6 +871,7 @@ export class Exec {
     const no = (why: string): never => { throw new Unsupported(at, `'${fn.name}' cannot be passed as a function: ${why}`); };
     if (m.quant || m.specBody) no("not inside forall, exists or a spec function");
     if (fn.error) no(fn.error.message);
+    if (fn.async) no("it is async");
     if (fn.node.typeParameters) no("it is generic; write (x) => " + fn.name + "(x) instead");
     if (fn.spec) no("it is a spec function, which cannot run");
     if (fn.trusted) no("it is trusted, so it is not known to give the same result each time");
@@ -1100,6 +1107,13 @@ export class Exec {
     if (ts.isObjectLiteralExpression(e)) return this.object(e, st, m);
     if (ts.isArrayLiteralExpression(e)) return this.arrayLiteral(e, st, m);
     if (ts.isCallExpression(e)) return this.call(e, st, m);
+    if (ts.isAwaitExpression(e)) {
+      // Nothing here can go stale: parameters are simple values, and what was made here has not been given to anyone.
+      const c = strip(e.expression), f = ts.isCallExpression(c) ? this.callee(c) : undefined;
+      if (m.contract || !f?.async) throw new Unsupported(e, "await works on a direct call of an async function that has a contract");
+      this.awaited = c;
+      return this.call(c as ts.CallExpression, st, m);
+    }
     if (ts.isNewExpression(e)) return this.isCollection(e) ? this.collection(e, st, m) : this.create(e, st, m);
     throw new Unsupported(e, `${K[e.kind]} is not in the verified subset`);
   }
@@ -1450,6 +1464,8 @@ export class Exec {
     return this.made({ k: "array", elem: kind, cols, len: base ? (size ? `(+ ${start} ${size})` : start) : String(size) }, st, m);
   }
 
+  /** The call that the `await` around it is for. */
+  private awaited?: ts.Node;
   call(e: ts.CallExpression, st: State, m: Mode): Val {
     if (e.questionDotToken) throw new Unsupported(e, "optional calls are not supported");
     if (e.arguments.some(ts.isSpreadElement)) throw new Unsupported(e, "spread arguments are not supported");
@@ -1469,9 +1485,8 @@ export class Exec {
       if (name === "is" && x && y) {
         // A whole number written out counts as a number here, and -0 differs from 0.
         const [a, b] = [x, y].map((n): Val => {
-          const v = this.as(this.eval(n, st, m), (z) => z.k === "number", n, st, m), s = strip(n);
-          if (v.k !== "int" || v.lit === undefined) return v;
-          return { k: "number", t: smtDouble(ts.isPrefixUnaryExpression(s) && s.operator === K.MinusToken && v.lit === 0 ? -0 : (v.lit as number)) };
+          const v = this.as(this.eval(n, st, m), (z) => z.k === "number", n, st, m);
+          return v.k === "int" && v.lit !== undefined ? { k: "number", t: smtDouble(v.lit as number) } : v;
         }) as [Val, Val];
         if (a.k !== "number" || b.k !== "number") throw new Unsupported(e, "Object.is compares two values of type number here; use === for others");
         return { k: "bool", t: `(= ${a.t} ${b.t})` };
@@ -1487,6 +1502,7 @@ export class Exec {
     if (access && !callee) return this.builtin(e, access, st, m, alone, wanted);
     if (!callee) throw new Unsupported(e, `'${e.expression.getText()}' has no contract; add one, or wrap it in a trusted() function`);
     if (callee.error) throw new Unsupported(e, `'${callee.name}' is not usable: ${callee.error.message}`);
+    if (callee.async && this.awaited !== e) throw new Unsupported(e, `'${callee.name}' is async, so write await ${callee.name}(…) right where it is called`);
     if (isMethod && access!.expression.kind === K.SuperKeyword) throw new Unsupported(e, "super calls are not supported");
     const given = isMethod ? [access!.expression, ...e.arguments] : [...e.arguments];
     if (access && !isMethod) {
@@ -2129,7 +2145,7 @@ export class Exec {
     const e = strip(e0);
     if (v.k !== "int" || !ts.isPropertyAccessExpression(e) || ts.isOptionalChain(e) || e.name.text !== "length") return v;
     const type = this.checker.getNonNullableType(this.checker.getTypeAtLocation(e.expression));
-    return this.checker.isArrayType(type) || type.flags & ts.TypeFlags.StringLike ? { k: "number", t: `((_ to_fp 11 53) RNE (to_real ${v.t}))` } : v;
+    return this.checker.isArrayType(type) || type.flags & ts.TypeFlags.StringLike ? { k: "number", t: /^\d+$/.test(v.t) ? smtDouble(Number(v.t)) : `((_ to_fp 11 53) RNE (to_real ${v.t}))` } : v;
   }
 
   /** Any value that fits. Each use gives another one. */
@@ -2514,6 +2530,10 @@ export class Exec {
   /** Assignments, ++/-- and calls made for their contract. */
   effect(e0: ts.Expression, st: State): void {
     const e = strip(e0);
+    if (ts.isAwaitExpression(e)) {
+      this.eval(e, st, CODE);
+      return;
+    }
     if (ts.isCallExpression(e)) {
       this.effectful = e;
       this.eval(e, st, CODE);

@@ -90,13 +90,26 @@ export const showSort = (s: Sort | Val): string => {
   }
 };
 
-/** Structure only: names and class numbers differ between programs. */
-export const shapeOf = (s: Sort): string => JSON.stringify(s, (k, v) => (k === "name" || k === "cls" ? undefined : v));
-/** The same type, down to which class it is. */
-export const sameSort = (a: Sort, b: Sort): boolean => {
-  const text = (s: Sort): string => JSON.stringify(s, (k, v) => (k === "name" ? undefined : v));
-  return text(a) === text(b);
+/** A type as text. Written out by hand, because a field can have any name, also `name`. */
+const describe = (s: Sort, classes: boolean): string => {
+  const go = (x: Sort): string => {
+    switch (x.k) {
+      case "array": return `[${go(x.elem)}]`;
+      case "map": return `map${x.dict ? "*" : ""}<${go(x.key)},${x.val ? go(x.val) : ""}>`;
+      case "record": return `${classes && x.cls !== undefined ? `class ${x.cls}` : ""}{${Object.entries(x.fields).map(([f, y]) => `${JSON.stringify(f)}:${go(y)}`).join()}}`;
+      case "union": return `(${x.alts.map(go).join("|")})`;
+      case "fn": return `(${x.params.map(go).join()})=>${go(x.ret)}`;
+      case "opaque": return `#${x.id}${x.as ? `=${go(x.as)}` : ""}`;
+      case "void": case "null": case "undefined": return x.k;
+      default: return `${x.k}${x.of ? JSON.stringify(x.of) : ""}`;
+    }
+  };
+  return go(s);
 };
+/** Structure only: names and class numbers differ between programs. */
+export const shapeOf = (s: Sort): string => describe(s, false);
+/** The same type, down to which class it is. */
+export const sameSort = (a: Sort, b: Sort): boolean => describe(a, true) === describe(b, true);
 /**
  * Whether an object of type `a` could end up where a `b` is kept. Only a clear no counts: field order, literal types,
  * missing optional fields and extra fields of a child class all make no difference to which object it is.

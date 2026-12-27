@@ -49,7 +49,7 @@ Fix the comparison and it reports `✓ verified`. More in [examples/verified](ex
 | `tsproof audit src` | Finds contracts that are too weak to notice a changed body. |
 | `tsproof diff src --base main` | Fails if any contract is weaker than at a git ref. |
 
-Options: `--json`, `--github` (annotations for GitHub), `--verbose`, `--jobs N`, `--no-cache`, `--timeout MS`, `--dump-smt DIR`. Exit codes: 0 passed, 1 not passed, 2 could not run.
+Options: `--json`, `--github` (annotations for GitHub), `--verbose`, `--jobs N`, `--no-cache`, `--timeout MS`, `--second CMD`, `--dump-smt DIR`. Exit codes: 0 passed, 1 not passed, 2 could not run.
 
 Goals are solved in parallel, and proofs are remembered in `node_modules/.cache/tsproof`, so only what changed is proved again. For a release, use `--no-cache` to prove everything from scratch.
 
@@ -230,10 +230,11 @@ The [VS Code extension](editors/vscode) shows which functions are proved, and wh
 - **Sorting:** `xs.sort((a, b) => a.key - b.key)`, or `b.key - a.key` to go down, where the key is an `int`, and `texts.sort()` for strings. Items that may be `undefined` are refused, because JavaScript puts those last without asking the function.
 - **Whole numbers and fractions:** `int` and `number` are not mixed, except that a length can be used among numbers, as in `total / xs.length`. `Math.round`, `Math.floor`, `Math.ceil` and `Math.trunc` work on both, and `Object.is` compares two values of type `number`.
 - **Values of unknown type:** a parameter can be `unknown`. `typeof`, `Array.isArray` and `===` against a simple value tell what it is, and a function can be a type guard (`x is string`). A guard is never trusted: using the value as a string is proved from the guard's contract. Callers can pass simple values, but not objects or an `int` that isn't written out. Items and fields of an unknown array or object can't be read.
+- **Async functions:** with a contract about the value they resolve to, and `await` on a direct call of another async function that has one. `throws` covers rejection. Other code runs during an `await` and could change anything it shares, so parameters must be simple values, and a result that is an array or object must be `fresh()`. Async methods, `Promise.all` and calls without `await` are refused.
 - **Generic functions:** proved once for every type (see [above](#generic-functions)). Generic interfaces and type aliases work too, but not generic classes.
 - **Functions as parameters:** a parameter can be a function that takes and returns any of these values. Contracts can call it. Callers pass an arrow function, or the name of a `total()` function that has a contract.
 
-Not supported, and reported as an error if used in a verified function: changing an array, `Map` or object that is inside another one that was passed in, or inside an array or `Map` (replace it instead, as in `xs[i] = { ...xs[i]!, price: 1 }` or put a changed copy in its place), `Map` keys that are `number` or objects, other closures, such as returning a function or keeping one in an object, a call to one of your functions inside an arrow given to an array method (`reduce` allows it), `map`, `filter`, `find` and `reduce` in contracts, async code, generic classes, `...rest` when destructuring, calls in optional chains, `finally`, using the value that was caught, bitwise operators on `number`, and calls to functions with no contract. The [roadmap](docs/roadmap.md) lists what is planned.
+Not supported, and reported as an error if used in a verified function: changing an array, `Map` or object that is inside another one that was passed in, or inside an array or `Map` (replace it instead, as in `xs[i] = { ...xs[i]!, price: 1 }` or put a changed copy in its place), `Map` keys that are `number` or objects, other closures, such as returning a function or keeping one in an object, a call to one of your functions inside an arrow given to an array method (`reduce` allows it), `map`, `filter`, `find` and `reduce` in contracts, generators, generic classes, `...rest` when destructuring, calls in optional chains, `finally`, using the value that was caught, bitwise operators on `number`, and calls to functions with no contract. The [roadmap](docs/roadmap.md) lists what is planned.
 
 ## What a pass relies on
 
@@ -245,6 +246,8 @@ Not supported, and reported as an error if used in a verified function: changing
 - Ordinary conditions at run time: enough stack and memory, no replaced built-ins such as `Math.max`, no getters or proxies posing as plain data, and arguments of the declared types (or `--guard`), with no fields beyond the declared ones where an object is spread over another.
 
 If Z3 can't decide a goal in time, the result is "not proved" with exit code 1, never a pass. Each release uses one exact version of Z3. A stronger `invariant`, or an `assert` as a stepping stone, usually helps.
+
+To rely less on Z3, `tsproof check src --second "cvc5 --arrays-exp"` asks another solver to confirm each proof. You install that solver yourself, and any program that reads an SMT-LIB file and prints `sat`, `unsat` or `unknown` works. The run fails if the two disagree. Goals that the second one can't decide still count as proved, and the summary says how many there were. With cvc5 1.5.0 and a limit of 5 seconds, 583 of the 1,019 goals in `tsproof/std` are confirmed and none are disputed.
 
 ## Development
 

@@ -1,7 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import ts from "typescript";
-import { type Lit, OTHER, type Sort, Unsupported, fill, leaves, showSort, unionOf } from "./values.ts";
+import { type Lit, OTHER, type Sort, Unsupported, fill, isScalar, leaves, showSort, unionOf } from "./values.ts";
 
 export interface Fn {
   id: number;
@@ -23,6 +23,8 @@ export interface Fn {
   modifies: ts.Symbol[];
   /** The result is newly made and unshared. */
   fresh: boolean;
+  /** `ret` is then what its promise gives. */
+  async?: boolean;
   /** Contracted methods this one replaces in a parent class. */
   overrides: Fn[];
   body: ts.Statement[];
@@ -295,6 +297,16 @@ export const sortOf = (checker: ts.TypeChecker, t: ts.TypeNode, depth = 0): Sort
   return bad("is not supported");
 };
 
+/** Values that nothing can change, whoever else has them. */
+const simple = (s: Sort): boolean => isScalar(s) || s.k === "null" || s.k === "undefined" || (s.k === "union" && s.alts.every(simple));
+
+/** The `T` in `Promise<T>`. */
+const promised = (checker: ts.TypeChecker, t: ts.TypeNode): ts.TypeNode => {
+  const s = ts.isTypeReferenceNode(t) ? resolveSymbol(checker, t.typeName) : undefined;
+  if (!s || s.name !== "Promise" || !s.declarations?.every((d) => /[\\/]lib\.[^\\/]*\.d\.ts$/.test(d.getSourceFile().fileName))) throw new Unsupported(t, "an async function needs the return type Promise<…>");
+  return (t as ts.TypeReferenceNode).typeArguments![0]!;
+};
+
 /** The type of a parameter, which may also be a function. */
 const paramSort = (checker: ts.TypeChecker, t: ts.TypeNode): Sort => {
   let f: ts.TypeNode = t;
@@ -382,8 +394,11 @@ export const loadProject = (paths: string[], sources?: Sources): Project => {
       };
       fns.set(symbol, fn);
       try {
-        if (node.modifiers?.some((m) => m.kind === ts.SyntaxKind.AsyncKeyword) || node.asteriskToken) {
-          throw new Unsupported(name, "async functions and generators are not supported");
+        if (node.asteriskToken) throw new Unsupported(name, "generators are not supported");
+        if (node.modifiers?.some((m) => m.kind === ts.SyntaxKind.AsyncKeyword)) {
+          if (has("spec")) throw new Unsupported(name, "a spec function cannot be async");
+          if (owner && !isStatic) throw new Unsupported(name, "async methods are not supported: other code could change the object during an await");
+          fn.async = true;
         }
         if (ts.isConstructorDeclaration(node)) {
           for (const h of ["spec", "fresh", "trusted"]) if (has(h)) throw new Unsupported(name, `${h}() is not for constructors`);
@@ -400,12 +415,14 @@ export const loadProject = (paths: string[], sources?: Sources): Project => {
           // `constructor(public n: int)` makes both a parameter and a field. The body means the parameter.
           const symbol = ts.isParameterPropertyDeclaration(p, p.parent) ? checker.getSymbolsOfParameterPropertyDeclaration(p, p.name.text)[0]! : checker.getSymbolAtLocation(p.name)!;
           fn.params.push({ name: p.name.text, symbol, sort: paramSort(checker, p.type) });
+          if (fn.async && !simple(fn.params.at(-1)!.sort)) throw new Unsupported(p, "an async function can only take simple values here: other code could change an array or object during an await");
         }
         if (setter && isStatic) throw new Unsupported(name, "static setters are not supported");
         if (setter && has("fresh")) throw new Unsupported(name, "fresh() is not for setters");
         if (!ts.isConstructorDeclaration(node) && !setter) {
           if (!node.type) throw new Unsupported(name, "a verified function needs an explicit return type");
-          fn.ret = sortOf(checker, node.type);
+          fn.ret = sortOf(checker, fn.async ? promised(checker, node.type) : node.type);
+          if (fn.async && !fn.fresh && fn.ret.k !== "void" && !simple(fn.ret)) throw new Unsupported(node.type, "an async function that gives an array or object needs fresh(): otherwise other code could still change it");
         }
         for (const { name: h, call } of headers) {
           const arg = call.arguments[0];

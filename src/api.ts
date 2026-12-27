@@ -3,7 +3,8 @@ import path from "node:path";
 import ts from "typescript";
 import { type Fn, type Project, loadProject } from "./frontend.ts";
 import { hintFor } from "./hints.ts";
-import { Pool } from "./pool.ts";
+import { Pool, defaultJobs } from "./pool.ts";
+import { type Confirmer, type Second, confirmer } from "./second.ts";
 import { satisfiable, solve } from "./solver.ts";
 import { type FnGoals, Generator, type Obligation } from "./vcgen.ts";
 
@@ -22,6 +23,8 @@ export interface GoalReport extends Location {
   /** A likely next step. */
   hint?: string;
   detail?: string;
+  /** What the second solver said about a goal that Z3 proved. If it disagrees, the goal counts as failed. */
+  second?: Second;
 }
 export interface FunctionReport extends Location {
   name: string;
@@ -51,6 +54,8 @@ export interface Options {
   jobs?: number;
   /** Reuse earlier proofs of identical goals. Default: true. */
   cache?: boolean;
+  /** Command of another solver that is asked to confirm each proof, such as "cvc5". */
+  second?: string;
   dumpSmt?: string; onFunction?: (r: FunctionReport) => void }
 
 /** The exact sources behind each report, so a build emits what was verified even if files change meanwhile. */
@@ -89,9 +94,12 @@ export const verify = async (paths: string[], opts: Options = {}): Promise<Repor
   const goals = own.map((fn) => gen.goals(fn));
   const byFn = new Map<Fn, FunctionReport>();
   const pool = new Pool({ jobs: opts.jobs, cache: opts.cache, from: path.dirname(project.files[0]!.fileName) });
+  let second: Confirmer | undefined;
   try {
-    report.functions = await Promise.all(goals.map((g) => checkFunction(pool, g, gen, timeout, opts.dumpSmt)));
+    second = opts.second === undefined ? undefined : confirmer(opts.second, timeout, opts.jobs ?? defaultJobs());
+    report.functions = await Promise.all(goals.map((g) => checkFunction(pool, g, gen, timeout, opts.dumpSmt, false, second)));
   } finally {
+    second?.close();
     pool.close();
   }
   goals.forEach((g, i) => byFn.set(g.fn, report.functions[i]!));
@@ -112,7 +120,7 @@ export const verify = async (paths: string[], opts: Options = {}): Promise<Repor
   return report;
 };
 
-export const checkFunction = async (pool: Pool, g: FnGoals, gen: Generator, timeout: number, dump?: string, stopEarly = false): Promise<FunctionReport> => {
+export const checkFunction = async (pool: Pool, g: FnGoals, gen: Generator, timeout: number, dump?: string, stopEarly = false, second?: Confirmer): Promise<FunctionReport> => {
   const { fn } = g;
   const r: FunctionReport = {
     ...locate(fn.node), name: fn.name, kind: fn.spec ? "spec" : "code", status: "verified", terminates: fn.total || fn.spec,
@@ -146,6 +154,14 @@ export const checkFunction = async (pool: Pool, g: FnGoals, gen: Generator, time
       if (dump) {
         fs.mkdirSync(dump, { recursive: true });
         fs.writeFileSync(path.join(dump, `${fn.name}-${fn.id}-${String(++n).padStart(3, "0")}-${o.kind}.smt2`), `; ${o.message}\n${a.smt}\n`);
+      }
+      if (a.status === "proved" && second) {
+        const said = await second.ask(a.smt);
+        if (goal.second !== "disagrees" && (said !== "proved" || !goal.second)) goal.second = said;
+        if (said === "disagrees") {
+          Object.assign(goal, { status: "failed", detail: "Z3 proves this, but the second solver says it is false, so one of them is wrong", hint: "Please report this with the file that --dump-smt writes." });
+          break;
+        }
       }
       if (a.status === "proved" || (a.status === "unknown" && goal.status === "unknown")) continue;
       goal.status = a.status;

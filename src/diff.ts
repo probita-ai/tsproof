@@ -80,7 +80,7 @@ export const diff = async (paths: string[], ref: string, timeout: number): Promi
     const had = assumptions(before, old);
     for (const a of assumptions(now, fresh)) if (!had.includes(a)) add("weaker", `assume(${a}) was added: this is taken without proof`);
     if (old.error || fresh.error) return add("review", `cannot compare: ${(old.error ?? fresh.error)!.message}`);
-    if (old.params.length !== fresh.params.length || old.params.some((p, i) => shapeOf(p.sort) !== shapeOf(fresh.params[i]!.sort)) || shapeOf(old.ret) !== shapeOf(fresh.ret)) {
+    if (!!old.async !== !!fresh.async || old.params.length !== fresh.params.length || old.params.some((p, i) => shapeOf(p.sort) !== shapeOf(fresh.params[i]!.sort)) || shapeOf(old.ret) !== shapeOf(fresh.ret)) {
       return add("review", "the signature changed, so the contracts cannot be compared");
     }
     const goals: FnGoals = { fn: fresh, obligations: [], decls: new Map(), assumptions: [], deps: new Set() };

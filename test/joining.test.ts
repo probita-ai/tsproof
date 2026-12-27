@@ -23,7 +23,8 @@ export const ok_build = (xs: readonly string[]): string => { total(); ensures((r
 `, 5000), []));
 
 test("numbers", async () => assert.deepEqual(await mismatches(`
-export const ok_average = (xs: readonly number[]): number => { total(); requires(xs.length === 2 && xs[0]! === 1.5 && xs[1]! === 2.5); ensures((r) => r === 2); return (xs[0]! + xs[1]!) / xs.length; };
+export const ok_average = (): number => { total(); ensures((r) => r === 2); const xs: number[] = [1.5, 2.5]; return (xs[0]! + xs[1]!) / xs.length; };
+export const ok_averageOf = (xs: readonly number[]): number => { total(); requires(xs.length > 0); ensures((r) => Object.is(r, xs[0]! / xs.length)); return xs[0]! / xs.length; };
 export const ok_text = (s: string): number => { total(); ensures((r) => r >= 0.5); return s.length + 0.5; };
 export const no_int = (x: number, n: int): number => { total(); return x / n; };
 export const no_field = (x: number, o: { length: int }): number => { total(); return x / o.length; };

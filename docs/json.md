@@ -22,7 +22,8 @@
       "concrete": true,        // false if the values may not be reachable
       "inputs": [{ "label": "a", "source": "-1" }, { "label": "b", "source": "0" }],
       "hint": "These inputs break the promise. …",
-      "detail": "solver timed out"   // only when status is "unknown"
+      "detail": "solver timed out",  // only when status is "unknown", or the second solver disagrees
+      "second": "proved"       // with --second, for goals Z3 proved: "proved", "unknown" or "disagrees"
     }],
     "reliesOn": [],            // unverified functions this proof depends on
     "assumptions": [],         // each assume(…), with its position and text

@@ -9,7 +9,7 @@ import { type Query, type Raw, ask } from "./query.ts";
 export interface PoolOptions { jobs?: number; cache?: boolean; from: string }
 
 /** Half the cores by default: goals have time limits, and an overloaded machine would miss them. */
-const defaultJobs = (): number => Math.max(1, Math.min(8, Math.floor(os.availableParallelism() / 2)));
+export const defaultJobs = (): number => Math.max(1, Math.min(8, Math.floor(os.availableParallelism() / 2)));
 /** Below this many waiting goals, starting another process costs more than it saves. */
 const PER_WORKER = 6;
 

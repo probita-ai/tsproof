@@ -25,7 +25,7 @@ export const writeTests = (report: Report, dir: string): Written => {
     const failed = r.goals.filter((g) => g.kind === "ensures" && g.status === "failed");
     if (failed.length === 0) continue;
     const fn = byPlace.get(`${r.file}|${r.name}`)!;
-    const why = fn.name.includes(".") ? "tests for class members are not written" : fn.node.typeParameters ? "it is generic, so the solver has no real values for it" : !exported(project, fn) ? "it is not exported" : undefined;
+    const why = fn.name.includes(".") ? "tests for class members are not written" : fn.async ? "it is async" : fn.node.typeParameters ? "it is generic, so the solver has no real values for it" : !exported(project, fn) ? "it is not exported" : undefined;
     if (why) { out.skipped.push({ name: r.name, why }); continue; }
     const tests = failed.map((g) => testFor(project, fn, g));
     for (const t of tests) if (typeof t === "string") out.skipped.push({ name: r.name, why: t });

@@ -1,7 +1,7 @@
 // False proofs that a review found before they were released. Each must stay refused.
 import assert from "node:assert/strict";
 import { after, test } from "node:test";
-import { mismatches } from "./helpers.ts";
+import { check, fn, mismatches } from "./helpers.ts";
 after(() => setTimeout(() => process.exit(), 50));
 
 test("an object that is kept under a slightly different type", async () => assert.deepEqual(await mismatches(`
@@ -47,3 +47,36 @@ export const no_shorthand = (): int => { total(); ensures((r) => r === 1); const
 export const no_plain = (): int => { total(); ensures((r) => r === 1); const ys: int[] = [1, 2]; bump(ys, (i) => ys.length > 0 ? ys[0]! : 0); return ys[1]!; };
 export const ok_fixed = (): int => { total(); ensures((r) => r === 1); const ys: int[] = [1, 2], x = ys[0]!; bump(ys, (i) => x); return ys[1]!; };
 `), []));
+
+test("recursion that goes through an override", async () => {
+  const r = await check(`
+export class A { m(): int { total(); ensures((r) => r === 0); return this.n(); } n(): int { total(); ensures((r) => r === 0); return 0; } }
+export class B extends A { override n(): int { total(); ensures((r) => r === 0); return this.m(); } }
+export const go = (): int => { total(); ensures((r) => r === 0); return new B().m(); };`);
+  assert.deepEqual(r.functions.map((f) => `${f.name} ${f.status}`), ["A.m unsupported", "A.n verified", "B.n unsupported", "go conditional"]);
+  assert.match(fn(r, "A.m").error!.message, /recursion needs decreases/);
+});
+
+test("the initial value of a field that runs a getter", async () => assert.deepEqual(await mismatches(`
+export class B { static get v(): int { total(); return 1; } static get r(): number { total(); return Math.random(); } }
+export class no_A { y: int = B.v; z: int; constructor() { total(); ensures(() => this.z === 0); this.z = 0; } }
+export class Plain { y: number = B.r; }
+export const no_pick = (i: int): number => { total(); return new Plain().y; };
+`), []));
+
+test("fields called name and cls", async () => assert.deepEqual(await mismatches(`
+export interface P { name: string; city: string }
+export interface Q { city: string; name: string }
+export interface N { name: int; cls: int }
+export interface M { cls: int; name: int }
+export const no_pick = (c: boolean, xs: readonly P[], ys: readonly Q[]): string => { total(); requires(!c && xs.length === 1 && ys.length === 1); ensures((r) => r === ys[0]!.city); const z = c ? xs : ys; return z[0]!.name; };
+export const no_count = (xs: readonly N[], ys: readonly M[]): void => { total(); requires(xs.length === 1 && ys.length === 1 && xs[0]!.name === 1 && xs[0]!.cls === 2 && ys[0]!.name === 2 && ys[0]!.cls === 1); ensures(() => T.sameItems(xs, ys)); };
+export const ok_same = (c: boolean, xs: readonly P[], ys: readonly P[]): int => { total(); ensures((r) => r === (c ? xs.length : ys.length)); const z = c ? xs : ys; return z.length; };
+`), []));
+
+test("zero with two minus signs, and goals the solver could not read", async () => assert.deepEqual(await mismatches(`
+export const bad_ensures_zero = (): number => { total(); ensures((r) => Object.is(r, -(-0))); return -0.0; };
+export const ok_zero = (): number => { total(); ensures((r) => Object.is(r, -0)); return -0.0; };
+export const ok_map = (xs: readonly int[], f: (a: int, b: int) => int): int[] => { total(); fresh(); ensures((r) => implies(xs.length === 0, T.sameItems(r, xs))); return xs.map((x, i) => f(7, i)); };
+export const bad_ensures_pop = (xs: string[]): void => { total(); modifies(xs); requires(xs.length < 5); ensures(() => 1 > 2 && T.sameItems(xs, old(xs))); xs.sort(); xs.pop(); xs.push("a"); const s = xs.join(); };
+`, 4000), []));
