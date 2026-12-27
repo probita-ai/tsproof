@@ -6,7 +6,7 @@ You say what a function needs and what it promises. `tsproof` proves the promise
 
 [Documentation](https://probita-ai.github.io/tsproof/) · [Guide for AI agents](docs/agents.md) · [JSON format](docs/json.md) · [Roadmap](docs/roadmap.md)
 
-> **Status: early (0.2).** It covers a subset of TypeScript and has not been independently reviewed. Anything outside the subset is refused, not guessed at.
+> **Status: early (0.3).** It covers a subset of TypeScript and has not been independently reviewed. Anything outside the subset is refused, not guessed at.
 
 ## Try it
 
