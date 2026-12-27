@@ -47,8 +47,8 @@ export const ok_nan = (a: number): boolean => { total(); ensures((r) => implies(
 export const ok_map = (m: ReadonlyMap<string, int>): Map<string, int> => { total(); fresh(); ensures((r) => T.equal(r, m)); return new Map(m); };
 export const bad_ensures_map = (m: ReadonlyMap<string, int>): Map<string, int> => { total(); fresh(); ensures((r) => T.equal(r, m)); const c = new Map(m); c.set("a", 1); return c; };
 export const ok_generic = <V>(xs: readonly V[]): V[] => { total(); fresh(); ensures((r) => T.equal(r, xs)); return xs.slice(); };
-export const no_types = (a: int, b: string): boolean => { total(); ensures(() => T.equal<unknown>(a, b)); return true; };
-export const no_class = (a: Box, p: { n: int }): boolean => { total(); ensures(() => T.equal(a, p)); return true; };
+export const bad_ensures_types = (a: int, b: string): boolean => { total(); ensures(() => T.equal<unknown>(a, b)); return true; };
+export const bad_ensures_class = (a: Box, p: { n: int }): boolean => { total(); ensures(() => T.equal(a, p)); return true; };
 export const no_inCode = (a: int): boolean => { total(); return T.equal(a, 1); };
 `), []));
 

@@ -149,7 +149,16 @@ const overlap = (a: Sort, b: Sort): boolean => {
   // Any two of these can be empty.
   if ((a.k === "map" && (b.k === "map" || b.k === "record")) || (b.k === "map" && a.k === "record")) return true;
   const x = (a as { of?: Lit[] }).of, y = (b as { of?: Lit[] }).of;
-  return a.k === b.k && (!x || !y || x.some((l) => y.includes(l)));
+  return (a.k === b.k || (isNumeric(a) && isNumeric(b))) && (!x || !y || x.some((l) => y.includes(l)));
+};
+const isNumeric = (s: Sort): boolean => s.k === "int" || s.k === "number";
+/** Whether a value of type `from` can be used as a `to`, which may have more optional fields. */
+export const takes = (to: Sort, from: Sort): boolean => {
+  if (from.k === "union") return from.alts.every((a) => takes(to, a));
+  if (to.k === "union") return to.alts.some((a) => takes(a, from));
+  if (to.k === "record" && from.k === "record") return to.cls === from.cls && Object.keys(from.fields).every((f) => Object.hasOwn(to.fields, f)) && Object.entries(to.fields).every(([f, x]) => takes(x, Object.hasOwn(from.fields, f) ? from.fields[f]! : { k: "undefined" }));
+  if (from.k === "array" || from.k === "map") return sameSort(to, from);
+  return sameSort(widen(to), widen(from)) && covers(to, from);
 };
 /**
  * Whether two values of this type can have the same contents and yet be different alternatives, as in `A | B` for two
@@ -160,7 +169,8 @@ export const ambiguous = (s: Sort): boolean => {
     case "union": return s.alts.some((a, i) => ambiguous(a) || s.alts.some((b, j) => j > i && overlap(a, b)));
     case "array": return ambiguous(s.elem);
     case "record": return Object.values(s.fields).some(ambiguous);
-    case "map": return !!s.val && ambiguous(s.val);
+    // At run time a key that is there with the value undefined counts like one that is not there.
+    case "map": return !!s.val && (ambiguous(s.val) || (!!s.dict && overlap(s.val, { k: "undefined" })));
     default: return false;
   }
 };

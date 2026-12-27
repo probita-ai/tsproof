@@ -73,7 +73,7 @@ Contracts are ordinary function calls at the top of a function or class method, 
 | `index()` | Position of the current item in a `for...of` loop. In an `invariant`, the number of items already handled. In `for (const [i, x] of xs.entries())`, `i` means the same. |
 | `forall(lo, hi, (i) => p)`, `exists(…)`, `implies(p, q)` | For use inside contracts. |
 | `forall(map, (key) => p)`, `exists(map, …)` | The same over the keys of a `Map` or dictionary, or the items of a `Set`. |
-| `equal(a, b)` | `a` and `b` have the same contents, however deep. `NaN` equals `NaN`. Not for a type like `A \| B` where an `A` and a `B` can look the same: compare their fields. |
+| `equal(a, b)` | `a` and `b` have the same contents, however deep. `NaN` equals `NaN`. |
 | `sameItems(a, b)` | Two arrays hold the same items, each as often, in any order. For `number`, 0 and -0 are different items. Works for simple items, and objects without optional fields. |
 | `assume(p)`, `trusted()` | Accept a fact, or a whole function, without proof. Always listed in the report. |
 
@@ -159,7 +159,7 @@ export const last = <T>(xs: readonly T[], otherwise: T): T => {
 };
 ```
 
-In a contract, `===` on a `T` means "the same value", with the same contents. Code can't use `===` or `typeof` on a `T`, because the answer depends on the type. Take a function that compares instead, such as `same: (a: T, b: T) => boolean`. The type filled in can't include `null` or `undefined`. For `number`, the same value means what `Object.is` says: 0 and -0 differ, and `NaN` is the same as itself.
+In a contract, `===` on a `T` means "the same value", with the same contents. Code can't use `===` or `typeof` on a `T`, because the answer depends on the type. Take a function that compares instead, such as `same: (a: T, b: T) => boolean`. The type filled in can't include `null` or `undefined`. It also can't be a union like `A | B` where an `A` and a `B` can have the same contents, such as two classes with the same fields. For `number`, the same value means what `Object.is` says: 0 and -0 differ, and `NaN` is the same as itself.
 
 ## Proved utilities
 

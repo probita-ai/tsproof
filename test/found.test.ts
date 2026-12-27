@@ -278,12 +278,43 @@ export class B { constructor(public v: int) {} }
 const eq = <V>(a: V, b: V): boolean => { spec(); return T.equal(a, b); };
 type S = { kind: "s"; r: int };
 type C = { kind: "c"; r: int };
-export const no_classes = (a: A, b: B): { l: A | B; s: A | B } => { total(); requires(a.v === 1 && b.v === 1); ensures((r) => !T.equal(r.l, r.s)); return { l: a, s: b }; };
+export const bad_ensures_classes_differ = (a: A, b: B): { l: A | B; s: A | B } => { total(); requires(a.v === 1 && b.v === 1); ensures((r) => !T.equal(r.l, r.s)); return { l: a, s: b }; };
 export const no_generic = (a: A, b: B): { l: A | B; s: A | B } => { total(); requires(a.v === 1 && b.v === 1); ensures((r) => !eq<A | B>(r.l, r.s)); return { l: a, s: b }; };
 export const no_optional = (a: { a: int }, b: { a: int; b?: int }): { l: { a: int } | { a: int; b?: int; c?: int }; s: { a: int } | { a: int; b?: int; c?: int } } => { total(); ensures((r) => !T.equal(r.l, r.s)); return { l: a, s: b }; };
-export const no_empty = (a: int[], b: string[]): (int[] | string[])[] => { total(); requires(a.length === 0 && b.length === 0); ensures((r) => !T.equal(r[0]!, r[1]!)); return [a, b]; };
+export const bad_ensures_empty_differ = (a: int[], b: string[]): (int[] | string[])[] => { total(); requires(a.length === 0 && b.length === 0); ensures((r) => !T.equal(r[0]!, r[1]!)); return [a, b]; };
 export const ok_kinds = (x: S | C): S | C => { total(); ensures((r) => T.equal(r, x)); return x; };
 export const ok_kinds_generic = (x: S | C): S | C => { total(); ensures((r) => eq<S | C>(r, x)); return x; };
 export const ok_simple = (x: int | string | null): int | string | null => { total(); ensures((r) => T.equal(r, x)); return x; };
+export const ok_alike = (a: A, b: B): { l: A | B; s: A | B } => { total(); requires(a.v === b.v); ensures((r) => T.equal(r.l, r.s)); return { l: a, s: b }; };
 export const ok_field = (x: A | B): int => { total(); ensures((r) => r === x.v); return x.v; };
+`), []));
+
+test("equal() on types that line up in more than one way", async () => assert.deepEqual(await mismatches(`
+type I = { t: int };
+type N = { t: number };
+type A = { k: "p"; v: int };
+type B = { k: "q"; v: int };
+type D = Record<string, int | undefined>;
+const eq = <V>(a: V, b: V): boolean => { spec(); return T.equal(a, b); };
+const second = <V>(a: V, b: V): V => { total(); ensures((r) => r === b); return b; };
+export const no_numbers = (a: I, b: N): (I | N)[] => { total(); requires(a.t === 1 && b.t === 1); ensures((r) => r.length === 2 && !T.equal(r[0]!, r[1]!)); return [a, b]; };
+export const bad_ensures_swapped_differ = (x: A | B, y: B | A): boolean => { total(); requires(x.k === "p" && y.k === "p" && x.v === y.v); ensures((r) => r && !T.equal([x], [y])); return true; };
+export const bad_ensures_swapped_map_differ = (x: Map<string, A | B>, y: Map<string, B | A>): boolean => { total(); requires(x.size === 0 && y.size === 0); ensures((r) => r && !T.equal(x, y)); return true; };
+export const bad_ensures_unsure_differ = (s: string, y: A | B): boolean => { total(); requires(s === "q" && y.k === "q" && y.v === 1); ensures((r) => r && !T.equal({ k: s, v: 1 }, y)); return true; };
+export const bad_ensures_missing_differ = (a: D, b: D): boolean => { total(); requires(Object.hasOwn(a, "k") && !Object.hasOwn(b, "k")); ensures((r) => r && !T.equal(a, b)); return true; };
+export const no_missing_generic = (a: D, b: D): boolean => { total(); requires(Object.hasOwn(a, "k") && !Object.hasOwn(b, "k")); ensures((r) => r && !eq<D>(a, b)); return true; };
+export const ok_literal = (): A | B => { total(); ensures((r) => T.equal(r, { k: "q", v: 3 }) && !T.equal(r, { k: "p", v: 3 })); return { k: "q", v: 3 }; };
+export const ok_same = (x: A | B): (A | B)[] => { total(); fresh(); ensures((r) => T.equal(r, [x])); return [x]; };
+export const ok_plain = (a: Record<string, int>, b: Record<string, int>): boolean => { total(); requires(Object.hasOwn(a, "k") && !Object.hasOwn(b, "k")); ensures((r) => r && !T.equal(a, b)); return true; };
+export const ok_optional = (p: { a: int; b?: int }): int => { total(); ensures((r) => r === 7); const t = second(p, { a: 7 }); return t.a; };
+`, 3000), []));
+
+test("a missing value is not filled in by its type", async () => assert.deepEqual(await mismatches(`
+type Q = { a: "q" };
+export const bad_ensures_only = (c: boolean): "q" | undefined => { total(); requires(c); ensures((r) => r! === "q"); return c ? undefined : "q"; };
+export const bad_ensures_only_field = (c: boolean): Q | null => { total(); requires(c); ensures((r) => r!.a === "q"); return c ? null : { a: "q" }; };
+export const bad_ensures_listed = (a: "q" | undefined): boolean => { total(); requires(a === undefined); ensures((r) => r && [{ v: a! }][0]!.v === "q"); return true; };
+export const bad_ensures_equal = (x: { a?: Q }, y: { a: Q }): boolean => { total(); requires(x.a === undefined); ensures((r) => r && T.equal(x, y)); return true; };
+export const ok_unequal = (x: { a?: Q }, y: { a: Q }): boolean => { total(); requires(x.a === undefined); ensures((r) => r && !T.equal(x, y)); return true; };
+export const ok_present = (r: "q" | undefined): string => { total(); requires(r !== undefined); ensures((s) => s === r! && r! === "q"); return r!; };
 `), []));

@@ -2,7 +2,7 @@ import ts from "typescript";
 import { CLASSES, type Fn, THIS, classSort, baseClass, collectionSort, contractName, isSuperCall, resolveSymbol, sortOf } from "./frontend.ts";
 import {
   OTHER, ASCII, SHARED, TooNarrow, ambiguous, and, type ArrayVal, type FnSort, type Lit, MAX_SAFE, type MapSort, type MapVal, SPACE, type RecordVal, type Scalar, type Sort, Unsupported, type Val, assemble, blank, couldBe, covers, exactly, fill, holdsAggregate, inRange, isGeneric, isScalar,
-  itemAt, leaves, sameSort, seal, shapeOf, showSort, smtDouble, smtInt, smtScalar, smtString, unionOf, valueAt, widen,
+  itemAt, leaves, sameSort, seal, shapeOf, showSort, smtDouble, smtInt, smtScalar, smtString, takes, unionOf, valueAt, widen,
 } from "./values.ts";
 import { type FnGoals, type Generator, type Obligation, isRandom } from "./vcgen.ts";
 
@@ -448,6 +448,43 @@ export class Exec {
     st.facts.push(goal);
   }
 
+  /** What `equal` finds at run time for two values of any types: only contents count. */
+  private alike(a: Val, b: Val, at: ts.Node, st: State, m: Mode): string {
+    const no = (): never => { throw new Unsupported(at, `${showSort(a)} and ${showSort(b)} are different types, so equal(...) cannot compare them`); };
+    if (a.k === "absent" || b.k === "absent") return "false";
+    if (a.k === "union") return anyOf(a.alts.flatMap((x, i) => { const t = this.alike(x, b, at, st, m); return t === "false" ? [] : [`(and (= ${a.tag} ${i}) ${t})`]; }));
+    if (b.k === "union") return this.alike(b, a, at, st, m);
+    if (isScalar(a) && isScalar(b)) {
+      const [x, y] = [a, b].map((v): Val => (v.k === "int" && v.lit !== undefined && (a.k === "number" || b.k === "number") ? { k: "number", t: smtDouble(v.lit as number) } : v)) as [Val, Val];
+      if (x.k === y.k) return this.identical(x, y);
+      return [x.k, y.k].every((k) => k === "int" || k === "number") ? no() : "false";
+    }
+    if (a.k === "opaque" || b.k === "opaque") {
+      const [t, other] = a.k === "opaque" ? [a, b] : [b as Extract<Val, { k: "opaque" }>, a];
+      if (isNullish(other) || (t.id === OTHER && isScalar(other))) return "false";
+      return other.k === "opaque" && other.id === t.id ? this.identical(a, b) : no();
+    }
+    if (a.k === "record" && b.k === "record") {
+      const field = (v: RecordVal, f: string): Val => (Object.hasOwn(v.fields, f) ? v.fields[f]! : { k: "undefined" });
+      return and([...new Set([...Object.keys(a.fields), ...Object.keys(b.fields)])].map((f) => this.alike(field(a, f), field(b, f), at, st, m)));
+    }
+    if (a.k === "array" && b.k === "array") {
+      const i = this.g.fresh("i"), item = this.alike(itemAt(a, i), itemAt(b, i), at, st, m);
+      return `(and (= ${a.len} ${b.len}) (forall ((${i} Int)) (=> (and (<= 0 ${i}) (< ${i} ${a.len})) ${item})))`;
+    }
+    if (a.k === "map" && b.k === "map") {
+      if (a.dict !== b.dict || !a.val !== !b.val || a.key.k !== b.key.k) return no();
+      const k = this.g.fresh("k"), [mine, yours] = [`(select ${a.has} ${k})`, `(select ${b.has} ${k})`], missing: Val = { k: "undefined" };
+      const same = a.val ? this.alike(valueAt(a, k), valueAt(b, k), at, st, m) : "true";
+      // In a plain object, a key with the value undefined counts like one that is not there.
+      if (a.dict) return `(forall ((${k} ${leaves(a.key)[0]})) (ite ${mine} (ite ${yours} ${same} ${this.alike(valueAt(a, k), missing, at, st, m)}) (=> ${yours} ${this.alike(valueAt(b, k), missing, at, st, m)})))`;
+      return `(and (= ${a.size} ${b.size}) (forall ((${k} ${leaves(a.key)[0]})) (and (= ${mine} ${yours}) (=> ${mine} ${same}))))`;
+    }
+    if ((a.k === "map" && b.k === "record") || (a.k === "record" && b.k === "map")) return no();
+    if (a.k === "fn" || b.k === "fn") return no();
+    return a.k === b.k ? "true" : "false";
+  }
+
   /** Same result for a caller: NaN matches NaN, and 0 matches -0 as it does under ===. */
   identical(a: Val, b: Val): string {
     if (a.k === "record" && b.k === "record") return `(and true ${Object.keys(a.fields).map((f) => this.identical(a.fields[f]!, b.fields[f]!)).join(" ")})`;
@@ -721,10 +758,11 @@ export class Exec {
   }
   /**
    * Some value of the type that nothing else is known about, and a new one each time. One that is shared could
-   * be asked to be two things at once, and everything follows from a contradiction.
+   * be asked to be two things at once, and everything follows from a contradiction. In a contract it is not limited
+   * to literals either: if `r` may be undefined, `r! === "a"` must not hold just because "a" is all it could be.
    */
   private anything(s: Sort, st: State, m: Mode): Val {
-    const before = new Set(this.out.decls.keys()), v = this.freshVal(s, "missing", st);
+    const before = new Set(this.out.decls.keys()), v = this.freshVal(m.contract ? widen(s) : s, "missing", st);
     for (const [name, sort] of this.out.decls) if (!before.has(name)) {
       this.positions.add(name);
       if (m.specBody) SHARED.set(name, sort);
@@ -1055,7 +1093,8 @@ export class Exec {
     }
     if (a.k === "opaque" && b.k === "opaque" && a.id === b.id) { const y = b.parts; return { ...a, parts: a.parts.map((x, i) => `(ite ${c} ${x} ${y[i]})`) }; }
     if (a.k === b.k && !isScalar(a) && a.k !== "opaque" && a.k !== "record" && a.k !== "union" && a.k !== "array" && a.k !== "map") return a;
-    if (a.k === "union" && b.k === "union" && sameSort(this.sortOfVal(a, st.heap), this.sortOfVal(b, st.heap))) {
+    // Which literals each may be makes no difference here, and what comes out allows both.
+    if (a.k === "union" && b.k === "union" && sameSort(widen(this.sortOfVal(a, st.heap)), widen(this.sortOfVal(b, st.heap)))) {
       const y = b;
       return { k: "union", name: a.name, tag: `(ite ${c} ${a.tag} ${y.tag})`, alts: a.alts.map((x, i) => this.ite(c, x, y.alts[i]!, at, st, m)) };
     }
@@ -1757,10 +1796,9 @@ export class Exec {
       const needed = (all: Sort[], narrow: Sort[]): Sort[] => {
         if (!ambiguous(unionOf(all))) return all;
         let left = all.map((s, i) => ({ s, t: narrow[i]! }));
-        for (const x of [...left]) if (left.some((y) => y !== x && sameKind(y.s, x.t) && covers(y.s, x.t))) left = left.filter((y) => y !== x);
+        for (const x of [...left]) if (left.some((y) => y !== x && takes(y.s, x.t))) left = left.filter((y) => y !== x);
         return left.map((x) => x.s);
       };
-      const sameKind = (to: Sort, from: Sort): boolean => (from.k === "union" ? from.alts.every((a) => sameKind(to, a)) : (to.k === "union" ? to.alts : [to]).some((a) => sameSort(widen(a), widen(from))));
       const settle = (): void => {
         for (const [i, a] of loose) if (!firm.has(i)) types.set(i, a.some((s) => s.k === "number") && a.every((s) => s.k === "number" || s.k === "int") ? { k: "number" } : unionOf(needed(a, tight.get(i) ?? a).map((s) => (isScalar(s) ? { k: s.k } : s))));
         for (const [i, a] of firm) types.set(i, a);
@@ -1808,7 +1846,7 @@ export class Exec {
       if (!s) throw new Unsupported(e, `the type for ${name} is not clear here; write it out, as in ${callee.name}<int>(…)`);
       const alts = s.k === "union" ? s.alts : [s];
       if (alts.some((a) => a.k === "null" || a.k === "undefined" || a.k === "void")) throw new Unsupported(e, `${name} would be ${showSort(s)} here, and a type argument cannot include null or undefined`);
-      if (ambiguous(s)) throw new Unsupported(e, `${name} would be ${showSort(s)} here, where two values can have the same contents without being the same alternative`);
+      if (ambiguous(s)) throw new Unsupported(e, `${name} would be ${showSort(s)} here, where two values can have the same contents and still differ in another way`);
       if (alts.some((a) => a.k === "fn") || leaves(s).length === 0) throw new Unsupported(e, `${name} cannot be ${showSort(s)}`);
     });
     if (!m.contract) this.inferred.set(e, types);
@@ -1907,15 +1945,9 @@ export class Exec {
       const hard = (s: Sort): boolean => s.k === "fn" || s.k === "void" || (s.k === "array" ? hard(s.elem) : s.k === "map" ? !!s.val && hard(s.val) : s.k === "record" ? Object.values(s.fields).some(hard) : s.k === "union" && s.alts.some(hard));
       const [x, y] = [this.sortOfVal(a, st.heap), this.sortOfVal(b, st.heap)];
       if (hard(x) || hard(y)) throw new Unsupported(e, `functions cannot be compared, so equal(...) does not work on ${showSort(x)}`);
-      const unclear = [x, y].find(ambiguous);
-      if (unclear) throw new Unsupported(e, `two values of type ${showSort(unclear)} can have the same contents without being the same alternative, so equal(...) cannot compare them; compare their fields`);
-      if (sameSort(x, y)) return { k: "bool", t: this.identical(a, b) };
-      // One side may be written more narrowly, such as an object without its optional fields.
-      const wide = [[a, y, b], [b, x, a]] as const, use = wide.find(([v, to]) => this.fits(v, to, st.heap));
-      // They may also differ only in which literals they allow, which says nothing about whether they are equal.
-      if (!use && sameSort(widen(x), widen(y))) return { k: "bool", t: this.identical(a, b) };
-      if (!use) throw new Unsupported(e, `${showSort(x)} and ${showSort(y)} are different types, so equal(...) cannot compare them`);
-      return { k: "bool", t: this.identical(this.coerce(use[0], use[1], e, st, m), use[2]) };
+      // Comparing which alternative each one is only works if that says all there is to say.
+      if (sameSort(x, y) && !ambiguous(x)) return { k: "bool", t: this.identical(a, b) };
+      return { k: "bool", t: this.alike(a, b, e, st, m) };
     }
     if (name === "sameItems") {
       const [a, b] = e.arguments.map((x) => this.as(this.eval(x, st, m), (v) => v.k === "array", x, st, m)) as [ArrayVal, ArrayVal];
