@@ -1,21 +1,18 @@
-import { decreases, ensures, forall, fresh, type int, invariant, modifies, old, requires, total } from "tsproof";
+import { decreases, ensures, forall, fresh, type int, invariant, modifies, old, requires, sameItems, total } from "tsproof";
 
-/**
- * Sorts in place by insertion. The contract covers the order and the length. It does not say that
- * the items are the original ones, so on its own it would also accept filling the array with zeros.
- */
+/** Sorts in place by insertion. The items are the original ones, each as often as before. */
 export const sort = (xs: int[]): void => {
   total();
   modifies(xs);
-  ensures(() => xs.length === old(xs).length);
+  ensures(() => sameItems(xs, old(xs)));
   ensures(() => forall(0, xs.length, (j) => forall(0, j, (i) => xs[i]! <= xs[j]!)));
   for (let end = 1; end < xs.length; end++) {
-    invariant(1 <= end);
+    invariant(1 <= end && sameItems(xs, old(xs)));
     invariant(forall(0, end, (j) => j >= xs.length || forall(0, j, (i) => xs[i]! <= xs[j]!)));
     decreases(xs.length - end);
     let at = end;
     while (at > 0 && xs[at - 1]! > xs[at]!) {
-      invariant(0 <= at && at <= end);
+      invariant(0 <= at && at <= end && sameItems(xs, old(xs)));
       // Sorted, apart from the item still moving left.
       invariant(forall(0, end + 1, (j) => j === at || forall(0, j, (i) => i === at || xs[i]! <= xs[j]!)));
       invariant(forall(at + 1, end + 1, (j) => xs[at]! <= xs[j]!));

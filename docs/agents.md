@@ -73,6 +73,79 @@ export const highest = (xs: readonly int[]): int => {
 };
 ```
 
+## Functions as parameters
+
+Call the parameter in the contract as you do in the code:
+
+```ts
+export const any = (xs: readonly int[], test: (x: int) => boolean): boolean => {
+  total();
+  ensures((r) => r === exists(0, xs.length, (i) => test(xs[i]!)));
+  for (const x of xs) {
+    invariant(forall(0, index(), (i) => !test(xs[i]!)));
+    if (test(x)) return true;
+  }
+  return false;
+};
+
+export const anyAbove = (xs: readonly int[], limit: int): boolean => {
+  total();
+  ensures((r) => r === exists(0, xs.length, (i) => xs[i]! > limit));
+  return any(xs, (x) => x > limit);
+};
+```
+
+A function you pass must be safe for **every** input, because the receiver may call it with anything. So `(x) => x + 1` is not proved: it overflows for the largest integer. Limit the value first, as in `(x) => Math.min(x, 1000) + 1`. To call your own functions, pass one by name instead of calling it inside an arrow.
+
+## Generic functions
+
+Inside a generic function, a `T` can only be moved around: stored, returned, or passed on. Don't use `===`, `typeof` or a field on it. In contracts, `===` on a `T` means "the same value".
+
+```ts
+export const count = <T>(xs: readonly T[], test: (x: T) => boolean): int => {
+  total();
+  ensures((r) => 0 <= r && r <= xs.length);
+  let n = 0;
+  for (const x of xs) {
+    invariant(0 <= n && n <= index());
+    if (test(x)) n++;
+  }
+  return n;
+};
+```
+
+If the message says the type for `T` is not clear, write it out: `none<int>()`. If `T` stands for an object that the caller can still change, pass a copy such as `{ ...item }`.
+
+## Map and Set
+
+`get` gives `undefined` for a missing key, so prove `map.has(key)` before `map.get(key)!`, or use `??`. State what happens to every other key with `forall(map, …)`:
+
+```ts
+export const setPrice = (prices: Map<string, int>, item: string, price: int): void => {
+  total();
+  modifies(prices);
+  ensures(() => prices.get(item) === price);
+  ensures(() => forall(old(prices), (k) => k === item || prices.get(k) === old(prices).get(k)));
+  prices.set(item, price);
+};
+```
+
+An object used as a dictionary, such as `Record<string, int>`, works the same way, with one trap: every object already has `toString` and similar names. Read an unknown key like this:
+
+```ts
+counts[word] = Object.hasOwn(counts, word) ? counts[word]! + 1 : 1;
+```
+
+Writing the key `"__proto__"` is refused too, so add `requires(word !== "__proto__")` or use a `Map`.
+
+`Map` keys must be `int`, `string` or `boolean`. Use `set`, `add`, `delete` and `clear` as statements of their own. Nothing is known about the order of `[...set]`. To name the keys in an invariant, list them first: `const keys = [...map.keys()]`.
+
+To say that contents did not change, or that a result is a copy, write `equal(result, xs)`.
+
+To say that a function only changes the order, write `sameItems(result, xs)`. Use it for sorting and shuffling, and repeat it in the loop invariant. For a sort, `xs.slice().sort((a, b) => a - b)` is already understood, and so is `split`: joining the parts with the same separator gives the text back.
+
+In an `async` function, parameters must be simple values such as `int` and `string`, because other code could change an array during an `await`. Write `await load(id)` directly where the result is needed, and give each async function its own contract, or mark one that calls the outside world as `trusted()`.
+
 ## When a proof fails
 
 Each failed goal has a `kind`, often a `counterexample`, and a `hint`.
@@ -88,8 +161,11 @@ Each failed goal has a `kind`, often a `counterexample`, and a `hint`.
 | `type` | The value may be null, undefined or another type | Test for it first |
 | `decreases` | The loop or recursion may not end | Choose a measure that falls every time and never goes below 0 |
 | `alias` | A changed argument is also passed as another argument | Pass a copy |
+| `argument` | A built-in method would throw, or do something special, with this argument | Rule the value out with a check or `requires` |
 | `length` | An array could get an invalid length | Bound the number of items |
-| `throw` | A `throw` can be reached | Rule the case out |
+| `throw` | A `throw`, or a call to a function that has `throws(…)`, can be reached | Rule the case out, catch it, or add `throws(…)` |
+| `key` | A key could be a name that every object has, such as `toString` | Check `Object.hasOwn(object, key)` first, or use a `Map` |
+| `throws` | The function throws in other cases than its `throws(…)` says | Make the check and the condition agree |
 | `override` | A method breaks the contract of the one it replaces | Accept as much and promise as much |
 | `trivial` | The postconditions hold whatever is returned | Say what the result is |
 | `vacuous` | No input meets `requires` | Fix the contradiction |
@@ -122,6 +198,25 @@ export const clear = (xs: int[]): void => {
 };
 ```
 
-Say what stays the same as well as what changes: callers know nothing about a changed array beyond the `ensures`. Mark a function `fresh()` when it returns a new array or object, so that callers may change the result.
+In a contract, test that a value is there before using it: `r !== undefined && r > 0`, not `r! > 0`, which cannot be proved when `r` may be `undefined`. Say what stays the same as well as what changes: callers know nothing about a changed array beyond the `ensures`. Mark a function `fresh()` when it returns a new array or object, so that callers may change the result.
+
+## Arrays of objects and arrays
+
+Items that are objects or arrays can be read, added and replaced, but not changed in place:
+
+```ts
+export const discount = (items: { price: int; name: string }[], i: int): void => {
+  total();
+  modifies(items);
+  requires(0 <= i && i < items.length && items[i]!.price > 0);
+  ensures(() => items.length === old(items).length);
+  ensures(() => items[i]!.price === old(items)[i]!.price - 1);
+  items[i] = { ...items[i]!, price: items[i]!.price - 1 };
+};
+```
+
+What you put in an array must be new or unchangeable. `items.push(item)` is refused if `item` was made in this function and could change later; `items.push({ ...item })` works. A `fresh()` array is new, but objects in it may be shared.
+
+The same goes for replacing an array or object in a field: `this.items = []` and `this.items = items.slice()` work, and `this.items = items` is refused if `items` could change later. After calling a function that may replace a field, you know only what its `ensures` says about that field.
 
 The JSON format is described in [json.md](json.md).

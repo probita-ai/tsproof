@@ -5,6 +5,7 @@ import { type FunctionReport, type Report, verify } from "./api.ts";
 import { type AuditReport, audit } from "./audit.ts";
 import { emit } from "./build.ts";
 import { type DiffReport, diff } from "./diff.ts";
+import { VERSIONS } from "./pool.ts";
 import { writeTests } from "./tests.ts";
 
 const HELP = `tsproof: prove that TypeScript functions meet their contracts
@@ -20,10 +21,12 @@ const HELP = `tsproof: prove that TypeScript functions meet their contracts
   --jobs N        solver processes to run at once (default: half the cores, at most 8)
   --no-cache      prove everything again, ignoring earlier results
   --guard         with build: exported functions check argument types and requires at run time
+  --second CMD    with check: also ask another solver, such as cvc5, to confirm each proof
   --json          machine-readable report
   --verbose       list proved goals too
   --timeout MS    solver limit per goal (default 10000)
   --dump-smt DIR  save each goal as an SMT-LIB file
+  --version       show the versions of tsproof and the solver
 
 Exit codes: 0 proved, 1 not proved, 2 could not run (type errors, bad usage, no contracts)
 `;
@@ -49,7 +52,7 @@ const printFunction = (f: FunctionReport, verbose: boolean): void => {
     }
     console.log(`    ${color("red", g.status === "failed" ? "✗" : "?")} ${g.kind}: ${g.message}`);
     console.log(color("dim", `      ${at(g)}${g.returnLine ? `, for the return on line ${g.returnLine}` : ""}`));
-    if (g.detail) console.log(`      ${g.detail}; not proved and not disproved`);
+    if (g.detail) console.log(`      ${g.detail}${g.second ? "" : "; not proved and not disproved"}`);
     if (g.counterexample?.length) {
       console.log(`      ${g.concrete ? "counterexample" : "possible counterexample"}: ${g.counterexample.map((c) => `${c.label} = ${c.value}`).join(", ")}`);
     }
@@ -73,7 +76,9 @@ const printSummary = (r: Report): void => {
   const parts = [`${n("verified")} verified`];
   for (const s of ["conditional", "failed", "unsupported", "trusted"]) if (n(s)) parts.push(`${n(s)} ${s === "failed" ? "not proved" : s}`);
   if (assumed) parts.push(`${assumed} assumed`);
-  console.log(`\n${r.ok ? color("green", "PASS") : color("red", "FAIL")}  ${parts.join(", ")}`);
+  console.log(`\n${r.ok ? color("green", "PASS") : color("red", "FAIL")}  ${parts.join(", ")}  ${color("dim", `(${r.solver})`)}`);
+  const asked = r.functions.flatMap((f) => f.goals).filter((g) => g.second), said = (s: string): number => asked.filter((g) => g.second === s).length;
+  if (asked.length) console.log(`Second solver: ${said("proved")} of ${asked.length} goals confirmed, ${said("unknown")} undecided, ${said("disagrees")} disagreed`);
   if (r.unchecked.length) console.log(color("dim", `Not checked, no contract: ${r.unchecked.join(", ")}`));
 };
 
@@ -107,18 +112,19 @@ const main = async (): Promise<number> => {
   const { values: v, positionals } = parseArgs({
     allowPositionals: true,
     options: {
-      json: { type: "boolean", default: false }, verbose: { type: "boolean", default: false }, help: { type: "boolean", short: "h" },
+      json: { type: "boolean", default: false }, verbose: { type: "boolean", default: false }, help: { type: "boolean", short: "h" }, version: { type: "boolean" },
       timeout: { type: "string", default: "10000" }, out: { type: "string" }, "dump-smt": { type: "string" },
       guard: { type: "boolean", default: false }, tests: { type: "string" }, github: { type: "boolean", default: false },
-      jobs: { type: "string" }, "no-cache": { type: "boolean", default: false }, base: { type: "string" },
+      jobs: { type: "string" }, "no-cache": { type: "boolean", default: false }, base: { type: "string" }, second: { type: "string" },
     },
   });
   const [command, ...paths] = positionals;
   if (v.help) { console.log(HELP); return 0; }
+  if (v.version) { console.log(`tsproof ${VERSIONS.tsproof}, ${VERSIONS.solver}`); return 0; }
   const timeout = Number(v.timeout);
   const jobs = v.jobs === undefined ? undefined : Number(v.jobs);
   const cache = !v["no-cache"];
-  if (!["check", "build", "audit", "diff"].includes(command ?? "") || paths.length === 0 || (command === "build" && !v.out) || (command === "diff" && !v.base) || (v.guard && command !== "build") || (v.tests && command !== "check") || (jobs !== undefined && !(Number.isInteger(jobs) && jobs > 0)) || !(Number.isInteger(timeout) && timeout > 0)) {
+  if (!["check", "build", "audit", "diff"].includes(command ?? "") || paths.length === 0 || (command === "build" && !v.out) || (command === "diff" && !v.base) || (v.guard && command !== "build") || (v.second !== undefined && command !== "check") || (v.tests && command !== "check") || (jobs !== undefined && !(Number.isInteger(jobs) && jobs > 0)) || !(Number.isInteger(timeout) && timeout > 0)) {
     console.error(HELP);
     return 2;
   }
@@ -129,7 +135,7 @@ const main = async (): Promise<number> => {
     if (v.github) d.errors.concat(d.functions.flatMap((f) => f.findings.map((x) => ({ file: f.file, line: f.line, column: 1, message: `${f.name}: ${x.message}` })))).forEach(annotate);
     return d.errors.length ? 2 : d.ok ? 0 : 1;
   }
-  const report = await verify(paths, { timeout, jobs, cache, dumpSmt: v["dump-smt"], onFunction: v.json ? undefined : (f) => printFunction(f, v.verbose) });
+  const report = await verify(paths, { timeout, jobs, cache, dumpSmt: v["dump-smt"], second: v.second, onFunction: v.json ? undefined : (f) => printFunction(f, v.verbose) });
   if (command === "audit") {
     if (!v.json) printSummary(report);
     if (!report.ok) {

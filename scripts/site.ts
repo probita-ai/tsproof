@@ -22,16 +22,20 @@ ${list("Requires", e.requires)}${list(e.signature.endsWith(": void") ? "Proved a
 const CONTRACTS: [string, string][] = [
   ["requires(p)", "Callers must prove `p`. The body may rely on it."],
   ["ensures((r) => p)", "`p` holds for the returned value `r`."],
+  ["throws(p)", "The function throws exactly when `p` holds of its arguments."],
   ["total()", "The function always terminates."],
   ["invariant(p)", "Holds every time a loop condition is evaluated."],
   ["decreases(n)", "An integer that falls on each pass or recursive call and never goes below 0."],
-  ["modifies(x)", "The function may change this array or object."],
+  ["modifies(x)", "The function may change this array, object, `Map` or `Set`."],
   ["old(x)", "The value of `x` when the function was called."],
   ["fresh()", "The returned array or object is new, so callers may change it."],
   ["assert(p)", "Prove `p` here, then use it."],
   ["spec()", "A proof-only function that contracts can call."],
   ["forall(lo, hi, (i) => p)", "`p` holds for every `i` from `lo` up to but not including `hi`."],
   ["exists(lo, hi, (i) => p)", "`p` holds for at least one such `i`."],
+  ["forall(map, (key) => p)", "The same for every key of a `Map` or item of a `Set`. `exists` works this way too."],
+  ["equal(a, b)", "`a` and `b` have the same contents, however deep."],
+  ["sameItems(a, b)", "Two arrays hold the same items, each as often, in any order."],
   ["implies(p, q)", "`q` holds whenever `p` does."],
   ["index()", "Position of the current item in a `for...of` loop."],
   ["assume(p), trusted()", "Accept a fact, or a whole function, without proof. Always listed in the report."],
@@ -88,6 +92,7 @@ article{border-top:1px solid var(--line);padding:20px 0}
 h3{margin:0;font-size:16px}
 h3 a{text-decoration:none}
 h3 code{font-size:16px}
+#library h3{margin:24px 0 8px;font-size:18px}
 #roadmap h3{margin:24px 0 8px;font-size:18px}
 #roadmap ul{margin:0;padding-left:20px}
 #roadmap li{margin:6px 0}
@@ -142,11 +147,29 @@ npx tsproof check src</pre>
 </section>
 <section id="library">
 <h2>Use the library</h2>
-<p><code>tsproof/std</code> has ${count} functions for integers, integer arrays and strings. Each one is proved to do what its contract says, to always finish, and never to overflow a safe integer, as long as its “Requires” conditions hold. Those conditions are not checked at run time.</p>
-<pre>npm install tsproof
+<p><code>tsproof/std</code> has ${count} functions for integers, numbers, arrays, strings, objects used as dictionaries and values of unknown type. Each one is proved to do what its contract says, to always finish, and never to overflow a safe integer, as long as its “Requires” conditions hold. Those conditions are not checked at run time.</p>
+<p>Use it for working with arrays, sorting and searching, grouping and counting, rounding, and changing text or dictionaries. You don’t need to write contracts to use it. If you do, the checker can rely on everything these functions promise.</p>
+<h3>Install</h3>
+<pre>npm install tsproof</pre>
+<h3>Import</h3>
+<pre><i>// Load everything.</i>
+import * as std from "tsproof/std";
+std.sum([3, 4, 5]); <i>// 12</i>
 
-import { clamp, sum } from "tsproof/std";</pre>
-<p>To try them here, open your browser’s console and call, for example, <code>std.sum([3, 4, 5])</code>.</p>
+<i>// Load only the functions you name.</i>
+import { clamp, groupBy } from "tsproof/std";
+clamp(15, 0, 10); <i>// 10</i>
+
+<i>// Load one group.</i>
+import * as array from "tsproof/std/array";
+import { mapValues } from "tsproof/std/object";
+import { meanBy } from "tsproof/std/number";
+
+<i>// In a CommonJS file.</i>
+const { chunk } = require("tsproof/std");</pre>
+<p>The groups are ${all.map((g) => `<a href="#group-${g.id}"><code>${g.id}</code></a>`).join(", ")}. The library runs in Node and in browsers, and loads no other package. Bundlers can leave out the functions you don’t use.</p>
+<h3>Try it here</h3>
+<p>Open your browser’s console and call, for example, <code>std.sum([3, 4, 5])</code>.</p>
 </section>
 ${all.map((g) => `<section class="group"><h2 id="group-${g.id}">${g.title}</h2><p><code>import { … } from "tsproof/std/${g.id}"</code></p>${g.entries.map(item(g.id)).join("")}</section>`).join("\n")}
 <section id="roadmap">
@@ -195,5 +218,5 @@ if (import.meta.main) {
   fs.mkdirSync(path.join(out, "std"), { recursive: true });
   fs.writeFileSync(path.join(out, "index.html"), page());
   fs.writeFileSync(path.join(out, ".nojekyll"), "");
-  for (const f of ["index", "int", "array", "sorted", "string"]) fs.copyFileSync(path.join(root, `dist/std/${f}.js`), path.join(out, `std/${f}.js`));
+  for (const f of ["index", "int", "number", "object", "unknown", "array", "sorted", "string", "callback", "nested"]) fs.copyFileSync(path.join(root, `dist/std/${f}.js`), path.join(out, `std/${f}.js`));
 }

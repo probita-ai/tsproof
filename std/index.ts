@@ -1,7 +1,33 @@
 export {
-  concat, count, countTo, drop, equals, fill, first, includes, indexOf, indexOfMax, indexOfMin, isUnique, last, lastIndexOf,
-  max, min, nth, startsWith, sum, sumTo, swap, take, unique,
+  at, compact, concat, count, countTo, difference, drop, dropRight, equals, fill, first, includes, indexOf,
+  indexOfMax, indexOfMin, initial, intersection, isUnique, last, lastIndexOf, max, min, nth, pull, pullAll, range,
+  rangeRight, removeAt, replaceAll, reverse, sample, sampleSize, shuffle, startsWith, sum, sumTo, swap, tail, take, takeRight, union, unique,
+  without, xor,
 } from "./array.ts";
-export { clamp, inRange, isEven, isOdd, midpoint, sign, wrap } from "./int.ts";
-export { isSorted, sortedIndex, sortedIndexOf, sortedLastIndex } from "./sorted.ts";
-export { after, before, removePrefix, removeSuffix, truncate } from "./string.ts";
+export {
+  countIf, countIfTo, differenceBy, differenceWith, dropRightWhile, dropWhile, findLast, findLastIndex,
+  includesWith, intersectionBy, intersectionWith, maxBy, minBy, partition, pullAllBy, pullAllWith, reject, remove,
+  sortedIndexBy, sortedLastIndexBy, sortedUniqueBy, sumBy, sumByTo, takeRightWhile, takeWhile, times, unionBy,
+  unionWith, uniqueBy, uniqueWith, xorBy, xorWith,
+} from "./callback.ts";
+export {
+  clamp, inRange, isEven, isOdd, midpoint, random, sign, wrap,
+} from "./int.ts";
+export {
+  chunk, column, flatMap, flatten, sizeByTo, sizeTo, unzip, zip, zipWith,
+} from "./nested.ts";
+export {
+  isSorted, sort, sortBy, sortByDescending, sortText, sortedIndex, sortedIndexOf, sortedLastIndex, sortedLastIndexOf, sortedUnique,
+} from "./sorted.ts";
+export {
+  finiteOr, isBoolean, isNullish, isNumber, isObject, isString, stringOr,
+} from "./unknown.ts";
+export {
+  after, before, capitalize, lowerFirst, pad, padEnd, padStart, removePrefix, removeSuffix, repeat, repeatTo, trimEnd, trimStart, truncate,
+} from "./string.ts";
+export {
+  addByTo, addTo, ceilTo, floorTo, mean, meanBy, roundTo,
+} from "./number.ts";
+export {
+  assign, countBy, countNameTo, defaults, findKey, get, groupBy, has, invert, isEmpty, keyBy, keys, mapValues, omit, omitBy, pick, pickBy, values, zipObject,
+} from "./object.ts";

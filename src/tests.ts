@@ -2,13 +2,14 @@ import fs from "node:fs";
 import path from "node:path";
 import ts from "typescript";
 import { type GoalReport, type Report, verifiedSources } from "./api.ts";
-import { type Fn, type Project, THIS, contractName, resolveSymbol } from "./frontend.ts";
+import { type Fn, type Project, contractName, resolveSymbol } from "./frontend.ts";
 
 const MARK = "// Written by tsproof from a counterexample. Keep it as a regression test, or run tsproof again to replace it.";
 const HELPERS: Record<string, string> = {
-  forall: "const forall = (lo: number, hi: number, p: (i: number) => boolean): boolean => { for (let i = lo; i < hi; i++) if (!p(i)) return false; return true; };",
-  exists: "const exists = (lo: number, hi: number, p: (i: number) => boolean): boolean => { for (let i = lo; i < hi; i++) if (p(i)) return true; return false; };",
-  implies: "const implies = (p: boolean, q: boolean): boolean => !p || q;",
+  forall: "const forall = (lo: any, hi: any, p?: (i: number) => boolean): boolean => { if (!p) return (lo instanceof Map || lo instanceof Set ? [...lo.keys()] : Object.keys(lo)).every((k) => hi(k)); for (let i = lo; i < hi; i++) if (!p(i)) return false; return true; };",
+  exists: "const exists = (lo: any, hi: any, p?: (i: number) => boolean): boolean => { if (!p) return (lo instanceof Map || lo instanceof Set ? [...lo.keys()] : Object.keys(lo)).some((k) => hi(k)); for (let i = lo; i < hi; i++) if (p(i)) return true; return false; };",
+  equal: 'const equal = (a: any, b: any): boolean => a === b || (a !== a && b !== b) || (!!a && !!b && typeof a === "object" && typeof b === "object" && (Array.isArray(a) !== Array.isArray(b) || (Array.isArray(a) && a.length !== b.length) ? false : a instanceof Set || a instanceof Map ? b.size === a.size && [...a.keys()].every((k: any) => b.has(k) && (a instanceof Set || equal(a.get(k), b.get(k)))) : [...new Set([...Object.keys(a), ...Object.keys(b)])].every((k) => equal(a[k], b[k]))));',
+  sameItems: 'const equal = (a: any, b: any): boolean => a === b || (a !== a && b !== b) || (!!a && !!b && typeof a === "object" && typeof b === "object" && (Array.isArray(a) !== Array.isArray(b) || (Array.isArray(a) && a.length !== b.length) ? false : a instanceof Set || a instanceof Map ? b.size === a.size && [...a.keys()].every((k: any) => b.has(k) && (a instanceof Set || equal(a.get(k), b.get(k)))) : [...new Set([...Object.keys(a), ...Object.keys(b)])].every((k) => equal(a[k], b[k])))); const sameItems = (a: any, b: any): boolean => { const left = [...b]; return a.length === b.length && a.every((x: any) => { const i = left.findIndex((y: any) => equal(x, y)); if (i >= 0) left.splice(i, 1); return i >= 0; }); };',
 };
 
 export interface Written { written: string[]; skipped: { name: string; why: string }[] }
@@ -23,7 +24,7 @@ export const writeTests = (report: Report, dir: string): Written => {
     const failed = r.goals.filter((g) => g.kind === "ensures" && g.status === "failed");
     if (failed.length === 0) continue;
     const fn = byPlace.get(`${r.file}|${r.name}`)!;
-    const why = !exported(project, fn) ? "it is not exported" : fn.params.some((p) => p.symbol === THIS) ? "tests for class methods are not written" : undefined;
+    const why = fn.name.includes(".") ? "tests for class members are not written" : fn.async ? "it is async" : fn.node.typeParameters ? "it is generic, so the solver has no real values for it" : !exported(project, fn) ? "it is not exported" : undefined;
     if (why) { out.skipped.push({ name: r.name, why }); continue; }
     const tests = failed.map((g) => testFor(project, fn, g));
     for (const t of tests) if (typeof t === "string") out.skipped.push({ name: r.name, why: t });
@@ -38,7 +39,7 @@ export const writeTests = (report: Report, dir: string): Written => {
     const needed = [...new Set([r.name, ...good.flatMap((t) => t.imports)])].sort();
     fs.writeFileSync(file, [
       MARK, `import assert from "node:assert/strict";`, `import { test } from "node:test";`, `import { ${needed.join(", ")} } from ${JSON.stringify(from)};`, "",
-      ...helpers.map((h) => HELPERS[h]!), ...(helpers.length ? [""] : []), good.map((t) => t.code).join("\n\n"), "",
+      ...helpers.filter((h) => h !== "equal" || !helpers.includes("sameItems")).map((h) => HELPERS[h]!), ...(helpers.length ? [""] : []), good.map((t) => t.code).join("\n\n"), "",
     ].join("\n"));
     out.written.push(file);
   }
@@ -79,6 +80,14 @@ const testFor = (p: Project, fn: Fn, g: GoalReport): Test | string => {
       const name = `${arg.getText()}Before`;
       if (!before.includes(name)) before.push(name);
       edits.push({ from: n.getStart(), to: n.end, text: name });
+      return;
+    }
+    if (contract === "implies") {
+      // Written out, so that the second part only runs when the first holds.
+      const [p, q] = (n as ts.CallExpression).arguments as unknown as [ts.Expression, ts.Expression];
+      edits.push({ from: n.getStart(), to: p.getStart(), text: "(!(" }, { from: p.end, to: q.getStart(), text: ") || (" }, { from: q.end, to: n.end, text: "))" });
+      visit(p);
+      visit(q);
       return;
     }
     if (contract && Object.hasOwn(HELPERS, contract)) helpers.push(contract);

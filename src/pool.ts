@@ -9,7 +9,7 @@ import { type Query, type Raw, ask } from "./query.ts";
 export interface PoolOptions { jobs?: number; cache?: boolean; from: string }
 
 /** Half the cores by default: goals have time limits, and an overloaded machine would miss them. */
-const defaultJobs = (): number => Math.max(1, Math.min(8, Math.floor(os.availableParallelism() / 2)));
+export const defaultJobs = (): number => Math.max(1, Math.min(8, Math.floor(os.availableParallelism() / 2)));
 /** Below this many waiting goals, starting another process costs more than it saves. */
 const PER_WORKER = 6;
 
@@ -25,6 +25,8 @@ const canonical = (q: Query): Query => {
 };
 
 const version = (name: string): string => (createRequire(import.meta.url)(name) as { version: string }).version;
+/** What is really installed, which a lockfile or an override may have changed. */
+export const VERSIONS = { tsproof: version("../package.json"), solver: `z3-solver ${version("z3-solver/package.json")}` };
 
 export class Pool {
   private jobs: number;
@@ -42,7 +44,7 @@ export class Pool {
     for (let d = path.resolve(from); d !== path.dirname(d); d = path.dirname(d)) {
       if (fs.existsSync(path.join(d, "node_modules"))) { this.dir = path.join(d, "node_modules/.cache/tsproof"); break; }
     }
-    this.salt = `1|${version("../package.json")}|${version("z3-solver/package.json")}`;
+    this.salt = `1|${VERSIONS.tsproof}|${VERSIONS.solver.split(" ")[1]}`;
   }
 
   async solve(q: Query): Promise<Raw> {

@@ -9,7 +9,7 @@ export const check = async (source: string, timeout = 20_000): Promise<Report> =
   const dir = path.join(TMP, `${process.pid}-${n++}`);
   fs.mkdirSync(dir, { recursive: true });
   const file = path.join(dir, "input.ts");
-  fs.writeFileSync(file, `import * as T from "tsproof";\nimport { assert, assume, decreases, ensures, fresh, exists, forall, implies, index, type int, invariant, modifies, old, requires, spec, total, trusted } from "tsproof";\n${source}`);
+  fs.writeFileSync(file, `import * as T from "tsproof";\nimport { assert, assume, decreases, ensures, fresh, exists, forall, implies, index, type int, invariant, modifies, old, requires, spec, throws, total, trusted } from "tsproof";\n${source}`);
   try {
     return await verify([file], { timeout });
   } finally {
@@ -27,12 +27,12 @@ export const fn = (r: Report, name: string): FunctionReport => {
  * `bad_<kind>_…` has an unproved goal of that kind, and `no_…` is refused as outside the subset.
  * Returns a description of every function that went another way.
  */
-export const mismatches = async (source: string): Promise<string[]> => {
-  const r = await check(source);
+export const mismatches = async (source: string, timeout?: number): Promise<string[]> => {
+  const r = await check(source, timeout);
   if (r.errors.length) return r.errors.map((e) => `${e.line}: ${e.message}`);
   const out: string[] = [];
   for (const f of r.functions) {
-    const name = f.name.replace(/.*\./, "");
+    const name = f.name.split(".").find((x) => /^(ok|bad|no)_/.test(x)) ?? f.name.replace(/.*\./, "");
     const [want, kind] = name.split("_");
     const open = f.goals.filter((g) => g.status !== "proved");
     const right = want === "ok" ? f.status === "verified" : want === "bad" ? open.some((g) => g.kind === kind) : want === "no" ? f.status === "unsupported" : ["verified", "trusted"].includes(f.status);

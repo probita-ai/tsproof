@@ -1,12 +1,12 @@
 import fs from "node:fs";
 import path from "node:path";
 import ts from "typescript";
-import { type Lit, type Scalar, type Sort, Unsupported, unionOf } from "./values.ts";
+import { type Lit, OTHER, type Sort, Unsupported, fill, isScalar, leaves, showSort, unionOf } from "./values.ts";
 
 export interface Fn {
   id: number;
   name: string;
-  node: ts.FunctionDeclaration | ts.ArrowFunction | ts.FunctionExpression | ts.MethodDeclaration;
+  node: ts.FunctionDeclaration | ts.ArrowFunction | ts.FunctionExpression | ts.MethodDeclaration | ts.GetAccessorDeclaration | ts.SetAccessorDeclaration | ts.ConstructorDeclaration;
   file: ts.SourceFile;
   symbol: ts.Symbol;
   params: { name: string; symbol: ts.Symbol; sort: Sort }[];
@@ -14,6 +14,8 @@ export interface Fn {
   requires: ts.Expression[];
   ensures: ts.ArrowFunction[];
   decreases?: ts.Expression;
+  /** It throws when one of these holds on entry, and only then. */
+  throws: ts.Expression[];
   total: boolean;
   spec: boolean;
   trusted: boolean;
@@ -21,6 +23,8 @@ export interface Fn {
   modifies: ts.Symbol[];
   /** The result is newly made and unshared. */
   fresh: boolean;
+  /** `ret` is then what its promise gives. */
+  async?: boolean;
   /** Contracted methods this one replaces in a parent class. */
   overrides: Fn[];
   body: ts.Statement[];
@@ -35,6 +39,8 @@ export interface Project {
   checker: ts.TypeChecker;
   files: ts.SourceFile[];
   fns: Map<ts.Symbol, Fn>;
+  /** A setter has the same symbol as its getter, so setters are in `fns` under a key found here. */
+  setters: Map<ts.Symbol, ts.Symbol>;
   tsErrors: ts.Diagnostic[];
   /** Contract calls that no verified function owns. Reported, so they cannot be silently skipped. */
   stray: ts.CallExpression[];
@@ -46,7 +52,7 @@ export interface Project {
 /** Stands for `this` wherever parameters are looked up. */
 export const THIS = { name: "this" } as ts.Symbol;
 
-const HEADER = new Set(["requires", "ensures", "decreases", "total", "spec", "trusted", "modifies", "fresh"]);
+const HEADER = new Set(["requires", "ensures", "decreases", "total", "spec", "trusted", "modifies", "fresh", "throws"]);
 
 export const collectFiles = (inputs: string[]): string[] => {
   const out: string[] = [];
@@ -104,8 +110,12 @@ const isContractFile = (file: string): boolean => {
 };
 
 export const resolveSymbol = (checker: ts.TypeChecker, node: ts.Node): ts.Symbol | undefined => {
-  const s = checker.getSymbolAtLocation(node);
-  return s && s.flags & ts.SymbolFlags.Alias ? checker.getAliasedSymbol(s) : s;
+  // In `{ xs }` the name is both a new property and a variable. The variable is what matters.
+  const s = ts.isShorthandPropertyAssignment(node.parent) && node.parent.name === node ? checker.getShorthandAssignmentValueSymbol(node.parent) : checker.getSymbolAtLocation(node);
+  if (s && s.flags & ts.SymbolFlags.Alias) return checker.getAliasedSymbol(s);
+  // The compiler sometimes gives a member another symbol where it is used. Its declaration has the original.
+  const d = s && s.flags & ts.SymbolFlags.Transient ? s.valueDeclaration : undefined;
+  return d && ts.isClassElement(d) && d.name ? checker.getSymbolAtLocation(d.name) ?? s : s;
 };
 
 /** Name of the tsproof contract function this node calls, decided by symbol and not by spelling. */
@@ -129,9 +139,24 @@ export const baseClass = (checker: ts.TypeChecker, c: ts.ClassLikeDeclaration): 
   return parent && resolveSymbol(checker, parent.expression)?.declarations?.find(ts.isClassLike);
 };
 
+/** `super(…);` in a constructor. */
+export const isSuperCall = (s: ts.Node | undefined): s is ts.ExpressionStatement & { expression: ts.CallExpression } =>
+  !!s && ts.isExpressionStatement(s) && ts.isCallExpression(s.expression) && s.expression.expression.kind === ts.SyntaxKind.SuperKeyword;
+
+/** The type of a field that starts as a plain literal. As for `let`, an integer literal means int. */
+const literalSort = (e: ts.Expression): Sort | undefined => {
+  if (ts.isStringLiteral(e)) return { k: "string" };
+  if (e.kind === ts.SyntaxKind.TrueKeyword || e.kind === ts.SyntaxKind.FalseKeyword) return { k: "bool" };
+  const n = ts.isPrefixUnaryExpression(e) && e.operator === ts.SyntaxKind.MinusToken ? e.operand : e;
+  return ts.isNumericLiteral(n) ? { k: Number.isSafeInteger(Number(n.text)) ? "int" : "number" } : undefined;
+};
+
 /** Data fields of a class, parents first. Methods and accessors are left out, so using one is refused. */
+/** The type of each class seen so far, by its number. */
+export const CLASSES = new Map<number, Extract<Sort, { k: "record" }>>();
 export const classSort = (checker: ts.TypeChecker, c: ts.ClassLikeDeclaration, symbol: ts.Symbol, depth = 0): Sort => {
   const fields: Record<string, Sort> = {};
+  if (c.typeParameters) throw new Unsupported(c, "generic classes are not supported");
   const parent = baseClass(checker, c);
   if (parent) {
     const p = checker.getSymbolAtLocation(parent.name!);
@@ -148,12 +173,26 @@ export const classSort = (checker: ts.TypeChecker, c: ts.ClassLikeDeclaration, s
   for (const m of c.members) {
     if (ts.isPropertyDeclaration(m)) {
       if (m.modifiers?.some((x) => x.kind === ts.SyntaxKind.StaticKeyword || x.kind === ts.SyntaxKind.AccessorKeyword)) continue;
-      add(m, m.name, m.type, !!m.questionToken);
+      const start = !m.type && m.initializer && literalSort(m.initializer);
+      if (start && ts.isIdentifier(m.name) && !Object.hasOwn(fields, m.name.text)) fields[m.name.text] = start;
+      else add(m, m.name, m.type, !!m.questionToken);
     } else if (ts.isConstructorDeclaration(m)) {
       for (const p of m.parameters) if (ts.isParameterPropertyDeclaration(p, m)) add(p, p.name, p.type, !!p.questionToken);
     }
   }
-  return { k: "record", name: symbol.name, fields, cls: classId(symbol) };
+  const cls = classId(symbol), sort: Sort = { k: "record", name: symbol.name, fields, cls };
+  CLASSES.set(cls, sort);
+  return sort;
+};
+
+/** `Map<K, V>` or `Set<K>`, from what is written between the angle brackets. */
+export const collectionSort = (checker: ts.TypeChecker, at: ts.Node, args: readonly ts.TypeNode[], depth = 0): Sort => {
+  const bad = (why: string): never => { throw new Unsupported(at, `'${at.getText()}' is not supported: ${why}`); };
+  const key = sortOf(checker, args[0]!, depth + 1);
+  if (key.k !== "int" && key.k !== "string" && key.k !== "bool") return bad(`keys must be int, string or boolean, not ${showSort(key)}`);
+  if (!args[1]) return { k: "map", key };
+  const val = sortOf(checker, args[1], depth + 1);
+  return leaves(val).length ? { k: "map", key, val } : bad("its values hold nothing");
 };
 
 export const sortOf = (checker: ts.TypeChecker, t: ts.TypeNode, depth = 0): Sort => {
@@ -168,7 +207,10 @@ export const sortOf = (checker: ts.TypeChecker, t: ts.TypeNode, depth = 0): Sort
     case ts.SyntaxKind.StringKeyword: return { k: "string" };
     case ts.SyntaxKind.VoidKeyword: return { k: "void" };
     case ts.SyntaxKind.UndefinedKeyword: return { k: "undefined" };
+    case ts.SyntaxKind.UnknownKeyword: return { k: "union", name: "unknown", alts: [{ k: "number" }, { k: "string" }, { k: "bool" }, { k: "undefined" }, { k: "null" }, { k: "opaque", name: "object", id: OTHER }] };
   }
+  // A type guard gives a boolean. What it says about the type is checked again wherever that is relied on.
+  if (ts.isTypePredicateNode(t) && !t.assertsModifier) return { k: "bool" };
   if (ts.isLiteralTypeNode(t)) {
     const l = t.literal;
     if (l.kind === ts.SyntaxKind.NullKeyword) return { k: "null" };
@@ -189,12 +231,19 @@ export const sortOf = (checker: ts.TypeChecker, t: ts.TypeNode, depth = 0): Sort
   }
   const array = (e: ts.TypeNode): Sort => {
     const s = sortOf(checker, e, depth + 1);
-    if ((s.k !== "int" && s.k !== "number" && s.k !== "bool" && s.k !== "string") || s.of) {
-      return bad("is not supported: arrays may hold int, number, boolean or string");
-    }
-    return { k: "array", elem: s.k as Scalar };
+    if (leaves(s).length === 0) return bad("is not supported: its items hold nothing");
+    return { k: "array", elem: s };
+  };
+  const dictionary = (v: ts.TypeNode): Sort => {
+    const val = sortOf(checker, v, depth + 1);
+    return leaves(val).length ? { k: "map", key: { k: "string" }, val, dict: true } : bad("is not supported: its values hold nothing");
   };
   const record = (name: string, members: ts.NodeArray<ts.TypeElement>): Sort => {
+    const only = members[0];
+    if (members.length === 1 && only && ts.isIndexSignatureDeclaration(only)) {
+      if (only.parameters[0]!.type?.kind !== ts.SyntaxKind.StringKeyword) return bad("is not supported: its keys must be strings");
+      return dictionary(only.type);
+    }
     const fields: [string, Sort][] = [];
     for (const m of members) {
       if (!ts.isPropertySignature(m) || !m.type || !ts.isIdentifier(m.name)) {
@@ -214,9 +263,30 @@ export const sortOf = (checker: ts.TypeChecker, t: ts.TypeNode, depth = 0): Sort
     if (!sym || !decl) return bad("cannot be resolved");
     const lib = /[\\/]lib\.[^\\/]*\.d\.ts$/.test(decl.getSourceFile().fileName);
     const arg = t.typeArguments?.[0];
+    if (ts.isTypeParameterDeclaration(decl)) {
+      const list = (decl.parent as ts.SignatureDeclaration | ts.TypeAliasDeclaration | ts.InterfaceDeclaration).typeParameters;
+      const id = list?.indexOf(decl) ?? -1;
+      return id < 0 ? bad("is not supported") : { k: "opaque", name: sym.name, id };
+    }
     if (lib && arg && (sym.name === "Array" || sym.name === "ReadonlyArray")) return array(arg);
+    const kind = lib && /^(Readonly)?(Map|Set)$/.exec(sym.name)?.[2];
+    if (kind && t.typeArguments?.length === (kind === "Map" ? 2 : 1)) return collectionSort(checker, t, t.typeArguments, depth);
+    if (lib && sym.name === "Record" && t.typeArguments?.length === 2) {
+      const key = sortOf(checker, arg!, depth + 1);
+      if (key.k !== "string") return bad("is not supported: its keys must be strings");
+      if (!key.of) return dictionary(t.typeArguments[1]!);
+      const val = sortOf(checker, t.typeArguments[1]!, depth + 1);
+      return { k: "record", name: t.getText(), fields: Object.fromEntries(key.of.map((f) => [f, val])) };
+    }
     if (lib && arg && sym.name === "Readonly") return sortOf(checker, arg, depth + 1);
-    if (t.typeArguments) return bad("is generic, which is not supported");
+    const generic = (ts.isTypeAliasDeclaration(decl) || ts.isInterfaceDeclaration(decl)) && !lib ? decl.typeParameters : undefined;
+    if (generic?.length !== t.typeArguments?.length) return bad(generic ? "needs all its type arguments" : "is generic, which is not supported");
+    if (generic) {
+      const types = new Map(t.typeArguments!.map((a, i) => [i, sortOf(checker, a, depth + 1)] as const));
+      if (ts.isInterfaceDeclaration(decl) && (decl.heritageClauses || sym.declarations!.length > 1)) return bad("uses extends or declaration merging, which is not supported");
+      const s = fill(ts.isInterfaceDeclaration(decl) ? record(sym.name, decl.members) : sortOf(checker, (decl as ts.TypeAliasDeclaration).type, depth + 1), types);
+      return s.k === "record" || s.k === "union" ? { ...s, name: t.getText() } : s;
+    }
     if (ts.isTypeAliasDeclaration(decl)) {
       if (sym.name === "int" && isContractFile(decl.getSourceFile().fileName)) return { k: "int" };
       const s = sortOf(checker, decl.type, depth + 1);
@@ -230,6 +300,41 @@ export const sortOf = (checker: ts.TypeChecker, t: ts.TypeNode, depth = 0): Sort
   }
   return bad("is not supported");
 };
+
+/** Values that nothing can change, whoever else has them. */
+const simple = (s: Sort): boolean => isScalar(s) || s.k === "null" || s.k === "undefined" || (s.k === "union" && s.alts.every(simple));
+
+/** The `T` in `Promise<T>`. */
+const promised = (checker: ts.TypeChecker, t: ts.TypeNode): ts.TypeNode => {
+  const s = ts.isTypeReferenceNode(t) ? resolveSymbol(checker, t.typeName) : undefined;
+  if (!s || s.name !== "Promise" || !s.declarations?.every((d) => /[\\/]lib\.[^\\/]*\.d\.ts$/.test(d.getSourceFile().fileName))) throw new Unsupported(t, "an async function needs the return type Promise<…>");
+  return (t as ts.TypeReferenceNode).typeArguments![0]!;
+};
+
+/** The type of a parameter, which may also be a function. */
+const paramSort = (checker: ts.TypeChecker, t: ts.TypeNode): Sort => {
+  let f: ts.TypeNode = t;
+  for (let depth = 0; depth < 8; depth++) {
+    if (ts.isParenthesizedTypeNode(f)) f = f.type;
+    else if (ts.isTypeReferenceNode(f) && !f.typeArguments) {
+      const d = resolveSymbol(checker, f.typeName)?.declarations?.[0];
+      if (!d || !ts.isTypeAliasDeclaration(d) || d.typeParameters || isContractFile(d.getSourceFile().fileName)) break;
+      f = d.type;
+    } else break;
+  }
+  if (!ts.isFunctionTypeNode(f)) return sortOf(checker, t);
+  const part = (x: ts.TypeNode): Sort => {
+    const s = sortOf(checker, x);
+    if (leaves(s).length === 0) throw new Unsupported(x, "a function parameter must take and return values here");
+    return s;
+  };
+  if (f.typeParameters) throw new Unsupported(t, "generic functions are not supported");
+  if (f.parameters.length === 0) throw new Unsupported(t, "a function parameter needs at least one parameter of its own; without any, pass its result instead");
+  if (f.parameters.some((p) => !p.type || p.questionToken || p.dotDotDotToken || !ts.isIdentifier(p.name) || p.name.text === "this")) throw new Unsupported(t, "the parameters here must be plain, typed and required");
+  return { k: "fn", params: f.parameters.map((p) => part(p.type!)), ret: part(f.type) };
+};
+
+const isStaticMember = (m: ts.ClassElement): boolean => ts.canHaveModifiers(m) && !!ts.getModifiers(m)?.some((x) => x.kind === ts.SyntaxKind.StaticKeyword);
 
 /** Where sources are read from, when that is not the working tree. */
 export interface Sources { roots: string[]; read(file: string): string | undefined | null }
@@ -263,7 +368,7 @@ export const loadProject = (paths: string[], sources?: Sources): Project => {
   );
   const files = readable.filter((f) => !isLibrary(f));
   const tsErrors = ts.getPreEmitDiagnostics(program).filter((d) => d.category === ts.DiagnosticCategory.Error);
-  const fns = new Map<ts.Symbol, Fn>();
+  const fns = new Map<ts.Symbol, Fn>(), setters: Project["setters"] = new Map();
   const stray: ts.CallExpression[] = [];
   const unchecked: string[] = [];
   const problems: Project["problems"] = [];
@@ -271,29 +376,38 @@ export const loadProject = (paths: string[], sources?: Sources): Project => {
 
   for (const file of readable) {
     const owned = new Set<ts.Node>();
-    const add = (node: Fn["node"], name: ts.Identifier, owner?: ts.ClassDeclaration): void => {
+    const add = (node: Fn["node"], name: ts.Identifier, owner?: ts.ClassDeclaration, isStatic = false): void => {
       const statements = node.body && ts.isBlock(node.body) ? node.body.statements : [];
       const headers: { name: string; call: ts.CallExpression }[] = [];
-      for (const st of statements) {
+      // super(…) may come before the contract.
+      const first = ts.isConstructorDeclaration(node) && isSuperCall(statements[0]) ? 1 : 0;
+      for (const st of statements.slice(first)) {
         const c = ts.isExpressionStatement(st) ? contractName(checker, st.expression) : undefined;
         if (!c || !HEADER.has(c)) break;
         headers.push({ name: c, call: (st as ts.ExpressionStatement).expression as ts.CallExpression });
       }
       if (headers.length === 0) { if (!isLibrary(file) && !owner) unchecked.push(name.text); return; }
       owned.add(node);
-      const symbol = checker.getSymbolAtLocation(name)!;
+      const setter = ts.isSetAccessorDeclaration(node);
+      let symbol = checker.getSymbolAtLocation(name)!;
+      if (setter) { const key = { name: symbol.name } as ts.Symbol; setters.set(symbol, key); symbol = key; }
       const has = (n: string): boolean => headers.some((h) => h.name === n);
       const fn: Fn = {
-        id: id++, name: owner ? `${owner.name!.text}.${name.text}` : name.text, node, file, symbol, params: [], ret: { k: "void" }, requires: [], ensures: [],
-        total: has("total"), spec: has("spec"), trusted: has("trusted"), modifies: [], fresh: has("fresh"), overrides: [], library: isLibrary(file), body: statements.slice(headers.length),
+        id: id++, name: owner ? `${owner.name!.text}.${ts.isConstructorDeclaration(node) ? "constructor" : name.text}${setter ? " (set)" : ""}` : name.text, node, file, symbol, params: [], ret: { k: "void" }, requires: [], ensures: [], throws: [],
+        total: has("total"), spec: has("spec"), trusted: has("trusted"), modifies: [], fresh: has("fresh"), overrides: [], library: isLibrary(file), body: [...statements.slice(0, first), ...statements.slice(first + headers.length)],
       };
       fns.set(symbol, fn);
       try {
-        if (node.modifiers?.some((m) => m.kind === ts.SyntaxKind.AsyncKeyword) || node.asteriskToken) {
-          throw new Unsupported(name, "async functions and generators are not supported");
+        if (node.asteriskToken) throw new Unsupported(name, "generators are not supported");
+        if (node.modifiers?.some((m) => m.kind === ts.SyntaxKind.AsyncKeyword)) {
+          if (has("spec")) throw new Unsupported(name, "a spec function cannot be async");
+          if (owner && !isStatic) throw new Unsupported(name, "async methods are not supported: other code could change the object during an await");
+          fn.async = true;
         }
-        if (node.typeParameters) throw new Unsupported(name, "generic functions are not supported");
-        if (owner) {
+        if (ts.isConstructorDeclaration(node)) {
+          for (const h of ["spec", "fresh", "trusted"]) if (has(h)) throw new Unsupported(name, `${h}() is not for constructors`);
+          fn.ret = classSort(checker, owner!, symbol);
+        } else if (owner && !isStatic) {
           if (owner.typeParameters) throw new Unsupported(name, "generic classes are not supported");
           const c = checker.getSymbolAtLocation(owner.name!)!;
           fn.params.push({ name: "this", symbol: THIS, sort: classSort(checker, owner, c) });
@@ -302,21 +416,35 @@ export const loadProject = (paths: string[], sources?: Sources): Project => {
           if (!ts.isIdentifier(p.name) || p.questionToken || p.initializer || p.dotDotDotToken || !p.type) {
             throw new Unsupported(p, "parameters must be plain, typed and required");
           }
-          fn.params.push({ name: p.name.text, symbol: checker.getSymbolAtLocation(p.name)!, sort: sortOf(checker, p.type) });
+          // `constructor(public n: int)` makes both a parameter and a field. The body means the parameter.
+          const symbol = ts.isParameterPropertyDeclaration(p, p.parent) ? checker.getSymbolsOfParameterPropertyDeclaration(p, p.name.text)[0]! : checker.getSymbolAtLocation(p.name)!;
+          fn.params.push({ name: p.name.text, symbol, sort: paramSort(checker, p.type) });
+          if (fn.async && !simple(fn.params.at(-1)!.sort)) throw new Unsupported(p, "an async function can only take simple values here: other code could change an array or object during an await");
         }
-        if (!node.type) throw new Unsupported(name, "a verified function needs an explicit return type");
-        fn.ret = sortOf(checker, node.type);
+        if (setter && isStatic) throw new Unsupported(name, "static setters are not supported");
+        if (setter && has("fresh")) throw new Unsupported(name, "fresh() is not for setters");
+        if (!ts.isConstructorDeclaration(node) && !setter) {
+          if (!node.type) throw new Unsupported(name, "a verified function needs an explicit return type");
+          fn.ret = sortOf(checker, fn.async ? promised(checker, node.type) : node.type);
+          if (fn.async) {
+            const t = checker.getTypeFromTypeNode(promised(checker, node.type));
+            // A promise that gives such an object calls its then() instead, and gives what that gives.
+            if ((t.isUnion() ? t.types : [t]).some((x) => x.getProperty("then"))) throw new Unsupported(node.type, "an async function cannot give an object with a 'then'");
+          }
+          if (fn.async && !fn.fresh && fn.ret.k !== "void" && !simple(fn.ret)) throw new Unsupported(node.type, "an async function that gives an array or object needs fresh(): otherwise other code could still change it");
+        }
         for (const { name: h, call } of headers) {
           const arg = call.arguments[0];
           if (h === "modifies") {
             for (const a of call.arguments) {
               const target = a.kind === ts.SyntaxKind.ThisKeyword ? THIS : resolveSymbol(checker, a);
               const p = fn.params.find((x) => x.symbol === target);
-              if (!p || (p.sort.k !== "array" && p.sort.k !== "record")) throw new Unsupported(a, "modifies(...) takes array or object parameters, or this");
+              if (!p || !["array", "record", "map"].includes(p.sort.k)) throw new Unsupported(a, "modifies(...) takes array, object, Map or Set parameters, or this");
               fn.modifies.push(p.symbol);
             }
           }
           if (h === "requires") fn.requires.push(arg!);
+          if (h === "throws") fn.throws.push(arg!);
           if (h === "decreases") {
             if (fn.decreases) throw new Unsupported(call, "only one decreases clause is allowed");
             fn.decreases = arg!;
@@ -325,11 +453,12 @@ export const loadProject = (paths: string[], sources?: Sources): Project => {
             if (!arg || !ts.isArrowFunction(arg) || ts.isBlock(arg.body) || arg.parameters.length > 1) {
               throw new Unsupported(call, "write ensures((result) => condition)");
             }
+            if (ts.isConstructorDeclaration(node) && arg.parameters.length) throw new Unsupported(call, "write ensures(() => condition) in a constructor, and use this");
             fn.ensures.push(arg);
           }
         }
-        if (fn.fresh && fn.ret.k !== "array" && fn.ret.k !== "record") throw new Unsupported(name, "fresh() is for functions that return an array or object");
-        if (fn.spec && (fn.trusted || fn.fresh || fn.modifies.length || fn.requires.length || fn.ensures.length)) {
+        if (fn.fresh && !["array", "record", "map"].includes(fn.ret.k)) throw new Unsupported(name, "fresh() is for functions that return an array, object, Map or Set");
+        if (fn.spec && (fn.trusted || fn.fresh || fn.modifies.length || fn.requires.length || fn.ensures.length || fn.throws.length)) {
           throw new Unsupported(name, "a spec function takes only spec() and decreases(...)");
         }
       } catch (e) {
@@ -342,8 +471,9 @@ export const loadProject = (paths: string[], sources?: Sources): Project => {
       if (ts.isFunctionDeclaration(s) && s.name && s.body) add(s, s.name);
       else if (ts.isClassDeclaration(s) && s.name) {
         for (const m of s.members) {
-          const isStatic = ts.isMethodDeclaration(m) && m.modifiers?.some((x) => x.kind === ts.SyntaxKind.StaticKeyword);
-          if (ts.isMethodDeclaration(m) && !isStatic && m.body && ts.isIdentifier(m.name)) add(m, m.name, s);
+          // Known by its class, which is the name written after `new`.
+          if (ts.isConstructorDeclaration(m) && m.body) add(m, s.name, s);
+          if ((ts.isMethodDeclaration(m) || ts.isAccessor(m)) && m.body && ts.isIdentifier(m.name)) add(m, m.name, s, isStaticMember(m));
         }
       }
       else if (ts.isVariableStatement(s) && s.declarationList.flags & ts.NodeFlags.Const) {
@@ -360,24 +490,53 @@ export const loadProject = (paths: string[], sources?: Sources): Project => {
     };
     scan(file);
   }
+  const contracted = (m: ts.ClassElement): Fn | undefined => {
+    const s = checker.getSymbolAtLocation(m.name!)!, key = ts.isSetAccessorDeclaration(m) ? setters.get(s) : s;
+    return key && fns.get(key);
+  };
+  /** The name of a class member, also when it is computed as in ["m"]. Undefined if it is only known when the program runs. */
+  const nameOf = (m: ts.ClassElement): string | undefined => {
+    const n = m.name!;
+    if (!ts.isComputedPropertyName(n)) return n.text;
+    const t = checker.getTypeAtLocation(n.expression);
+    if (t.isStringLiteral() || t.isNumberLiteral()) return String(t.value);
+    // A symbol is never the same as a name, and only names have contracts.
+    return t.flags & ts.TypeFlags.ESSymbolLike ? "" : undefined;
+  };
   // A call through a parent class may reach any override, so each must keep the parent's contract.
   const classes = (n: ts.Node): void => {
     if (ts.isClassLike(n)) {
+      // The parent can also be an expression, such as a call, and then only its type is known.
+      let top: ts.ClassLikeDeclaration = n;
+      for (let depth = 0; depth < 50; depth++) { const next = baseClass(checker, top); if (!next) break; top = next; }
+      const from = top.heritageClauses?.find((h) => h.token === ts.SyntaxKind.ExtendsKeyword)?.types[0];
+      if (from && checker.getTypeAtLocation(from).getProperties().some((s) => fns.has(s) || s.declarations?.some((d) => ts.isClassElement(d) && d.name && contracted(d)))) {
+        problems.push({ node: from, message: "name the parent class directly here, because it has methods with contracts that must be kept" });
+      }
       for (const m of n.members) {
         const name = m.name;
-        if (!name || !(ts.isIdentifier(name) || ts.isStringLiteral(name))) continue;
+        // Static members are always called through one named class, so nothing can take their place.
+        if (!name || ts.isPrivateIdentifier(name) || isStaticMember(m)) continue;
+        const text = nameOf(m), is = (x: ts.ClassElement): boolean => !!x.name && !ts.isPrivateIdentifier(x.name) && !isStaticMember(x) && nameOf(x) === text;
         for (let p = baseClass(checker, n), depth = 0; p && depth < 50; p = baseClass(checker, p), depth++) {
-          const above = p.members.find((x) => x.name && (ts.isIdentifier(x.name) || ts.isStringLiteral(x.name)) && x.name.text === name.text);
-          const base = above && fns.get(checker.getSymbolAtLocation(above.name!)!);
+          if (text === undefined) {
+            if (p.members.some((x) => x.name && !isStaticMember(x) && contracted(x))) problems.push({ node: name, message: "this name is only known at run time, so it could replace a method that has a contract" });
+            continue;
+          }
+          const above = p.members.filter(is);
+          const twin = ts.isAccessor(m) && above.find((x) => ts.isAccessor(x) && x.kind !== m.kind), same = above.find((x) => x.kind === m.kind) ?? above.find((x) => !ts.isAccessor(x));
+          // A getter on its own hides the setter of the parent, and the other way round.
+          if (twin && contracted(twin) && !n.members.some((x) => x.kind === twin.kind && is(x))) problems.push({ node: name, message: `'${text}' hides ${contracted(twin)!.name}, which has a contract, so it needs both a getter and a setter` });
+          const base = same && contracted(same);
           if (!base) continue;
-          const own = fns.get(checker.getSymbolAtLocation(name)!);
+          const own = contracted(m);
           if (own) own.overrides.push(base);
-          else problems.push({ node: name, message: `'${name.text}' replaces ${base.name}, which has a contract, so it needs one too` });
+          else problems.push({ node: name, message: `'${text}' replaces ${base.name}, which has a contract, so it needs one too` });
         }
       }
     }
     ts.forEachChild(n, classes);
   };
   files.forEach(classes);
-  return { program, checker, files, fns, tsErrors, stray, unchecked, problems };
+  return { program, checker, files, fns, setters, tsErrors, stray, unchecked, problems };
 };

@@ -1,6 +1,6 @@
 {
   "name": "tsproof",
-  "version": "0.2.2",
+  "version": "0.3.0",
   "description": "Prove your TypeScript functions correct. Write contracts in plain TypeScript, and tsproof proves them for every input or shows one that breaks them.",
   "type": "module",
   "bin": {
@@ -23,9 +23,17 @@
       "types": "./dist/std/array.d.ts",
       "default": "./dist/std/array.js"
     },
+    "./std/nested": {
+      "types": "./dist/std/nested.d.ts",
+      "default": "./dist/std/nested.js"
+    },
     "./std/sorted": {
       "types": "./dist/std/sorted.d.ts",
       "default": "./dist/std/sorted.js"
+    },
+    "./std/callback": {
+      "types": "./dist/std/callback.d.ts",
+      "default": "./dist/std/callback.js"
     },
     "./std/string": {
       "types": "./dist/std/string.d.ts",
@@ -34,6 +42,18 @@
     "./api": {
       "types": "./dist/api.d.ts",
       "default": "./dist/api.js"
+    },
+    "./std/number": {
+      "types": "./dist/std/number.d.ts",
+      "default": "./dist/std/number.js"
+    },
+    "./std/object": {
+      "types": "./dist/std/object.d.ts",
+      "default": "./dist/std/object.js"
+    },
+    "./std/unknown": {
+      "types": "./dist/std/unknown.d.ts",
+      "default": "./dist/std/unknown.js"
     }
   },
   "files": [

@@ -29,7 +29,7 @@ export const emit = (outDir: string, report: Report, guard = false): string[] =>
       for (const fn of project.fns.values()) {
         const body = fn.node.body!;
         if (fn.file !== file || fn.spec) continue;
-        const owner = ts.isMethodDeclaration(fn.node) ? project.checker.getSymbolAtLocation((fn.node.parent as ts.ClassDeclaration).name!)! : fn.symbol;
+        const owner = ts.isClassDeclaration(fn.node.parent) ? project.checker.getSymbolAtLocation((fn.node.parent as ts.ClassDeclaration).name!)! : fn.symbol;
         const exportedFn = exported.has(owner) || exported.has(project.checker.getExportSymbolOfSymbol(owner));
         if (!exportedFn) continue;
         guarded = true;
@@ -51,7 +51,12 @@ export const emit = (outDir: string, report: Report, guard = false): string[] =>
       if (cuts.some((c) => n.getStart() >= c.from && n.end <= c.to)) return;
       const kept = guard && cuts.some((c) => c.text === "if (!(" && c.from === n.getStart());
       const helper = contractName(project.checker, n);
-      if (guard && helper && ["forall", "exists", "implies"].includes(helper)) {
+      if (guard && helper === "implies") {
+        // Written out, so that the second part only runs when the first holds.
+        const c = n as ts.CallExpression, [p, q] = c.arguments as unknown as [ts.Expression, ts.Expression];
+        cuts.push({ from: c.getStart(), to: p.getStart(), text: "(!(" }, { from: p.end, to: q.getStart(), text: ") || (" }, { from: q.end, to: c.end, text: "))" });
+        c.arguments.forEach(visit);
+      } else if (guard && helper && ["forall", "exists", "equal", "sameItems"].includes(helper)) {
         cuts.push({ from: n.getStart(), to: (n as ts.CallExpression).expression.end, text: `$tsproof.${helper}` });
         guarded = true;
         (n as ts.CallExpression).arguments.forEach(visit);
@@ -80,7 +85,7 @@ export const emit = (outDir: string, report: Report, guard = false): string[] =>
 };
 
 /** Run-time versions of the quantifiers, on one line so that line numbers stay put. */
-const HELPERS = "const $tsproof = { forall: (lo: any, hi: any, p: any) => { for (let i = lo; i < hi; i++) if (!p(i)) return false; return true; }, exists: (lo: any, hi: any, p: any) => { for (let i = lo; i < hi; i++) if (p(i)) return true; return false; }, implies: (p: any, q: any) => !p || q }; ";
+const HELPERS = "const $tsproof: any = { equal: (a: any, b: any): boolean => a === b || (a !== a && b !== b) || (!!a && !!b && typeof a === \"object\" && typeof b === \"object\" && (Array.isArray(a) !== Array.isArray(b) || (Array.isArray(a) && a.length !== b.length) ? false : a instanceof Set || a instanceof Map ? b.size === a.size && [...a.keys()].every((k: any) => b.has(k) && (a instanceof Set || $tsproof.equal(a.get(k), b.get(k)))) : [...new Set([...Object.keys(a), ...Object.keys(b)])].every((k) => $tsproof.equal(a[k], b[k])))), sameItems: (a: any, b: any): boolean => { const left = [...b]; return a.length === b.length && a.every((x: any) => { const i = left.findIndex((y: any) => $tsproof.equal(x, y)); if (i >= 0) left.splice(i, 1); return i >= 0; }); }, forall: (lo: any, hi: any, p?: any) => { if (!p) return (lo instanceof Map || lo instanceof Set ? [...lo.keys()] : Object.keys(lo)).every((k: any) => hi(k)); for (let i = lo; i < hi; i++) if (!p(i)) return false; return true; }, exists: (lo: any, hi: any, p?: any) => { if (!p) return (lo instanceof Map || lo instanceof Set ? [...lo.keys()] : Object.keys(lo)).some((k: any) => hi(k)); for (let i = lo; i < hi; i++) if (p(i)) return true; return false; }, implies: (p: any, q: any) => !p || q }; ";
 
 /** A run-time test that `x` has this type. */
 const shape = (x: string, s: Sort): string => {
@@ -97,7 +102,10 @@ const shape = (x: string, s: Sort): string => {
     case "undefined": return `${x} === undefined`;
     case "void": return "true";
     // Array.from turns holes into undefined, which then fails the element test.
-    case "array": return `Array.isArray(${x}) && Array.from(${x} as any[]).every((e: any) => ${shape("e", { k: s.elem })})`;
+    case "fn": return `typeof ${x} === "function"`;
+    case "opaque": return "true";
+    case "array": return `Array.isArray(${x}) && Array.from(${x} as any[]).every((e: any) => ${shape("e", s.elem)})`;
+    case "map": return s.dict ? `typeof ${x} === "object" && ${x} !== null && !Array.isArray(${x}) && !((${x} as unknown) instanceof Map) && !((${x} as unknown) instanceof Set) && Object.values(${x} as object).every((v: any) => ${shape("v", s.val!)})` : s.val ? `${x} instanceof Map && [...(${x} as Map<any, any>)].every(([k, v]: any) => (${shape("k", s.key)}) && (${shape("v", s.val)}))` : `${x} instanceof Set && [...(${x} as Set<any>)].every((k: any) => ${shape("k", s.key)})`;
     case "record": return [`typeof ${x} === "object" && ${x} !== null`, ...Object.entries(s.fields).map(([f, t]) => `(${shape(`(${x} as any).${f}`, t)})`)].join(" && ");
     case "union": return `(${s.alts.map((a) => `(${shape(x, a)})`).join(" || ")})`;
   }
@@ -105,8 +113,11 @@ const shape = (x: string, s: Sort): string => {
 
 /** Paths to every array and object inside a parameter, for checking that a changeable one is not shared. */
 const parts = (x: string, s: Sort): string[] => {
-  if (s.k === "array") return [x];
+  // Objects inside an array are listed too: one of them could be the changeable argument.
+  if (s.k === "array") { const inner = parts("e", s.elem); return inner.length ? [x, `...((${x} as any[]) ?? []).flatMap((e: any) => [${inner.join(", ")}])`] : [x]; }
+  if (s.k === "map") { const inner = s.val ? parts("e", s.val) : []; return inner.length ? [x, `...[...${s.dict ? `Object.values((${x} as any) ?? {})` : `((${x} as Map<any, any>)?.values() ?? [])`}].flatMap((e: any) => [${inner.join(", ")}])`] : [x]; }
   if (s.k === "record") return [x, ...Object.entries(s.fields).flatMap(([f, t]) => parts(`(${x} as any)?.${f}`, t))];
+  if (s.k === "opaque") return [x];
   return s.k === "union" ? s.alts.flatMap((a) => parts(x, a)) : [];
 };
 

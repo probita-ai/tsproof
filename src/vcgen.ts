@@ -1,7 +1,8 @@
+import { createHash } from "node:crypto";
 import ts from "typescript";
-import { type Fn, type Project, contractName, resolveSymbol } from "./frontend.ts";
+import { type Fn, type Project, baseClass, contractName, resolveSymbol } from "./frontend.ts";
 import { COMPOUND, Exec, type State, emptyState, substitutes } from "./exec.ts";
-import { type Val, Unsupported, isScalar, shapeOf, smtScalar } from "./values.ts";
+import { type Val, Unsupported, isScalar, leaves, sameSort, type Sort, assemble, smtScalar } from "./values.ts";
 
 export interface Obligation {
   kind: string;
@@ -73,9 +74,34 @@ export const mutations = (p: Project, fn: Fn): Mutation[] => {
   return out;
 };
 
+/** One name for the counts of each kind of array, shared so that two versions of a program can meet. */
+const bags = new Map<string, string>();
+
+/** Functions that using this name may run. A property can be read and written, so it stands for its getter and its setter. */
+const behind = (p: Project, n: ts.Node): Fn[] => {
+  const s = ts.isIdentifier(n) ? resolveSymbol(p.checker, n) : undefined, out = s ? [p.fns.get(s), p.fns.get(p.setters.get(s)!)] : [];
+  // Making an object also runs the constructors of the classes above it.
+  let c: ts.Node | undefined = s?.declarations?.find(ts.isClassLike);
+  if (n.kind === K.SuperKeyword) for (c = n; c && !ts.isClassLike(c);) c = c.parent;
+  for (let depth = 0; c && ts.isClassLike(c) && depth < 50; depth++) {
+    c = baseClass(p.checker, c);
+    const above = c && ts.isClassLike(c) && c.name && p.checker.getSymbolAtLocation(c.name);
+    if (above) out.push(p.fns.get(above));
+  }
+  return out.filter((f) => !!f);
+};
+
+/** `Math.random()`, the real one. */
+export const isRandom = (p: Project, n: ts.Node): boolean => {
+  if (!ts.isCallExpression(n) || n.arguments.length || !ts.isPropertyAccessExpression(n.expression) || n.expression.name.text !== "random" || !ts.isIdentifier(n.expression.expression) || n.expression.expression.text !== "Math") return false;
+  const d = resolveSymbol(p.checker, n.expression.name)?.declarations ?? [];
+  return d.length > 0 && d.every((x) => p.program.isSourceFileDefaultLibrary(x.getSourceFile()));
+};
+
 export class Generator {
   p: Project;
-  specs = new Map<Fn, SpecDef>();
+  /** Generic ones also have an entry for each set of types they are used with. */
+  specs = new Map<Fn | string, SpecDef>();
   private specStack = new Set<Fn>();
   private recursive: Map<Fn, Set<Fn>>;
   mutation?: Mutation;
@@ -93,16 +119,15 @@ export class Generator {
     for (const fn of this.p.fns.values()) {
       const out = new Set<Fn>();
       const visit = (n: ts.Node): void => {
-        if (ts.isCallExpression(n)) {
-          const s = resolveSymbol(this.p.checker, ts.isPropertyAccessExpression(n.expression) ? n.expression.name : n.expression);
-          const target = s && this.p.fns.get(s);
-          if (target) out.add(target);
-        }
+        // A function that is only named here may be passed on and called from there, so it counts as a call.
+        for (const target of behind(this.p, n)) out.add(target);
         ts.forEachChild(n, visit);
       };
       visit(fn.node);
       calls.set(fn, out);
     }
+    // A call to a method may reach any method that overrides it.
+    for (const fn of this.p.fns.values()) for (const base of fn.overrides) calls.get(base)?.add(fn);
     const reach = (from: Fn): Set<Fn> => {
       const seen = new Set<Fn>();
       const todo = [...calls.get(from)!];
@@ -114,6 +139,79 @@ export class Generator {
     };
     const reached = new Map([...calls.keys()].map((f) => [f, reach(f)] as const));
     return new Map([...calls.keys()].map((f) => [f, new Set([...reached.get(f)!].filter((g) => reached.get(g)!.has(f)))]));
+  }
+
+  private replacing?: Set<Fn>;
+  /** Whether calling this may put a different array or object into a field of something it changes. */
+  replaces(fn: Fn): boolean {
+    if (!this.replacing) {
+      const { checker, fns } = this.p, all = [...fns.values()], { TypeFlags: F } = ts, simple = F.StringLike | F.NumberLike | F.BigIntLike | F.BooleanLike | F.ESSymbolLike | F.Null | F.Undefined | F.Void | F.Never;
+      const plain = (t: ts.Type): boolean => (t.isUnion() ? t.types.every(plain) : !!(t.flags & simple));
+      const out = new Set(all.filter((f) => f.trusted && f.modifies.length));
+      const calls = new Map(all.map((f) => {
+        const to = new Set<Fn>();
+        const visit = (n: ts.Node): void => {
+          if (ts.isBinaryExpression(n) && n.operatorToken.kind === K.EqualsToken) {
+            let t: ts.Expression = n.left;
+            while (ts.isParenthesizedExpression(t) || ts.isNonNullExpression(t)) t = t.expression;
+            if (ts.isPropertyAccessExpression(t) && !plain(checker.getTypeAtLocation(t))) out.add(f);
+          }
+          for (const g of behind(this.p, n)) to.add(g);
+          ts.forEachChild(n, visit);
+        };
+        f.body.forEach(visit);
+        return [f, to] as const;
+      }));
+      // A call to a method may reach any method that overrides it.
+      for (const f of all) for (const base of f.overrides) calls.get(base)?.add(f);
+      for (let size = -1; size !== out.size;) {
+        size = out.size;
+        for (const [f, to] of calls) if (f.modifies.length && [...to].some((g) => out.has(g))) out.add(f);
+      }
+      this.replacing = out;
+    }
+    return this.replacing.has(fn);
+  }
+
+  private varying?: Set<Fn>;
+  /** Whether this goes through the keys of a Map, Set or object. Two with the same contents can have them in another order. */
+  private lists(n: ts.Node): boolean {
+    const unordered = (e: ts.Expression): boolean => {
+      const t = this.p.checker.getTypeAtLocation(e);
+      return (t.isUnion() ? t.types : [t]).some((x) => /^(Readonly)?(Map|Set)$/.test(x.symbol?.name ?? ""));
+    };
+    if (ts.isForOfStatement(n) || ts.isSpreadElement(n)) return unordered(n.expression);
+    if (!ts.isPropertyAccessExpression(n) || !["keys", "values", "entries", "forEach"].includes(n.name.text)) return false;
+    return unordered(n.expression) || (ts.isIdentifier(n.expression) && n.expression.text === "Object");
+  }
+  /** Whether calling this twice with equal arguments may give two results. */
+  varies(fn: Fn): boolean {
+    if (!this.varying) {
+      const { checker, fns } = this.p, all = [...fns.values()], out = new Set(all.filter((f) => f.trusted));
+      const calls = new Map(all.map((f) => {
+        const to = new Set<Fn>();
+        const visit = (n: ts.Node): void => {
+          if (isRandom(this.p, n) || this.lists(n)) out.add(f);
+          for (const g of behind(this.p, n)) to.add(g);
+          ts.forEachChild(n, visit);
+        };
+        f.body.forEach(visit);
+        return [f, to] as const;
+      }));
+      for (const f of all) for (const base of f.overrides) calls.get(base)?.add(f);
+      for (let size = -1; size !== out.size;) {
+        size = out.size;
+        for (const [f, to] of calls) if ([...to].some((g) => out.has(g))) out.add(f);
+      }
+      this.varying = out;
+    }
+    return this.varying.has(fn);
+  }
+
+  /** One name for each use, the same in every goal. */
+  bagName(sort: string, use = sort): string {
+    if (!bags.has(use)) bags.set(use, this.fresh("bag"));
+    return bags.get(use)!;
   }
 
   sameGroup(a: Fn, b: Fn): boolean { return this.recursive.get(a)!.has(b); }
@@ -145,7 +243,7 @@ export class Generator {
     const b = new Exec(this, fn, out);
     this.mutation = m;
     try { b.run(a.entry, a.entryHeap); } finally { this.mutation = undefined; }
-    if ([...a.outcomes, ...b.outcomes].some((o) => o.st.summarized)) return undefined;
+    if ([...a.outcomes, ...b.outcomes].some((o) => o.st.summarized) || a.sized || b.sized) return undefined;
     out.obligations = [];
     for (const x of a.outcomes) for (const y of b.outcomes) {
       const st: State = { ...x.st, facts: [...x.st.facts, ...y.st.facts], summarized: false };
@@ -161,7 +259,7 @@ export class Generator {
     const fail = (why: string): never => { throw new Unsupported(fn.node, `this replaces ${base.name}, but ${why}`); };
     if (base.error) fail(`that is not usable: ${base.error.message}`);
     if (base.params.length !== fn.params.length) fail("takes different parameters");
-    if (base.params.some((p, i) => i > 0 && shapeOf(p.sort) !== shapeOf(fn.params[i]!.sort)) || shapeOf(base.ret) !== shapeOf(fn.ret)) fail("has different types");
+    if (base.params.some((p, i) => i > 0 && !sameSort(p.sort, fn.params[i]!.sort)) || !sameSort(base.ret, fn.ret)) fail("has different types");
     if (base.total && !fn.total) fail("is not total()");
     if (base.fresh && !fn.fresh) fail("is not fresh()");
     if (fn.params.some((p, i) => fn.modifies.includes(p.symbol) && !base.modifies.includes(base.params[i]!.symbol))) fail("changes more than it does");
@@ -169,13 +267,22 @@ export class Generator {
     substitutes(new Exec(this, base, out), base, new Exec(this, fn, out), fn);
     for (const o of out.obligations.slice(from)) {
       o.kind = "override";
-      o.message = o.kind && o.message.replace("asks more of callers: requires", `asks no more than ${base.name}:`).replace("no longer promises: ensures", `keeps the promise of ${base.name}:`);
+      o.message = o.kind && o.message.replace("asks more of callers: requires", `asks no more than ${base.name}:`).replace("no longer promises: ensures", `keeps the promise of ${base.name}:`).replace("throws in other cases than before:", `throws exactly when ${base.name} does:`);
       o.summarized = true;
     }
   }
 
-  specFor(fn: Fn, at: ts.Node, out?: FnGoals): SpecDef {
-    const known = this.specs.get(fn);
+  /** A generic spec function for particular types. It was proved to end for any type, so this is only a definition. */
+  specAt(fn: Fn, sorts: Sort[], at: ts.Node): SpecDef {
+    const general = this.specFor(fn, at), layout = sorts.map((s) => leaves(s).join(" ")).join(", ");
+    if (layout === fn.params.map((p) => leaves(p.sort).join(" ")).join(", ")) return general;
+    // The same types always give the same name, so that two versions of a program can share it.
+    const name = general.name.replace("!", `_${createHash("sha256").update(layout).digest("hex").slice(0, 12)}!`);
+    return this.specs.get(name) ?? this.specFor(fn, at, undefined, { name, sorts });
+  }
+
+  specFor(fn: Fn, at: ts.Node, out?: FnGoals, use?: { name: string; sorts: Sort[] }): SpecDef {
+    const known = use ? undefined : this.specs.get(fn);
     if (known && !out) return known;
     if (fn.error) throw new Unsupported(at, `spec function '${fn.name}' is not usable: ${fn.error.message}`);
     if (this.specStack.has(fn)) throw new Unsupported(at, "mutually recursive spec functions are not supported");
@@ -189,25 +296,26 @@ export class Generator {
       const ex = new Exec(this, fn, goals);
       const st = emptyState();
       const args: string[] = [];
-      for (const p of fn.params) {
-        if (p.sort.k !== "array" && !isScalar(p.sort)) throw new Unsupported(fn.node, "spec parameters must be scalars or arrays");
+      for (const [n, p] of fn.params.entries()) {
+        const sort = use?.sorts[n] ?? p.sort;
+        if (sort.k !== "array" && sort.k !== "fn" && sort.k !== "opaque" && sort.k !== "map" && !isScalar(sort)) throw new Unsupported(fn.node, "spec parameters must be scalars, arrays, maps, sets or functions");
         const t = this.fresh(p.name);
         const bind = (name: string, sort: string): string => {
           goals.decls.set(name, sort);
           args.push(`(${name} ${sort})`);
           return name;
         };
-        if (p.sort.k === "array") {
-          const v: Val = { k: "array", elem: p.sort.elem, t: bind(t, `(Array Int ${smtScalar(p.sort.elem)})`), len: bind(`${t}_len`, "Int") };
+        if (sort.k === "array") {
+          const v: Val = { k: "array", elem: sort.elem, cols: leaves(sort.elem).map((l, i) => bind(i ? this.fresh(p.name) : t, `(Array Int ${l})`)), len: bind(`${t}_len`, "Int") };
           st.env.set(p.symbol, v);
-        } else st.env.set(p.symbol, { k: p.sort.k, t: bind(t, smtScalar(p.sort.k)) });
+        } else st.env.set(p.symbol, assemble({ ...sort, of: undefined } as Sort, leaves(sort).map((l, i) => bind(i ? this.fresh(p.name) : t, l))));
       }
       if (!isScalar(fn.ret)) {
         throw new Unsupported(fn.node, "a spec function must return int, number, boolean or string");
       }
-      const name = known?.name ?? this.fresh(`spec_${fn.name}`);
+      const name = use?.name ?? known?.name ?? this.fresh(`spec_${fn.name}`);
       const ret = smtScalar(fn.ret.k);
-      ex.specSelf = { fn, name };
+      ex.specSelf = { fn, name, types: use && new Map(fn.params.map((p, i) => [p.symbol, use.sorts[i]!])) };
       ex.entry = new Map(st.env);
       const mode = { contract: true, quant: false, specBody: true };
       const v = ex.coerce(ex.eval(body.expression, st, mode), fn.ret, body.expression, st, mode);
@@ -216,7 +324,7 @@ export class Generator {
         declare: `(declare-fun ${name} (${args.map((a) => a.slice(a.indexOf(" ") + 1, -1)).join(" ")}) ${ret})`,
         define: `(define-fun-rec ${name} (${args.join(" ")}) ${ret} ${(v as { t: string }).t})`,
       };
-      if (!known) this.specs.set(fn, def); // Insertion order is dependency order.
+      if (!known) this.specs.set(use ? name : fn, def); // Insertion order is dependency order.
       return known ?? def;
     } finally {
       this.specStack.delete(fn);

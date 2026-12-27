@@ -32,9 +32,9 @@ export const bad_ensures_order = (a: string, b: string): string => { total(); en
 export const ok_items = (xs: readonly string[]): string => { total(); requires(xs.length > 0); ensures((r) => r === xs[0]!); return xs[0]!; };
 export const ok_find = (xs: readonly string[], s: string): boolean => { total(); ensures((r) => r === exists(0, xs.length, (i) => xs[i]! === s)); for (const x of xs) { invariant(forall(0, index(), (i) => xs[i]! !== s)); if (x === s) return true; } return false; };
 export const no_mixed = (s: string, n: int): string => { total(); return s + n; };
-export const no_compare = (a: string, b: string): boolean => { total(); return a < b; };
+export const ok_compare = (a: string, b: string): boolean => { total(); return a < b; };
 export const no_at = (a: string): boolean => { total(); return a[0] === "a"; };
-export const no_case = (a: string): string => { total(); return a.toUpperCase(); };
+export const bad_argument_case = (a: string): string => { total(); return a.toUpperCase(); };
 `), []));
 
 test("null, undefined and unions", async () => assert.deepEqual(await mismatches(`
