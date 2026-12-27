@@ -159,7 +159,7 @@ export const last = <T>(xs: readonly T[], otherwise: T): T => {
 };
 ```
 
-In a contract, `===` on a `T` means "the same value", with the same contents. Code can't use `===` or `typeof` on a `T`, because the answer depends on the type. Take a function that compares instead, such as `same: (a: T, b: T) => boolean`. The type filled in can't include `null` or `undefined`. It also can't be a union like `A | B` where an `A` and a `B` can have the same contents, such as two classes with the same fields. For `number`, the same value means what `Object.is` says: 0 and -0 differ, and `NaN` is the same as itself.
+In a contract, `===` on a `T` means "the same value", with the same contents. Code can't use `===` or `typeof` on a `T`, because the answer depends on the type. Take a function that compares instead, such as `same: (a: T, b: T) => boolean`. The type filled in can't include `null` or `undefined`. It also can't be a union like `A | B` where an `A` and a `B` can have the same contents, such as two classes with the same fields. A contract also refuses to pass a value like `{ kind }` as such a `T` when it can't tell which alternative it is; use `equal(...)` directly there. For `number`, the same value means what `Object.is` says: 0 and -0 differ, and `NaN` is the same as itself.
 
 ## Proved utilities
 

@@ -329,3 +329,18 @@ export const ok_has = (b: Set<"q"> | undefined): boolean => { total(); requires(
 export const ok_get = (b: Map<int, "q"> | undefined): boolean => { total(); requires(b !== undefined && b.has(1) && b.get(1) === "q"); ensures((r) => r); return true; };
 export const ok_same = (c: boolean, xs: "a"[] | undefined, ys: "b"[] | undefined): "a"[] | "b"[] | undefined => { total(); ensures((r) => T.equal(r, c ? xs : ys)); return c ? xs : ys; };
 `), []));
+
+test("a contract does not guess which kind a value is", async () => assert.deepEqual(await mismatches(`
+type A = { k: "a"; v: int } | { k: "b"; v: int };
+type B = { k: "b"; v: int } | { k: "c"; v: int };
+const eq = <V>(a: V, b: V): boolean => { spec(); return T.equal(a, b); };
+export const bad_ensures_shared_kind = (c: boolean, a: A, b: B): boolean => { total(); requires(c && b.k === "b" && a.k === "b" && a.v === b.v); ensures((r) => r && !eq<A | B>(a, c ? b : a)); return true; };
+export const bad_ensures_written_kind = (c: boolean, a: A, b: B): boolean => { total(); requires(c && b.k === "b" && b.v === 1); ensures((r) => r && !eq<A | B>({ k: "b", v: 1 }, c ? b : a)); return true; };
+export const bad_ensures_chosen_kind = (c: boolean, a: A): boolean => { total(); requires(!c && a.k === "b" && a.v === 1); ensures((r) => r && !T.equal(a, { k: c ? "a" : "b", v: 1 })); return true; };
+export const no_chosen_kind = (c: boolean, a: A): boolean => { total(); requires(!c && a.k === "b" && a.v === 1); ensures((r) => r && !eq<A>(a, { k: c ? "a" : "b", v: 1 })); return true; };
+export const no_given_kind = (k: "a" | "b", a: A[]): boolean => { total(); requires(k === "b" && a.length === 1 && a[0]!.k === "b" && a[0]!.v === 1); ensures((r) => r && !eq<A[]>(a, [{ k, v: 1 }])); return true; };
+export const ok_choice = (c: boolean, a: A, b: B): A | B => { total(); ensures((r) => r.v === (c ? b.v : a.v) && eq<A | B>(r, c ? b : a)); return c ? b : a; };
+export const ok_choice_item = (c: boolean, a: A, b: B): int => { total(); ensures((r) => r === 1); const xs: (A | B)[] = [c ? b : a]; return xs.length; };
+export const ok_choice_field = (c: boolean, a: { p: A | int }, b: { p: B | int }): int => { total(); ensures((r) => r === 1); const z: { p: A | B | int } = c ? a : b; return 1; };
+export const ok_written = (a: A): boolean => { total(); requires(a.k === "b" && a.v === 1); ensures((r) => r && eq<A>(a, { k: "b", v: 1 })); return true; };
+`), []));

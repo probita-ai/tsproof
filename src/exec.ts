@@ -687,6 +687,17 @@ export class Exec {
     return v.k === s.k;
   }
 
+  /**
+   * Which alternative a value belongs to: the one that surely takes it, or else the first that may. Nothing is proved
+   * in a contract, so a guess there could put `{ kind }` under the wrong kind.
+   */
+  private slot(v: Val, to: Extract<Sort, { k: "union" }>, at: ts.Node, st: State, m: Mode): number {
+    const fit = to.alts.flatMap((a, i) => (this.fits(v, a, st.heap) ? [i] : [])), own = this.narrowest(v, st.heap);
+    const sure = fit.find((i) => covers(to.alts[i]!, own));
+    if (sure === undefined && fit.length > 1 && m.contract) throw new Unsupported(at, `this may be more than one of the alternatives of ${to.name}, and a contract cannot tell which: ${at.getText()}`);
+    return sure ?? fit[0] ?? -1;
+  }
+
   coerce(v: Val, to: Sort, at: ts.Node, st: State, m: Mode): Val {
     const fail = (): never => {
       const from = this.view(v, st.heap);
@@ -698,7 +709,7 @@ export class Exec {
     if (v.k === "ref") {
       const now = this.view(v, st.heap) as Held;
       if (to.k === "union") {
-        const j = to.alts.findIndex((a) => this.fits(v, a, st.heap));
+        const j = this.slot(v, to, at, st, m);
         return j < 0 ? fail() : this.inject(this.coerce(v, to.alts[j]!, at, st, m), j, to);
       }
       const next = this.coerce(now, to, at, st, m) as Held;
@@ -707,7 +718,7 @@ export class Exec {
     }
     if (to.k === "union") {
       if (v.k !== "union") {
-        let j = to.alts.findIndex((a) => this.fits(v, a, st.heap));
+        let j = this.slot(v, to, at, st, m);
         if (j < 0 && m.contract) {
           const own = widen(this.sortOfVal(v, st.heap)), near = to.alts.flatMap((a, i) => (sameSort(widen(a), own) ? [i] : []));
           if (near.length === 1) j = near[0]!;
@@ -719,7 +730,7 @@ export class Exec {
       if (kept.length === 0) return fail();
       this.require(v, kept, at, st, m);
       const parts = kept.map((i) => this.under(`(= ${v.tag} ${i})`, st, (s) => this.coerce(v.alts[i]!, to, at, s, m)));
-      return this.onlyIf(v, kept, parts.slice(0, -1).reduceRight((rest, p, i) => this.ite(`(= ${v.tag} ${kept[i]})`, p, rest, at, st, m), parts.at(-1)!), at, st, m);
+      return this.onlyIf(v, kept, parts.slice(0, -1).reduceRight((rest, p, i) => this.ite(`(= ${v.tag} ${kept[i]})`, p, rest, at, st, m, true), parts.at(-1)!), at, st, m);
     }
     if (v.k === "union") {
       const kept = v.alts.flatMap((a, i) => (this.fits(a, to, st.heap) ? [i] : []));
@@ -777,7 +788,7 @@ export class Exec {
   /** A contract may use a union as something it is not, as in `r!` for undefined, and learns nothing from it. */
   private onlyIf(v: Extract<Val, { k: "union" }>, kept: number[], then: Val, at: ts.Node, st: State, m: Mode): Val {
     if (!m.contract || kept.length === v.alts.length || kept.some((i) => v.tag === String(i))) return then;
-    const value = this.snapshot(then, st.heap, at), r = this.ite(anyOf(kept.map((i) => `(= ${v.tag} ${i})`)), value, this.anything(this.sortOfVal(value, st.heap), st, m), at, st, m);
+    const value = this.snapshot(then, st.heap, at), r = this.ite(anyOf(kept.map((i) => `(= ${v.tag} ${i})`)), value, this.anything(this.sortOfVal(value, st.heap), st, m), at, st, m, true);
     return r.k === "record" && value.k === "record" ? { ...r, literal: value.literal } : r;
   }
   /** Use a union as one of the given alternatives. */
@@ -1067,7 +1078,8 @@ export class Exec {
     return [a, b];
   }
 
-  ite(c: string, a0: Val, b0: Val, at: ts.Node, st: State, m: Mode): Val {
+  /** `lined` when both were made for one type, so that alternatives in the same place belong together even if their literals differ. */
+  ite(c: string, a0: Val, b0: Val, at: ts.Node, st: State, m: Mode, lined = false): Val {
     if (a0.k === "absent") return b0;
     if (b0.k === "absent") return a0;
     if (a0.k === "ref" && b0.k === "ref" && a0.id === b0.id) return a0;
@@ -1091,7 +1103,7 @@ export class Exec {
     if (a.k === "record" && b.k === "record" && a.cls === b.cls) {
       const x = a, y = b, fields = Object.keys(x.fields);
       if (fields.length === Object.keys(y.fields).length && fields.every((f) => Object.hasOwn(y.fields, f))) {
-        return { k: "record", name: x.name, cls: x.cls, literal: x.literal && y.literal, fields: Object.fromEntries(fields.map((f) => [f, this.ite(c, x.fields[f]!, y.fields[f]!, at, st, m)])) };
+        return { k: "record", name: x.name, cls: x.cls, literal: x.literal && y.literal, fields: Object.fromEntries(fields.map((f) => [f, this.ite(c, x.fields[f]!, y.fields[f]!, at, st, m, lined)])) };
       }
     }
     if (a.k === "fn" && b.k === "fn") {
@@ -1102,15 +1114,14 @@ export class Exec {
     if (a.k === "opaque" && b.k === "opaque" && a.id === b.id) { const y = b.parts; return { ...a, parts: a.parts.map((x, i) => `(ite ${c} ${x} ${y[i]})`) }; }
     if (a.k === b.k && !isScalar(a) && a.k !== "opaque" && a.k !== "record" && a.k !== "union" && a.k !== "array" && a.k !== "map") return a;
     // An alternative is never a union itself: what asks which kind of value this is would get it wrong.
-    const merge = (x: Extract<Val, { k: "union" }>, y: Extract<Val, { k: "union" }>): Val[] => x.alts.map((p, i) => {
-      const r = this.ite(c, p, y.alts[i]!, at, st, m);
+    const merge = (x: Extract<Val, { k: "union" }>, y: Extract<Val, { k: "union" }>, line = lined): Val[] => x.alts.map((p, i) => {
+      const r = this.ite(c, p, y.alts[i]!, at, st, m, line);
       if (r.k === "union") throw new Unsupported(at, "these two results cannot be combined");
       return r;
     });
-    // Which literals each may be makes no difference here, and what comes out allows both.
     if (a.k === "union" && b.k === "union") {
       const x = this.sortOfVal(a, st.heap), y = this.sortOfVal(b, st.heap);
-      if (sameSort(loosen(x), loosen(y)) || near(x, y)) return { k: "union", name: a.name, tag: `(ite ${c} ${a.tag} ${b.tag})`, alts: merge(a, b) };
+      if (sameSort(x, y) || (lined && (sameSort(loosen(x), loosen(y)) || near(x, y)))) return { k: "union", name: a.name, tag: `(ite ${c} ${a.tag} ${b.tag})`, alts: merge(a, b) };
     }
     if (a.k === "void" || b.k === "void") return a;
     // A whole number written out next to something that may be a number is one too.
@@ -1122,7 +1133,7 @@ export class Exec {
     if (kinds.includes("int") && kinds.includes("number")) throw new Unsupported(at, "expected number, found int (int and number are modelled differently and are not mixed; use one of them throughout)");
     const wide = (v: Val): Extract<Val, { k: "union" }> => this.coerce(v, to, at, st, { ...m, contract: true }) as Extract<Val, { k: "union" }>;
     const x = wide(one), y = wide(two);
-    return { k: "union", name: to.name, tag: `(ite ${c} ${x.tag} ${y.tag})`, alts: merge(x, y) };
+    return { k: "union", name: to.name, tag: `(ite ${c} ${x.tag} ${y.tag})`, alts: merge(x, y, true) };
   }
 
   isGlobal(e: ts.Expression, name: string): boolean {
