@@ -235,3 +235,23 @@ export const ok_longer = (xs: (1 | 2)[], n: int): int => { total(); requires(n =
 export const bad_ensures_grid = (grid: (1 | 2)[][], n: int): int => { total(); ensures((r) => [...grid, [n]][grid.length]![0] === r); ensures((r) => r === 1 || r === 2); return n; };
 export const ok_code = (c: boolean, s: string, u: { a: "x" } | null): int => { total(); ensures((r) => r === 0); const z = c ? u : { a: s }; return 0; };
 `), []));
+
+test("a method is called on an object that fits its class", async () => assert.deepEqual(await mismatches(`
+type N = { a: 1 | 2 };
+type W = { a: int };
+export class C {
+  w: N = { a: 1 };
+  get(): int { total(); ensures((r) => r <= 2); return this.w.a; }
+  get val(): int { total(); ensures((r) => r <= 2); return this.w.a; }
+  keep(): void { modifies(this); }
+}
+export class D extends C { v: N = { a: 1 }; override get(): int { total(); ensures((r) => r <= 2); return this.v.a; } }
+export const bad_type_method = (): int => { ensures((r) => r <= 2); const c = new C(); const o: W = c.w; o.a = 5; return c.get(); };
+export const bad_type_getter = (): int => { ensures((r) => r <= 2); const c = new C(); const o: W = c.w; o.a = 5; return c.val; };
+export const bad_type_moved = (): int => { ensures((r) => r <= 2); const s: N = { a: 1 }; const c = new C(); c.w = s; const o: W = c.w; o.a = 5; return c.get(); };
+export const bad_type_restored = (n: int): int => { ensures((r) => r <= 2); const c = new C(); const o: W = c.w; o.a = n; const r: int = c.get(); o.a = 1; return r; };
+export const bad_type_child = (): int => { ensures((r) => r <= 2); const d = new D(); const o: W = d.v; o.a = 5; return d.get(); };
+export const bad_type_changes = (): void => { const c = new C(); const o: W = c.w; o.a = 5; c.keep(); };
+export const ok_fits = (): int => { ensures((r) => r <= 2); const c = new C(); const o: W = c.w; o.a = 2; return c.get(); };
+export const ok_child = (): int => { ensures((r) => r <= 2); const d = new D(); return d.get(); };
+`), []));

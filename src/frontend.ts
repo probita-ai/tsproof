@@ -152,6 +152,8 @@ const literalSort = (e: ts.Expression): Sort | undefined => {
 };
 
 /** Data fields of a class, parents first. Methods and accessors are left out, so using one is refused. */
+/** The type of each class seen so far, by its number. */
+export const CLASSES = new Map<number, Extract<Sort, { k: "record" }>>();
 export const classSort = (checker: ts.TypeChecker, c: ts.ClassLikeDeclaration, symbol: ts.Symbol, depth = 0): Sort => {
   const fields: Record<string, Sort> = {};
   if (c.typeParameters) throw new Unsupported(c, "generic classes are not supported");
@@ -178,7 +180,9 @@ export const classSort = (checker: ts.TypeChecker, c: ts.ClassLikeDeclaration, s
       for (const p of m.parameters) if (ts.isParameterPropertyDeclaration(p, m)) add(p, p.name, p.type, !!p.questionToken);
     }
   }
-  return { k: "record", name: symbol.name, fields, cls: classId(symbol) };
+  const cls = classId(symbol), sort: Sort = { k: "record", name: symbol.name, fields, cls };
+  CLASSES.set(cls, sort);
+  return sort;
 };
 
 /** `Map<K, V>` or `Set<K>`, from what is written between the angle brackets. */

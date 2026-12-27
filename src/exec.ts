@@ -1,5 +1,5 @@
 import ts from "typescript";
-import { type Fn, THIS, classSort, baseClass, collectionSort, contractName, isSuperCall, resolveSymbol, sortOf } from "./frontend.ts";
+import { CLASSES, type Fn, THIS, classSort, baseClass, collectionSort, contractName, isSuperCall, resolveSymbol, sortOf } from "./frontend.ts";
 import {
   OTHER, ASCII, SHARED, TooNarrow, and, type ArrayVal, type FnSort, type Lit, MAX_SAFE, type MapSort, type MapVal, SPACE, type RecordVal, type Scalar, type Sort, Unsupported, type Val, assemble, blank, couldBe, covers, exactly, fill, holdsAggregate, inRange, isGeneric, isScalar,
   itemAt, leaves, sameSort, seal, shapeOf, showSort, smtDouble, smtInt, smtScalar, smtString, unionOf, valueAt, widen,
@@ -1805,7 +1805,14 @@ export class Exec {
     if (o.k !== "record" || want.k !== "record" || o.cls === undefined || !Object.keys(want.fields).every((f) => Object.hasOwn(o.fields, f))) {
       throw new Unsupported(e, `expected ${showSort(want)}, found ${showSort(o)}`);
     }
-    return v.k === "ref" ? v : o;
+    if (m.contract) return v.k === "ref" ? v : o;
+    // The method was proved for the declared types, so each part must have its own again. An override may use every field of the child.
+    const own = CLASSES.get(o.cls)!.fields;
+    if (Object.entries(o.fields).every(([f, x]) => sameSort(this.sortOfVal(x, st.heap), own[f]!))) return v.k === "ref" ? v : o;
+    const next: RecordVal = { ...o, fields: Object.fromEntries(Object.entries(o.fields).map(([f, x]) => [f, this.coerce(x, own[f]!, e, st, m)])) };
+    if (v.k !== "ref") return next;
+    st.heap.set(v.id, next);
+    return v;
   }
 
   /** Replace changed contents with unknown ones. Fields that hold arrays or objects are kept unless they may have been replaced. */
