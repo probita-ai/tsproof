@@ -11,6 +11,7 @@ const FAILED: Record<string, string> = {
   decreases: "Pick a whole number that falls on every pass and never goes below 0, such as the items left.",
   alias: "Pass a copy, such as xs.slice(), so that a change to one argument cannot affect another.",
   argument: "Rule this value out before the call. Use requires only if every caller can promise it.",
+  key: "Check Object.hasOwn(object, key) first. Without that, a key such as \"toString\" finds something that was never put there. A Map does not have this problem.",
   length: "Bound the number of items added, for example with an invariant that ties the length to the loop position.",
   throw: "Rule this case out first, catch it with try and catch, or say when this function throws with throws(…).",
   throws: "throws(…) must hold exactly when the function throws. Correct the check in the code, or the condition if it describes something else.",

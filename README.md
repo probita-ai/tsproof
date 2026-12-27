@@ -72,7 +72,7 @@ Contracts are ordinary function calls at the top of a function or class method, 
 | `spec()` | A proof-only function that contracts can call. |
 | `index()` | Position of the current item in a `for...of` loop. In an `invariant`, the number of items already handled. In `for (const [i, x] of xs.entries())`, `i` means the same. |
 | `forall(lo, hi, (i) => p)`, `exists(…)`, `implies(p, q)` | For use inside contracts. |
-| `forall(map, (key) => p)`, `exists(map, …)` | The same over the keys of a `Map` or the items of a `Set`. |
+| `forall(map, (key) => p)`, `exists(map, …)` | The same over the keys of a `Map` or dictionary, or the items of a `Set`. |
 | `equal(a, b)` | `a` and `b` have the same contents, however deep. `NaN` equals `NaN`. |
 | `assume(p)`, `trusted()` | Accept a fact, or a whole function, without proof. Always listed in the report. |
 
@@ -222,6 +222,7 @@ The [VS Code extension](editors/vscode) shows which functions are proved, and wh
 - **Statements:** `let` and `const`, `if`, `switch`, `while`, `for`, `for...of` over arrays, `array.entries()`, a `Map` or a `Set`, `break`, `continue`, `throw` with a built-in error, `try` with `catch` but not `finally`, destructuring with defaults, and assignment to variables, array items and fields.
 - **Objects:** `new` for your own classes (see [class methods](#class-methods)), and copying and merging with `{ ...a, ...b }`.
 - **`Map` and `Set`:** `get`, `has`, `set`, `add`, `delete`, `clear` and `size`. `new Map(other)`, `new Set(items)`, `[...set]`, `[...map.keys()]` and `[...map.values()]` make copies and lists. Nothing is known about the order of the keys. The size of `new Set(items)` is known to be `items.length` if nothing is repeated, and otherwise only to be less. See [maps.ts](examples/verified/maps.ts).
+- **Objects as dictionaries:** `Record<string, T>` and `{ [key: string]: T }`, with `o[key]`, `o.name`, `delete`, `in`, `Object.hasOwn`, `Object.keys`, `Object.values`, and `for...of` over `Object.entries(o)`. Every object already has names such as `toString`, so check `Object.hasOwn(o, key)` before reading a key that could be one of them. `for...in` is not supported.
 - **Random values:** `Math.random()`, known only to be at least 0 and below 1, and `Math.floor(Math.random() * n)` as an `int`. What is proved holds for every outcome.
 - **Calls:** recursion, functions and methods with contracts, some `Math` and `Number` functions, `slice`, `push` and `pop` on arrays, `every`, `some`, `find`, `findIndex`, `map`, `filter` and `reduce` with an arrow function written in place, and most string methods (below).
 - **Strings:** `<`, `<=`, `>`, `>=`, `includes`, `startsWith`, `endsWith`, `indexOf`, `lastIndexOf`, `charAt`, `charCodeAt`, `slice`, `replace` and `replaceAll` with two strings, `repeat`, `padStart`, `padEnd`, `trim`, `trimStart`, `trimEnd`, and `toUpperCase` and `toLowerCase` on text that is proved to be ASCII. New text given to `replace` must be proved to have no `$`, which JavaScript treats specially. `String(x)`, `x.toString()` and `${x}` work for `int` and `boolean`.

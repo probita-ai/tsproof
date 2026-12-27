@@ -108,7 +108,8 @@ const isContractFile = (file: string): boolean => {
 };
 
 export const resolveSymbol = (checker: ts.TypeChecker, node: ts.Node): ts.Symbol | undefined => {
-  const s = checker.getSymbolAtLocation(node);
+  // In `{ xs }` the name is both a new property and a variable. The variable is what matters.
+  const s = ts.isShorthandPropertyAssignment(node.parent) && node.parent.name === node ? checker.getShorthandAssignmentValueSymbol(node.parent) : checker.getSymbolAtLocation(node);
   if (s && s.flags & ts.SymbolFlags.Alias) return checker.getAliasedSymbol(s);
   // The compiler sometimes gives a member another symbol where it is used. Its declaration has the original.
   const d = s && s.flags & ts.SymbolFlags.Transient ? s.valueDeclaration : undefined;
@@ -220,7 +221,16 @@ export const sortOf = (checker: ts.TypeChecker, t: ts.TypeNode, depth = 0): Sort
     if (leaves(s).length === 0) return bad("is not supported: its items hold nothing");
     return { k: "array", elem: s };
   };
+  const dictionary = (v: ts.TypeNode): Sort => {
+    const val = sortOf(checker, v, depth + 1);
+    return leaves(val).length ? { k: "map", key: { k: "string" }, val, dict: true } : bad("is not supported: its values hold nothing");
+  };
   const record = (name: string, members: ts.NodeArray<ts.TypeElement>): Sort => {
+    const only = members[0];
+    if (members.length === 1 && only && ts.isIndexSignatureDeclaration(only)) {
+      if (only.parameters[0]!.type?.kind !== ts.SyntaxKind.StringKeyword) return bad("is not supported: its keys must be strings");
+      return dictionary(only.type);
+    }
     const fields: [string, Sort][] = [];
     for (const m of members) {
       if (!ts.isPropertySignature(m) || !m.type || !ts.isIdentifier(m.name)) {
@@ -248,6 +258,13 @@ export const sortOf = (checker: ts.TypeChecker, t: ts.TypeNode, depth = 0): Sort
     if (lib && arg && (sym.name === "Array" || sym.name === "ReadonlyArray")) return array(arg);
     const kind = lib && /^(Readonly)?(Map|Set)$/.exec(sym.name)?.[2];
     if (kind && t.typeArguments?.length === (kind === "Map" ? 2 : 1)) return collectionSort(checker, t, t.typeArguments, depth);
+    if (lib && sym.name === "Record" && t.typeArguments?.length === 2) {
+      const key = sortOf(checker, arg!, depth + 1);
+      if (key.k !== "string") return bad("is not supported: its keys must be strings");
+      if (!key.of) return dictionary(t.typeArguments[1]!);
+      const val = sortOf(checker, t.typeArguments[1]!, depth + 1);
+      return { k: "record", name: t.getText(), fields: Object.fromEntries(key.of.map((f) => [f, val])) };
+    }
     if (lib && arg && sym.name === "Readonly") return sortOf(checker, arg, depth + 1);
     const generic = (ts.isTypeAliasDeclaration(decl) || ts.isInterfaceDeclaration(decl)) && !lib ? decl.typeParameters : undefined;
     if (generic?.length !== t.typeArguments?.length) return bad(generic ? "needs all its type arguments" : "is generic, which is not supported");

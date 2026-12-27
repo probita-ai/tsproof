@@ -161,14 +161,24 @@ export class Generator {
   }
 
   private varying?: Set<Fn>;
-  /** Whether calling this twice with the same arguments may give two results. */
+  /** Whether this goes through the keys of a Map, Set or object. Two with the same contents can have them in another order. */
+  private lists(n: ts.Node): boolean {
+    const unordered = (e: ts.Expression): boolean => {
+      const t = this.p.checker.getTypeAtLocation(e);
+      return (t.isUnion() ? t.types : [t]).some((x) => /^(Readonly)?(Map|Set)$/.test(x.symbol?.name ?? ""));
+    };
+    if (ts.isForOfStatement(n) || ts.isSpreadElement(n)) return unordered(n.expression);
+    if (!ts.isPropertyAccessExpression(n) || !["keys", "values", "entries", "forEach"].includes(n.name.text)) return false;
+    return unordered(n.expression) || (ts.isIdentifier(n.expression) && n.expression.text === "Object");
+  }
+  /** Whether calling this twice with equal arguments may give two results. */
   varies(fn: Fn): boolean {
     if (!this.varying) {
       const { checker, fns } = this.p, all = [...fns.values()], out = new Set(all.filter((f) => f.trusted));
       const calls = new Map(all.map((f) => {
         const to = new Set<Fn>();
         const visit = (n: ts.Node): void => {
-          if (isRandom(this.p, n)) out.add(f);
+          if (isRandom(this.p, n) || this.lists(n)) out.add(f);
           for (const g of behind(this.p, ts.isIdentifier(n) ? resolveSymbol(checker, n) : undefined)) to.add(g);
           ts.forEachChild(n, visit);
         };

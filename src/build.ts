@@ -80,7 +80,7 @@ export const emit = (outDir: string, report: Report, guard = false): string[] =>
 };
 
 /** Run-time versions of the quantifiers, on one line so that line numbers stay put. */
-const HELPERS = "const $tsproof: any = { equal: (a: any, b: any): boolean => a === b || (a !== a && b !== b) || (!!a && !!b && typeof a === \"object\" && typeof b === \"object\" && (a instanceof Set || a instanceof Map ? b.size === a.size && [...a.keys()].every((k: any) => b.has(k) && (a instanceof Set || $tsproof.equal(a.get(k), b.get(k)))) : [...new Set([...Object.keys(a), ...Object.keys(b)])].every((k) => $tsproof.equal(a[k], b[k])))), forall: (lo: any, hi: any, p?: any) => { if (!p) return [...lo.keys()].every((k: any) => hi(k)); for (let i = lo; i < hi; i++) if (!p(i)) return false; return true; }, exists: (lo: any, hi: any, p?: any) => { if (!p) return [...lo.keys()].some((k: any) => hi(k)); for (let i = lo; i < hi; i++) if (p(i)) return true; return false; }, implies: (p: any, q: any) => !p || q }; ";
+const HELPERS = "const $tsproof: any = { equal: (a: any, b: any): boolean => a === b || (a !== a && b !== b) || (!!a && !!b && typeof a === \"object\" && typeof b === \"object\" && (a instanceof Set || a instanceof Map ? b.size === a.size && [...a.keys()].every((k: any) => b.has(k) && (a instanceof Set || $tsproof.equal(a.get(k), b.get(k)))) : [...new Set([...Object.keys(a), ...Object.keys(b)])].every((k) => $tsproof.equal(a[k], b[k])))), forall: (lo: any, hi: any, p?: any) => { if (!p) return (lo instanceof Map || lo instanceof Set ? [...lo.keys()] : Object.keys(lo)).every((k: any) => hi(k)); for (let i = lo; i < hi; i++) if (!p(i)) return false; return true; }, exists: (lo: any, hi: any, p?: any) => { if (!p) return (lo instanceof Map || lo instanceof Set ? [...lo.keys()] : Object.keys(lo)).some((k: any) => hi(k)); for (let i = lo; i < hi; i++) if (p(i)) return true; return false; }, implies: (p: any, q: any) => !p || q }; ";
 
 /** A run-time test that `x` has this type. */
 const shape = (x: string, s: Sort): string => {
@@ -100,7 +100,7 @@ const shape = (x: string, s: Sort): string => {
     case "fn": return `typeof ${x} === "function"`;
     case "opaque": return "true";
     case "array": return `Array.isArray(${x}) && Array.from(${x} as any[]).every((e: any) => ${shape("e", s.elem)})`;
-    case "map": return s.val ? `${x} instanceof Map && [...(${x} as Map<any, any>)].every(([k, v]: any) => (${shape("k", s.key)}) && (${shape("v", s.val)}))` : `${x} instanceof Set && [...(${x} as Set<any>)].every((k: any) => ${shape("k", s.key)})`;
+    case "map": return s.dict ? `typeof ${x} === "object" && ${x} !== null && Object.values(${x} as object).every((v: any) => ${shape("v", s.val!)})` : s.val ? `${x} instanceof Map && [...(${x} as Map<any, any>)].every(([k, v]: any) => (${shape("k", s.key)}) && (${shape("v", s.val)}))` : `${x} instanceof Set && [...(${x} as Set<any>)].every((k: any) => ${shape("k", s.key)})`;
     case "record": return [`typeof ${x} === "object" && ${x} !== null`, ...Object.entries(s.fields).map(([f, t]) => `(${shape(`(${x} as any).${f}`, t)})`)].join(" && ");
     case "union": return `(${s.alts.map((a) => `(${shape(x, a)})`).join(" || ")})`;
   }
@@ -110,7 +110,7 @@ const shape = (x: string, s: Sort): string => {
 const parts = (x: string, s: Sort): string[] => {
   // Objects inside an array are listed too: one of them could be the changeable argument.
   if (s.k === "array") { const inner = parts("e", s.elem); return inner.length ? [x, `...((${x} as any[]) ?? []).flatMap((e: any) => [${inner.join(", ")}])`] : [x]; }
-  if (s.k === "map") { const inner = s.val ? parts("e", s.val) : []; return inner.length ? [x, `...[...((${x} as Map<any, any>)?.values() ?? [])].flatMap((e: any) => [${inner.join(", ")}])`] : [x]; }
+  if (s.k === "map") { const inner = s.val ? parts("e", s.val) : []; return inner.length ? [x, `...[...${s.dict ? `Object.values((${x} as any) ?? {})` : `((${x} as Map<any, any>)?.values() ?? [])`}].flatMap((e: any) => [${inner.join(", ")}])`] : [x]; }
   if (s.k === "record") return [x, ...Object.entries(s.fields).flatMap(([f, t]) => parts(`(${x} as any)?.${f}`, t))];
   if (s.k === "opaque") return [x];
   return s.k === "union" ? s.alts.flatMap((a) => parts(x, a)) : [];

@@ -14,8 +14,8 @@ export type Sort =
   /** A function given as a parameter. */
   | FnSort
   | OpaqueSort;
-/** A `Map`, or a `Set` when there is no `val`. */
-export interface MapSort { k: "map"; key: Sort; val?: Sort }
+/** A `Map`, a `Set` when there is no `val`, or with `dict` a plain object whose keys are not known in advance. */
+export interface MapSort { k: "map"; key: Sort; val?: Sort; dict?: true }
 export interface FnSort { k: "fn"; params: Sort[]; ret: Sort }
 /**
  * A type parameter: `id` is its position in the list. Its values can be moved around but not looked into.
@@ -77,7 +77,7 @@ export const showSort = (s: Sort | Val): string => {
   switch (s.k) {
     case "array": return s.elem.k === "union" || s.elem.k === "fn" ? `(${showSort(s.elem)})[]` : `${showSort(s.elem)}[]`;
     case "record": case "union": return s.name;
-    case "map": return s.val ? `Map<${showSort(s.key)}, ${showSort(s.val)}>` : `Set<${showSort(s.key)}>`;
+    case "map": return s.dict ? `Record<string, ${showSort(s.val!)}>` : s.val ? `Map<${showSort(s.key)}, ${showSort(s.val)}>` : `Set<${showSort(s.key)}>`;
     case "bool": return "boolean";
     case "ref": return "an array or object";
     case "fn": return `(${s.params.map(showSort).join(", ")}) => ${showSort(s.ret)}`;
@@ -93,6 +93,19 @@ export const shapeOf = (s: Sort): string => JSON.stringify(s, (k, v) => (k === "
 export const sameSort = (a: Sort, b: Sort): boolean => {
   const text = (s: Sort): string => JSON.stringify(s, (k, v) => (k === "name" ? undefined : v));
   return text(a) === text(b);
+};
+/**
+ * Whether an object of type `a` could end up where a `b` is kept. Only a clear no counts: field order, literal types,
+ * missing optional fields and extra fields of a child class all make no difference to which object it is.
+ */
+export const couldBe = (a: Sort, b: Sort): boolean => {
+  if (a.k === "union") return a.alts.some((x) => couldBe(x, b));
+  if (b.k === "union") return b.alts.some((x) => couldBe(a, x));
+  if (a.k === "opaque" || b.k === "opaque" || a.k === "fn" || b.k === "fn") return true;
+  if (a.k === "array" && b.k === "array") return couldBe(a.elem, b.elem);
+  if (a.k === "map" && b.k === "map") return a.dict === b.dict && couldBe(a.key, b.key) && (a.val && b.val ? couldBe(a.val, b.val) : a.val === b.val);
+  if (a.k === "record" && b.k === "record") return Object.entries(b.fields).every(([f, s]) => (Object.hasOwn(a.fields, f) ? couldBe(a.fields[f]!, s) : couldBe({ k: "undefined" }, s)));
+  return a.k === b.k || (a.k === "int" && b.k === "number");
 };
 export const isScalar = (v: Val | Sort): v is Extract<Val, { k: Scalar }> => v.k === "int" || v.k === "number" || v.k === "bool" || v.k === "string";
 export const holdsAggregate = (s: Sort): boolean => s.k === "array" || s.k === "record" || s.k === "map" || (s.k === "union" && s.alts.some(holdsAggregate));

@@ -65,8 +65,12 @@ class Reader {
       const has = this.terms.push(v.has) - 1, size = this.terms.push(v.size) - 1, one = v.val && isScalar(v.val as Val) ? this.terms.push(v.cols[0]!) - 1 : -1;
       return (short) => {
         const table = (i: number): { at: Record<string, string>; rest: string } | undefined => { try { return JSON.parse(this.values[i]!) as { at: Record<string, string>; rest: string }; } catch { return undefined; } };
-        const own = table(has), vals = one < 0 ? undefined : table(one), n = Number(this.values[size]), name = v.val ? "Map" : "Set";
+        const own = table(has), vals = one < 0 ? undefined : table(one), n = Number(this.values[size]), name = v.dict ? "" : v.val ? "Map" : "Set";
         const keys = own?.rest === "false" ? Object.keys(own.at).filter((k) => own.at[k] === "true") : undefined;
+        if (v.dict) {
+          const inside = keys?.slice(0, short ? PREVIEW : undefined).map((k) => `${k === '"__proto__"' ? `[${k}]` : k}: ${vals ? vals.at[k] ?? vals.rest : "…"}`).join(", ");
+          return keys && (short || (keys.length === n && vals)) ? `{${inside && ` ${inside} `}}` : short ? "{ … }" : "?";
+        }
         if (!short) return keys?.length === n && (!v.val || vals) ? `new ${name}([${keys.map((k) => (v.val ? `[${k}, ${vals!.at[k] ?? vals!.rest}]` : k)).join(", ")}])` : "?";
         if (!keys) return `${name}(${this.values[size]})`;
         // The solver knows less about sizes than about keys, so the two may not agree.

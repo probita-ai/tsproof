@@ -1,7 +1,7 @@
 import ts from "typescript";
 import { type Fn, THIS, classSort, collectionSort, contractName, resolveSymbol, sortOf } from "./frontend.ts";
 import {
-  ASCII, and, type ArrayVal, type FnSort, type Lit, MAX_SAFE, type MapSort, type MapVal, SPACE, type RecordVal, type Scalar, type Sort, Unsupported, type Val, assemble, blank, fill, holdsAggregate, inRange, isGeneric, isScalar,
+  ASCII, and, type ArrayVal, type FnSort, type Lit, MAX_SAFE, type MapSort, type MapVal, SPACE, type RecordVal, type Scalar, type Sort, Unsupported, type Val, assemble, blank, couldBe, fill, holdsAggregate, inRange, isGeneric, isScalar,
   itemAt, leaves, sameSort, seal, shapeOf, showSort, smtDouble, smtInt, smtScalar, smtString, unionOf, valueAt,
 } from "./values.ts";
 import { type FnGoals, type Generator, type Obligation, isRandom } from "./vcgen.ts";
@@ -40,6 +40,8 @@ export const COMPOUND = new Map<ts.SyntaxKind, ts.SyntaxKind>([
 ]);
 /** Array methods that take a function. */
 const EACH = new Set(["every", "some", "map", "filter", "find", "findIndex", "reduce"]);
+/** What `{}` answers to without having it. */
+const INHERITED = ["toString", "constructor", "hasOwnProperty", "isPrototypeOf", "propertyIsEnumerable", "toLocaleString", "valueOf", "__proto__", "__defineGetter__", "__defineSetter__", "__lookupGetter__", "__lookupSetter__"];
 /** Methods that change a map or set. */
 const WRITES = new Set(["set", "add", "delete", "clear"]);
 /** Operators that work on 32 bits, with the solver's name for each. */
@@ -118,8 +120,9 @@ export class Exec {
       const target = ts.isBinaryExpression(n) && n.operatorToken.kind >= K.FirstAssignment && n.operatorToken.kind <= K.LastAssignment ? n.left
         : (ts.isPrefixUnaryExpression(n) || ts.isPostfixUnaryExpression(n)) && (n.operator === K.PlusPlusToken || n.operator === K.MinusMinusToken) ? n.operand : undefined;
       const t = target && strip(target);
-      if (t && ts.isElementAccessExpression(t)) this.tracksArrays = true;
-      if (t && ts.isPropertyAccessExpression(t)) this.tracksRecords = true;
+      if (t && ts.isElementAccessExpression(t)) this.tracksArrays = this.tracksMaps = true;
+      if (t && ts.isPropertyAccessExpression(t)) this.tracksRecords = this.tracksMaps = true;
+      if (ts.isDeleteExpression(n)) this.tracksMaps = true;
       if (ts.isCallExpression(n)) {
         if (ts.isPropertyAccessExpression(n.expression) && (n.expression.name.text === "push" || n.expression.name.text === "pop")) this.tracksArrays = true;
         if (ts.isPropertyAccessExpression(n.expression) && WRITES.has(n.expression.name.text)) this.tracksMaps = true;
@@ -486,7 +489,7 @@ export class Exec {
     switch (v.k) {
       case "record": return { k: "record", name: v.name, cls: v.cls, fields: Object.fromEntries(Object.entries(v.fields).map(([f, x]) => [f, this.sortOfVal(x, heap)])) };
       case "array": return { k: "array", elem: v.elem };
-      case "map": return v.val ? { k: "map", key: v.key, val: v.val } : { k: "map", key: v.key };
+      case "map": return v.dict ? { k: "map", key: v.key, val: v.val, dict: true } : v.val ? { k: "map", key: v.key, val: v.val } : { k: "map", key: v.key };
       case "union": return { k: "union", name: v.name, alts: v.alts.map((a) => this.sortOfVal(a, heap)) };
       case "absent": return v.sort;
       case "fn": return { k: "fn", params: v.params, ret: v.ret };
@@ -763,7 +766,7 @@ export class Exec {
     if (fn.node.typeParameters) no("it is generic; write (x) => " + fn.name + "(x) instead");
     if (fn.spec) no("it is a spec function, which cannot run");
     if (fn.trusted) no("it is trusted, so it is not known to give the same result each time");
-    if (this.g.varies(fn)) no("it uses Math.random() or a trusted function, so it may give a different result each time");
+    if (this.g.varies(fn)) no("it uses Math.random(), a trusted function or the order of a Map, Set or object, so equal arguments may give different results");
     if (!fn.total) no("it is not total()");
     if (fn.modifies.length) no("it changes its arguments");
     if (fn.throws.length) no("it can throw");
@@ -917,6 +920,10 @@ export class Exec {
       const s = sort.k === "union" ? sort.alts.find((a) => a.k === "array") : sort;
       if (s?.k === "array") return this.coerce(this.arrayLiteral(e, st, m, s.elem), sort, e0, st, m);
     }
+    if (ts.isObjectLiteralExpression(e)) {
+      const s = sort.k === "union" ? sort.alts.find((a) => a.k === "map" && a.dict) : sort;
+      if (s?.k === "map" && s.dict) return this.coerce(this.dictionary(e, s, st, m), sort, e0, st, m);
+    }
     if (ts.isObjectLiteralExpression(e)) return this.coerce(this.object(e, st, m, sort), sort, e0, st, m);
     if (ts.isNewExpression(e) && this.isCollection(e)) return this.coerce(this.collection(e, st, m, sort), sort, e0, st, m);
     if (sort.k === "array" && ts.isCallExpression(e)) this.wanted = sort.elem;
@@ -1013,8 +1020,9 @@ export class Exec {
   }
 
   private element(o: Val, e: ts.ElementAccessExpression, st: State, m: Mode): Val {
-    const a = this.as(o, (x) => x.k === "array", e.expression, st, m);
-    if (a.k !== "array") throw new Unsupported(e, "only arrays can be indexed");
+    const a = this.as(o, (x) => x.k === "array" || (x.k === "map" && !!x.dict), e.expression, st, m);
+    if (a.k === "map") return this.lookup(a, this.str(e.argumentExpression, st, m), e, st, m);
+    if (a.k !== "array") throw new Unsupported(e, "only arrays and dictionaries can be indexed");
     return this.item(a, this.int(e.argumentExpression, st, m), e, st, m);
   }
 
@@ -1054,11 +1062,12 @@ export class Exec {
   }
 
   private field(o0: Val, name: string, e: ts.Node, owner: ts.Node, st: State, m: Mode): Val {
-    const has = (v: Val): boolean => (v.k === "record" ? Object.hasOwn(v.fields, name) : v.k === "map" ? name === "size" : name === "length" && (v.k === "array" || v.k === "string"));
+    const has = (v: Val): boolean => (v.k === "record" ? Object.hasOwn(v.fields, name) : v.k === "map" ? v.dict || name === "size" : name === "length" && (v.k === "array" || v.k === "string"));
     const read = (v: Val): Val => {
       if (!has(v)) throw new Unsupported(e, `property '${name}' of ${showSort(v)} is not supported`);
       if (v.k === "record") return v.fields[name]!;
       if (v.k === "array") return { k: "int", t: v.len };
+      if (v.k === "map" && v.dict) return this.lookup(v, smtString(name), e, st, m);
       if (v.k === "map") { this.sized = true; return { k: "int", t: v.size }; }
       const t = `(str.len ${(v as { t: string }).t})`;
       if (!m.quant && !m.specBody) st.facts.push(`(<= ${t} ${MAX_SAFE})`);
@@ -1118,6 +1127,13 @@ export class Exec {
       if (want && b.k === "ref" && b.id >= mark && this.refsIn(b, st.heap).size === 1 && this.refsIn(a, st.heap).size === 0) b = this.view(b, st.heap);
       const kept = this.under(`(not ${c})`, st, (s) => this.pick(a, a.alts.flatMap((_, i) => (none.includes(i) ? [] : [i])), e.left, s, m));
       return this.ite(c, b, kept, e, st, m);
+    }
+    if (op === K.InKeyword) {
+      const o = this.as(this.eval(e.right, st, m), (x) => x.k === "map" && !!x.dict, e.right, st, m);
+      if (o.k !== "map" || !o.dict) throw new Unsupported(e, "'in' works on dictionaries, such as Record<string, int>");
+      const k = this.str(e.left, st, m);
+      this.ownName(o, k, e, st, m);
+      return { k: "bool", t: `(select ${o.has} ${k})` };
     }
     if (op === K.EqualsToken || COMPOUND.has(op)) throw new Unsupported(e, "assignment is only supported as a statement");
     return this.arith(op, this.eval(e.left, st, m), this.eval(e.right, st, m), e, st, m);
@@ -1317,6 +1333,15 @@ export class Exec {
     const access = ts.isPropertyAccessExpression(e.expression) ? e.expression : undefined;
     const isMethod = callee && callee.params[0]?.symbol === THIS;
     if (this.isGlobal(e.expression, "String") && e.arguments.length === 1) return this.asText(this.eval(e.arguments[0]!, st, m), e, st, m);
+    if (access && !callee && this.isGlobal(access.expression, "Object")) {
+      const [x, y] = e.arguments, name = access.name.text, o = x && this.as(this.eval(x, st, m), (v) => v.k === "map" && !!v.dict, x, st, m);
+      if (o?.k !== "map" || !o.dict) throw new Unsupported(e, `Object.${name} works on dictionaries here, such as Record<string, int>`);
+      if (name === "hasOwn" && y) return { k: "bool", t: `(select ${o.has} ${this.str(y, st, m)})` };
+      if (name !== "keys" && name !== "values") throw new Unsupported(e, `Object.${name} is not supported${name === "entries" ? " outside for...of" : ""}`);
+      if (m.contract) throw new Unsupported(e, "contracts cannot list the keys of an object; use forall(object, (key) => …)");
+      const { keys, values } = this.contents(o, st);
+      return this.made(name === "keys" ? keys : values!, st, m);
+    }
     if (access && !callee) return this.builtin(e, access, st, m, alone, wanted);
     if (!callee) throw new Unsupported(e, `'${e.expression.getText()}' has no contract; add one, or wrap it in a trusted() function`);
     if (callee.error) throw new Unsupported(e, `'${callee.name}' is not usable: ${callee.error.message}`);
@@ -1383,11 +1408,11 @@ export class Exec {
     const kept = (s: Sort): Sort[] => (s.k === "array" ? inside(s.elem) : s.k === "map" ? (s.val ? inside(s.val) : []) : s.k === "record" ? Object.values(s.fields).flatMap(kept) : s.k === "union" ? s.alts.flatMap(kept) : []);
     const inside = (s: Sort): Sort[] => (s.k === "array" ? [s, ...inside(s.elem)] : s.k === "map" ? [s, ...(s.val ? inside(s.val) : [])] : s.k === "record" ? [s, ...Object.values(s.fields).flatMap(inside)] : s.k === "union" ? s.alts.flatMap(inside) : []);
     const maker = ts.isConstructorDeclaration(callee.node);
-    const slots = [...(maker ? Object.values((ret as Extract<Sort, { k: "record" }>).fields).flatMap(inside) : callee.fresh ? kept(ret) : []), ...targets.flatMap((i) => { const s = sorts[i]!; return s.k === "record" && this.g.replaces(callee) ? Object.values(s.fields).flatMap(inside) : kept(s); })].map(shapeOf);
+    const slots = [...(maker ? Object.values((ret as Extract<Sort, { k: "record" }>).fields).flatMap(inside) : callee.fresh ? kept(ret) : []), ...targets.flatMap((i) => { const s = sorts[i]!; return s.k === "record" && this.g.replaces(callee) ? Object.values(s.fields).flatMap(inside) : kept(s); })];
     if (slots.length) args.forEach((a, i) => {
       // What this object held is forgotten below, after checking that nothing else refers to it.
       if (targets.includes(i) && this.g.replaces(callee)) return;
-      if ([...this.refsIn(a, st.heap)].some((id) => id < mark && slots.includes(shapeOf(this.sortOfVal(st.heap.get(id)!, st.heap))))) {
+      if ([...this.refsIn(a, st.heap)].some((id) => id < mark && slots.some((s) => couldBe(this.sortOfVal(st.heap.get(id)!, st.heap), s)))) {
         throw new Unsupported(given[i]!, `'${callee.name}' could keep this inside an array or object, where later changes to it would go unseen; pass a copy`);
       }
     });
@@ -1440,7 +1465,7 @@ export class Exec {
     }
     if ((v.k === "array" && to.k === "array") || (v.k === "map" && to.k === "map")) {
       const same = (a: Sort, b: Sort): boolean => (b.k === "opaque" ? sameSort(a, b.as!) : a.k === "array" && b.k === "array" ? same(a.elem, b.elem)
-        : a.k === "map" && b.k === "map" ? sameSort(a.key, b.key) && (a.val && b.val ? same(a.val, b.val) : a.val === b.val)
+        : a.k === "map" && b.k === "map" ? sameSort(a.key, b.key) && a.dict === b.dict && (a.val && b.val ? same(a.val, b.val) : a.val === b.val)
         : a.k === "record" && b.k === "record" ? Object.keys(b.fields).every((f) => Object.hasOwn(a.fields, f) && same(a.fields[f]!, b.fields[f]!))
         : a.k === "union" && b.k === "union" ? a.alts.length === b.alts.length && b.alts.every((x, i) => same(a.alts[i]!, x)) : a.k === b.k);
       if (!same(this.sortOfVal(v, heap), to) || leaves(this.sortOfVal(v, heap)).join() !== leaves(to).join()) throw new Unsupported(at, `this type is too complex to fill in here: ${showSort(v)}`);
@@ -1724,7 +1749,7 @@ export class Exec {
     if (m.contract) throw new Unsupported(e, "contracts cannot make objects");
     const isMap = this.isGlobal(e.expression, "Map"), arg = e.arguments?.[0] && strip(e.arguments[0]);
     if ((e.arguments?.length ?? 0) > 1) throw new Unsupported(e, "wrong number of arguments");
-    const right = (s: Sort | undefined): MapSort | undefined => (s?.k === "map" && !!s.val === isMap ? s : undefined);
+    const right = (s: Sort | undefined): MapSort | undefined => (s?.k === "map" && !s.dict && !!s.val === isMap ? s : undefined);
     const written = e.typeArguments && collectionSort(this.checker, e, e.typeArguments), want = right(written) ?? right(wanted?.k === "union" ? wanted.alts.find((a) => right(a)) : wanted);
     return this.made(this.filled(e, isMap, arg, want, st, m), st, m);
   }
@@ -1776,7 +1801,15 @@ export class Exec {
    * they were added, but nothing is known about that order here except that each comes once.
    */
   private listed(e0: ts.Expression, st: State, m: Mode): { items: ArrayVal; values?: ArrayVal; source: Val } | undefined {
-    const e = strip(e0), call = ts.isCallExpression(e) && ts.isPropertyAccessExpression(e.expression) && !ts.isOptionalChain(e) && e.arguments.length === 0 && ["keys", "values", "entries"].includes(e.expression.name.text) ? e.expression : undefined;
+    const e = strip(e0);
+    if (ts.isCallExpression(e) && ts.isPropertyAccessExpression(e.expression) && this.isGlobal(e.expression.expression, "Object") && e.expression.name.text === "entries" && e.arguments.length === 1) {
+      const source = this.eval(e.arguments[0]!, st, m), v = this.as(source, (x) => x.k === "map" && !!x.dict, e, st, m);
+      if (v.k !== "map" || !v.dict || m.contract) throw new Unsupported(e, "Object.entries works on dictionaries here, such as Record<string, int>");
+      const { keys, values } = this.contents(v, st);
+      // The entries were copied into an array first, so the object may change while they are gone through.
+      return { items: keys, values, source: { k: "undefined" } };
+    }
+    const call = ts.isCallExpression(e) && ts.isPropertyAccessExpression(e.expression) && !ts.isOptionalChain(e) && e.arguments.length === 0 && ["keys", "values", "entries"].includes(e.expression.name.text) ? e.expression : undefined;
     const type = this.checker.getTypeAtLocation(call?.expression ?? e).symbol;
     if (!type || !/^(Readonly)?(Map|Set)$/.test(type.name) || !type.declarations?.every((d) => this.g.p.program.isSourceFileDefaultLibrary(d.getSourceFile()))) return undefined;
     const source = this.eval(call?.expression ?? e, st, m), v = this.as(source, (x) => x.k === "map", e, st, m);
@@ -1784,6 +1817,12 @@ export class Exec {
     if (m.contract) throw new Unsupported(e, "contracts cannot list the keys of a Map or Set; use forall(map, (key) => …)");
     const what = call?.name.text ?? (v.val ? "entries" : "keys");
     if (what === "entries" && !v.val) throw new Unsupported(e, "entries() of a Set is not supported; use the Set itself");
+    const { keys, values } = this.contents(v, st);
+    return !v.val || what === "keys" ? { items: keys, source } : what === "values" ? { items: values!, source } : { items: keys, values, source };
+  }
+
+  private contents(v: MapVal, st: State): { keys: ArrayVal; values?: ArrayVal } {
+    this.sized = true;
     const keys = this.freshVal({ k: "array", elem: v.key }, "keys", st) as ArrayVal, type0 = leaves(v.key)[0], [i, k, place, has] = ["i", "k", "place", "has"].map((n) => this.g.fresh(n)) as [string, string, string, string];
     this.out.decls.set(place, `(Array ${type0} Int)`);
     this.out.decls.set(has, `(Array ${type0} Bool)`);
@@ -1793,10 +1832,44 @@ export class Exec {
       `(forall ((${i} Int)) (! (=> (and (<= 0 ${i}) (< ${i} ${keys.len})) (and (select ${has} ${item}) (= (select ${place} ${item}) ${i}))) :pattern (${item})))`,
       `(forall ((${k} ${type0})) (! (=> ${own} (and (<= 0 ${where}) (< ${where} ${keys.len}) (= (select ${keys.cols[0]} ${where}) ${k}))) :pattern (${own}) :pattern (${where})))`,
     );
-    if (!v.val || what === "keys") return { items: keys, source };
+    if (!v.val) return { keys };
     const values = this.freshVal({ k: "array", elem: v.val }, "values", st) as ArrayVal;
     st.facts.push(`(= ${values.len} ${v.size})`, `(forall ((${i} Int)) (! (=> (and (<= 0 ${i}) (< ${i} ${keys.len})) ${and(values.cols.map((c, n) => `(= (select ${c} ${i}) (select ${v.cols[n]} ${item}))`))}) ${values.cols.map((c) => `:pattern ((select ${c} ${i}))`).join(" ")} :pattern (${item})))`);
-    return what === "values" ? { items: values, source } : { items: keys, values, source };
+    return { keys, values };
+  }
+
+  /** Names that every object has from `Object.prototype`, whatever is put in it. */
+  private ownName(v: MapVal, key: string, at: ts.Node, st: State, m: Mode, names = INHERITED): void {
+    if (!m.contract) this.prove("key", `the key is there, or is not a name that every object has, such as "${names[0]}": ${at.getText()}`, at, `(or (select ${v.has} ${key}) ${names.map((n) => `(not (= ${key} "${n}"))`).reduce((a, b) => `(and ${a} ${b})`)})`, st);
+  }
+  /** `dictionary[key]`. In contracts this means the object's own entry. */
+  private lookup(v: MapVal, key: string, at: ts.Node, st: State, m: Mode): Val {
+    this.ownName(v, key, at, st, m);
+    return this.maybe(`(select ${v.has} ${key})`, valueAt(v, key), at, st, m);
+  }
+  /** `{ ...other, name: 1, [key]: 2 }`, where a dictionary is wanted. */
+  private dictionary(e: ts.ObjectLiteralExpression, sort: MapSort, st: State, m: Mode): Val {
+    let v = assemble(sort, blank(sort)) as MapVal;
+    const mark = this.g.nextId;
+    e.properties.forEach((p, i) => {
+      if (ts.isSpreadAssignment(p)) {
+        const from = this.as(this.eval(p.expression, st, m), (x) => x.k === "map", p.expression, st, m);
+        if (from.k !== "map" || !sameSort(this.sortOfVal(from, st.heap), sort) || i !== 0) throw new Unsupported(p, `a spread here must be ${showSort(sort)} and come first`);
+        v = from;
+        return;
+      }
+      if (!ts.isPropertyAssignment(p) && !ts.isShorthandPropertyAssignment(p)) throw new Unsupported(p, "only plain properties are supported in object literals");
+      const n = p.name;
+      if (!ts.isIdentifier(n) && !ts.isStringLiteral(n) && !ts.isComputedPropertyName(n)) throw new Unsupported(n, "keys must be strings");
+      if (!ts.isComputedPropertyName(n) && n.text === "__proto__") throw new Unsupported(n, "this sets the prototype and is not supported");
+      const key = ts.isComputedPropertyName(n) ? this.str(n.expression, st, m) : smtString(n.text);
+      if (ts.isShorthandPropertyAssignment(p)) {
+        const s = this.checker.getShorthandAssignmentValueSymbol(p), x = s && st.env.get(s);
+        if (!x) throw new Unsupported(p, `'${p.name.text}' is not a local variable`);
+        v = this.put(v, key, this.stored(x, sort.val!, mark, p.name, st, m));
+      } else v = this.put(v, key, this.stored(this.evalAs(p.initializer, sort.val!, st, m), sort.val!, mark, p.initializer, st, m));
+    });
+    return this.made(v, st, m);
   }
 
   private one(e: ts.Expression, st: State, m: Mode): ArrayVal | undefined {
@@ -1807,6 +1880,7 @@ export class Exec {
 
   /** Methods of Map and Set. */
   private mapMethod(e: ts.CallExpression, name: string, target: Val, v: MapVal, st: State, m: Mode, alone: boolean): Val | undefined {
+    if (v.dict) return undefined;
     const [a, b] = e.arguments, count = e.arguments.length;
     if (name === "has" && count === 1) return { k: "bool", t: `(select ${v.has} ${this.key(v, a!, st, m)})` };
     if (name === "get" && count === 1 && v.val) {
@@ -1825,13 +1899,7 @@ export class Exec {
       return { k: "void" };
     }
     const key = this.key(v, a!, st, m);
-    if (name === "delete") {
-      const was = `(select ${v.has} ${key})`, has = this.g.fresh("has"), next: MapVal = { ...v, has, size: `(ite ${was} (- ${v.size} 1) ${v.size})` };
-      st.heap.set(id, next);
-      this.out.decls.set(has, leaves(this.sortOfVal(v, st.heap))[0]!);
-      st.facts.push(`(= ${has} (store ${v.has} ${key} false))`, this.counted(next));
-      return { k: "bool", t: was };
-    }
+    if (name === "delete") return { k: "bool", t: this.drop(id, v, key, st) };
     const mark = this.g.nextId, parts = name === "set" ? this.stored(this.evalAs(b!, v.val!, st, m), v.val!, mark, b!, st, m) : [];
     st.heap.set(id, this.put(v, key, parts));
     return target;
@@ -2197,6 +2265,16 @@ export class Exec {
       this.assign(e.operand, this.arith(op, old, { k: "int", t: "1", lit: 1 }, e, st, CODE), st);
       return;
     }
+    if (ts.isDeleteExpression(e)) {
+      const t = strip(e.expression);
+      if (!ts.isElementAccessExpression(t) && !ts.isPropertyAccessExpression(t)) throw new Unsupported(e, "this cannot be deleted");
+      const o = this.eval(t.expression, st, CODE), now = this.view(o, st.heap);
+      if (now.k !== "map" || !now.dict) throw new Unsupported(e, "delete works on dictionaries, such as Record<string, int>");
+      if (o.k !== "ref") throw new Unsupported(e, `'${t.expression.getText()}' is not made here or listed in modifies(...), so it cannot be changed`);
+      this.touch(o.id, "entries");
+      this.drop(o.id, now, ts.isPropertyAccessExpression(t) ? smtString(t.name.text) : this.str(t.argumentExpression, st, CODE), st);
+      return;
+    }
     if (ts.isBinaryExpression(e)) {
       const op = e.operatorToken.kind;
       if (op === K.EqualsToken) {
@@ -2213,10 +2291,10 @@ export class Exec {
         if (local) this.effectful = strip(e.right);
         const mark = this.g.nextId;
         // An object or array written here takes the type of the item it replaces.
-        const items = ts.isElementAccessExpression(target) ? this.view(this.eval(target.expression, st, CODE), st.heap) : undefined;
+        const items = ts.isElementAccessExpression(target) || ts.isPropertyAccessExpression(target) ? this.view(this.eval(target.expression, st, CODE), st.heap) : undefined;
         const owner = ts.isPropertyAccessExpression(target) ? this.view(this.eval(target.expression, st, CODE), st.heap) : undefined;
         const held = owner?.k === "record" && Object.hasOwn(owner.fields, (target as ts.PropertyAccessExpression).name.text) ? this.sortOfVal(owner.fields[(target as ts.PropertyAccessExpression).name.text]!, st.heap) : undefined;
-        const want = held && holdsAggregate(held) ? held : local ? this.sortOfVal(local, st.heap) : items?.k === "array" ? items.elem : undefined;
+        const want = held && holdsAggregate(held) ? held : local ? this.sortOfVal(local, st.heap) : items?.k === "array" ? items.elem : items?.k === "map" && items.dict ? items.val : undefined;
         const v = want ? this.evalAs(e.right, want, st, CODE) : this.eval(e.right, st, CODE);
         return this.assign(e.left, v, st, mark, e.right);
       }
@@ -2227,6 +2305,23 @@ export class Exec {
       }
     }
     throw new Unsupported(e, "this expression has no supported effect");
+  }
+
+  /** `dictionary[key] = value`. */
+  private write(o: Val, now: MapVal, key: string, v: Val, t: ts.ElementAccessExpression | ts.PropertyAccessExpression, mark: number, from: ts.Expression | undefined, st: State): void {
+    if (o.k !== "ref") throw new Unsupported(t, `'${t.expression.getText()}' is not made here or listed in modifies(...), so it cannot be changed`);
+    // Writing this one changes the prototype and adds no entry.
+    this.ownName(now, key, t, st, CODE, ["__proto__"]);
+    st.heap.set(o.id, this.put(now, key, this.stored(v, now.val!, mark, from ?? t, st, CODE)));
+    this.touch(o.id, "entries");
+  }
+  /** Take a key out, and say whether it was there. */
+  private drop(id: number, v: MapVal, key: string, st: State): string {
+    const was = `(select ${v.has} ${key})`, has = this.g.fresh("has"), next: MapVal = { ...v, has, size: `(ite ${was} (- ${v.size} 1) ${v.size})` };
+    st.heap.set(id, next);
+    this.out.decls.set(has, leaves(this.sortOfVal(v, st.heap))[0]!);
+    st.facts.push(`(= ${has} (store ${v.has} ${key} false))`, this.counted(next));
+    return was;
   }
 
   private inLoop = 0;
@@ -2251,7 +2346,8 @@ export class Exec {
     if (ts.isElementAccessExpression(t)) {
       const a = this.eval(t.expression, st, CODE);
       const now = this.view(a, st.heap);
-      if (now.k !== "array") throw new Unsupported(t, "only array items can be assigned this way");
+      if (now.k === "map" && now.dict) return this.write(a, now, this.str(t.argumentExpression, st, CODE), v, t, mark, from, st);
+      if (now.k !== "array") throw new Unsupported(t, "only array items and dictionary entries can be assigned this way");
       if (a.k !== "ref") throw new Unsupported(t, `'${t.expression.getText()}' ${owned}`);
       const i = this.int(t.argumentExpression, st, CODE);
       this.prove("bounds", `index in range: ${t.getText()}`, t, `(and (<= 0 ${i}) (< ${i} ${now.len}))`, st);
@@ -2265,6 +2361,7 @@ export class Exec {
       const now = this.view(o, st.heap);
       const f = t.name.text;
       if (this.g.p.setters.has(resolveSymbol(this.checker, t.name)!)) throw new Unsupported(t, `'${f}' has a setter, so write it out, as in x.${f} = x.${f} + 1`);
+      if (now.k === "map" && now.dict) return this.write(o, now, smtString(f), v, t, mark, from, st);
       if (now.k !== "record" || !Object.hasOwn(now.fields, f)) throw new Unsupported(t, `'${t.getText()}' cannot be assigned`);
       if (o.k !== "ref") throw new Unsupported(t, `'${t.expression.getText()}' ${owned}`);
       const s = this.sortOfVal(now.fields[f]!, st.heap);

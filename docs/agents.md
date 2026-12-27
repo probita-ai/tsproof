@@ -130,7 +130,15 @@ export const setPrice = (prices: Map<string, int>, item: string, price: int): vo
 };
 ```
 
-Keys must be `int`, `string` or `boolean`. Use `set`, `add`, `delete` and `clear` as statements of their own. Nothing is known about the order of `[...set]`. To name the keys in an invariant, list them first: `const keys = [...map.keys()]`.
+An object used as a dictionary, such as `Record<string, int>`, works the same way, with one trap: every object already has `toString` and similar names. Read an unknown key like this:
+
+```ts
+counts[word] = Object.hasOwn(counts, word) ? counts[word]! + 1 : 1;
+```
+
+Writing the key `"__proto__"` is refused too, so add `requires(word !== "__proto__")` or use a `Map`.
+
+`Map` keys must be `int`, `string` or `boolean`. Use `set`, `add`, `delete` and `clear` as statements of their own. Nothing is known about the order of `[...set]`. To name the keys in an invariant, list them first: `const keys = [...map.keys()]`.
 
 To say that contents did not change, or that a result is a copy, write `equal(result, xs)`.
 
@@ -152,6 +160,7 @@ Each failed goal has a `kind`, often a `counterexample`, and a `hint`.
 | `argument` | A built-in method would throw, or do something special, with this argument | Rule the value out with a check or `requires` |
 | `length` | An array could get an invalid length | Bound the number of items |
 | `throw` | A `throw`, or a call to a function that has `throws(…)`, can be reached | Rule the case out, catch it, or add `throws(…)` |
+| `key` | A key could be a name that every object has, such as `toString` | Check `Object.hasOwn(object, key)` first, or use a `Map` |
 | `throws` | The function throws in other cases than its `throws(…)` says | Make the check and the condition agree |
 | `override` | A method breaks the contract of the one it replaces | Accept as much and promise as much |
 | `trivial` | The postconditions hold whatever is returned | Say what the result is |

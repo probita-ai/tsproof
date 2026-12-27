@@ -49,13 +49,13 @@ export const assert = (_condition: boolean): void => {};
 /** Take a fact without proof. Listed in the report as an assumption. */
 export const assume = (_condition: boolean): void => {};
 
-/** Over the integers i with lo <= i < hi, or over the keys of a `Map` or the items of a `Set`. */
+/** Over the integers i with lo <= i < hi, or over the keys of a `Map` or dictionary, or the items of a `Set`. */
 export interface Quantifier {
   (lo: int, hi: int, p: (i: int) => boolean): boolean;
-  <M extends ReadonlyMap<any, unknown> | ReadonlySet<any>>(map: M, p: (key: KeyOf<M>) => boolean): boolean;
+  <M extends ReadonlyMap<any, unknown> | ReadonlySet<any> | Readonly<Record<string, unknown>>>(map: M, p: (key: KeyOf<M>) => boolean): boolean;
 }
 /** The type of the keys. The result in `ensures((r) => …)` is any, and so are its keys. */
-export type KeyOf<M> = 0 extends 1 & M ? any : M extends ReadonlyMap<infer K, unknown> ? K : M extends ReadonlySet<infer K> ? K : never;
+export type KeyOf<M> = 0 extends 1 & M ? any : M extends ReadonlyMap<infer K, unknown> ? K : M extends ReadonlySet<infer K> ? K : string;
 
 /** True when `p` holds for every integer i with lo <= i < hi, or for every key of a `Map` or `Set`. Contracts only. */
 export const forall: Quantifier = (): boolean => {
