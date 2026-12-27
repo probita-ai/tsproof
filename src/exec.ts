@@ -2,7 +2,7 @@ import ts from "typescript";
 import { CLASSES, type Fn, THIS, classSort, baseClass, collectionSort, contractName, isSuperCall, resolveSymbol, sortOf } from "./frontend.ts";
 import {
   OTHER, ASCII, SHARED, TooNarrow, ambiguous, and, type ArrayVal, type FnSort, type Lit, MAX_SAFE, type MapSort, type MapVal, SPACE, type RecordVal, type Scalar, type Sort, Unsupported, type Val, assemble, blank, couldBe, covers, exactly, fill, holdsAggregate, inRange, isGeneric, isScalar,
-  itemAt, leaves, sameSort, seal, shapeOf, showSort, smtDouble, smtInt, smtScalar, smtString, takes, unionOf, valueAt, widen,
+  itemAt, leaves, loosen, sameSort, seal, shapeOf, showSort, smtDouble, smtInt, smtScalar, smtString, takes, unionOf, valueAt, widen,
 } from "./values.ts";
 import { type FnGoals, type Generator, type Obligation, isRandom } from "./vcgen.ts";
 
@@ -707,7 +707,11 @@ export class Exec {
     }
     if (to.k === "union") {
       if (v.k !== "union") {
-        const j = to.alts.findIndex((a) => this.fits(v, a, st.heap));
+        let j = to.alts.findIndex((a) => this.fits(v, a, st.heap));
+        if (j < 0 && m.contract) {
+          const own = widen(this.sortOfVal(v, st.heap)), near = to.alts.flatMap((a, i) => (sameSort(widen(a), own) ? [i] : []));
+          if (near.length === 1) j = near[0]!;
+        }
         return j < 0 ? fail() : this.inject(this.coerce(v, to.alts[j]!, at, st, m), j, to);
       }
       if (sameSort(this.sortOfVal(v, st.heap), to)) return { ...v, name: to.name };
@@ -733,6 +737,7 @@ export class Exec {
     }
     if (v.k !== to.k) return fail();
     if (v.k === "fn") return sameSort(this.sortOfVal(v, st.heap), to) ? v : fail();
+    if (v.k === "map" && m.contract && sameSort(widen(this.sortOfVal(v, st.heap)), widen(to))) return v;
     if (v.k === "opaque" || v.k === "map") return this.fits(v, to, st.heap) ? v : fail();
     if (v.k === "array" && to.k === "array") return sameSort(v.elem, to.elem) || (m.contract && sameSort(widen(v.elem), widen(to.elem))) ? v : fail();
     if (v.k === "record" && to.k === "record") {
@@ -1078,8 +1083,11 @@ export class Exec {
       const x = lits(a), y = lits(b);
       return { k: a.k, t: `(ite ${c} ${a.t} ${b.t})`, of: x && y ? [...new Set([...x, ...y])] : undefined };
     }
-    if (a.k === "array" && b.k === "array" && sameSort(a.elem, b.elem)) return { ...a, cols: a.cols.map((x, i) => `(ite ${c} ${x} ${(b as ArrayVal).cols[i]})`), len: `(ite ${c} ${a.len} ${b.len})` };
-    if (a.k === "map" && b.k === "map" && sameSort(this.sortOfVal(a, st.heap), this.sortOfVal(b, st.heap))) return { ...a, has: `(ite ${c} ${a.has} ${b.has})`, cols: a.cols.map((x, i) => `(ite ${c} ${x} ${(b as MapVal).cols[i]})`), size: `(ite ${c} ${a.size} ${b.size})` };
+    // A contract does not hold on to literal types, so there two of these can differ in them.
+    const near = (x: Sort, y: Sort): boolean => sameSort(x, y) || (m.contract && sameSort(widen(x), widen(y)));
+    const both = <S extends Sort>(x: S, y: Sort): S => (sameSort(x, y) ? x : widen(x) as S);
+    if (a.k === "array" && b.k === "array" && near(a.elem, b.elem)) return { ...a, elem: both(a.elem, b.elem), cols: a.cols.map((x, i) => `(ite ${c} ${x} ${(b as ArrayVal).cols[i]})`), len: `(ite ${c} ${a.len} ${b.len})` };
+    if (a.k === "map" && b.k === "map" && near(this.sortOfVal(a, st.heap), this.sortOfVal(b, st.heap))) return { ...a, ...both(this.sortOfVal(a, st.heap) as MapSort, this.sortOfVal(b, st.heap)), has: `(ite ${c} ${a.has} ${b.has})`, cols: a.cols.map((x, i) => `(ite ${c} ${x} ${(b as MapVal).cols[i]})`), size: `(ite ${c} ${a.size} ${b.size})` };
     if (a.k === "record" && b.k === "record" && a.cls === b.cls) {
       const x = a, y = b, fields = Object.keys(x.fields);
       if (fields.length === Object.keys(y.fields).length && fields.every((f) => Object.hasOwn(y.fields, f))) {
@@ -1093,10 +1101,16 @@ export class Exec {
     }
     if (a.k === "opaque" && b.k === "opaque" && a.id === b.id) { const y = b.parts; return { ...a, parts: a.parts.map((x, i) => `(ite ${c} ${x} ${y[i]})`) }; }
     if (a.k === b.k && !isScalar(a) && a.k !== "opaque" && a.k !== "record" && a.k !== "union" && a.k !== "array" && a.k !== "map") return a;
+    // An alternative is never a union itself: what asks which kind of value this is would get it wrong.
+    const merge = (x: Extract<Val, { k: "union" }>, y: Extract<Val, { k: "union" }>): Val[] => x.alts.map((p, i) => {
+      const r = this.ite(c, p, y.alts[i]!, at, st, m);
+      if (r.k === "union") throw new Unsupported(at, "these two results cannot be combined");
+      return r;
+    });
     // Which literals each may be makes no difference here, and what comes out allows both.
-    if (a.k === "union" && b.k === "union" && sameSort(widen(this.sortOfVal(a, st.heap)), widen(this.sortOfVal(b, st.heap)))) {
-      const y = b;
-      return { k: "union", name: a.name, tag: `(ite ${c} ${a.tag} ${y.tag})`, alts: a.alts.map((x, i) => this.ite(c, x, y.alts[i]!, at, st, m)) };
+    if (a.k === "union" && b.k === "union") {
+      const x = this.sortOfVal(a, st.heap), y = this.sortOfVal(b, st.heap);
+      if (sameSort(loosen(x), loosen(y)) || near(x, y)) return { k: "union", name: a.name, tag: `(ite ${c} ${a.tag} ${b.tag})`, alts: merge(a, b) };
     }
     if (a.k === "void" || b.k === "void") return a;
     // A whole number written out next to something that may be a number is one too.
@@ -1108,7 +1122,7 @@ export class Exec {
     if (kinds.includes("int") && kinds.includes("number")) throw new Unsupported(at, "expected number, found int (int and number are modelled differently and are not mixed; use one of them throughout)");
     const wide = (v: Val): Extract<Val, { k: "union" }> => this.coerce(v, to, at, st, { ...m, contract: true }) as Extract<Val, { k: "union" }>;
     const x = wide(one), y = wide(two);
-    return { k: "union", name: to.name, tag: `(ite ${c} ${x.tag} ${y.tag})`, alts: x.alts.map((p, i) => this.ite(c, p, y.alts[i]!, at, st, m)) };
+    return { k: "union", name: to.name, tag: `(ite ${c} ${x.tag} ${y.tag})`, alts: merge(x, y) };
   }
 
   isGlobal(e: ts.Expression, name: string): boolean {

@@ -73,6 +73,13 @@ export const widen = (s: Sort): Sort => {
   }
 };
 
+/** The same, but the items of an array, Map or Set keep their limits, because those types cannot be mixed. */
+export const loosen = (s: Sort): Sort => {
+  if (s.k === "record") return { ...s, fields: Object.fromEntries(Object.entries(s.fields).map(([f, x]) => [f, loosen(x)])) };
+  if (s.k === "union") return { ...s, alts: s.alts.map(loosen) };
+  return s.k === "array" || s.k === "map" ? s : widen(s);
+};
+
 /** Whether every value of type `from` is surely a `to`, as far as limits to literal values go. */
 export const covers = (to: Sort, from: Sort): boolean => {
   if (from.k === "union") return from.alts.every((a) => covers(to, a));

@@ -318,3 +318,14 @@ export const bad_ensures_equal = (x: { a?: Q }, y: { a: Q }): boolean => { total
 export const ok_unequal = (x: { a?: Q }, y: { a: Q }): boolean => { total(); requires(x.a === undefined); ensures((r) => r && !T.equal(x, y)); return true; };
 export const ok_present = (r: "q" | undefined): string => { total(); requires(r !== undefined); ensures((s) => s === r! && r! === "q"); return r!; };
 `), []));
+
+test("choosing between arrays of different literal types keeps them apart", async () => assert.deepEqual(await mismatches(`
+export const bad_ensures_not_array = (xs: "a"[] | undefined, ys: "b"[] | undefined): int => { total(); requires(ys !== undefined); ensures((r) => r === 0); const v = xs === undefined ? ys : xs; if (Array.isArray(v)) return 1; return 0; };
+export const bad_ensures_not_array_contract = (c: boolean, xs: 1[] | undefined, ys: 2[] | undefined): boolean => { total(); ensures((r) => r && !Array.isArray(c ? xs : ys)); return true; };
+export const bad_ensures_not_array_field = (c: boolean, x: { l: "a"[] | 1 }, y: { l: "b"[] | 2 }): boolean => { total(); ensures((r) => !r); const v = c ? x : y; return Array.isArray(v.l); };
+export const ok_length = (c: boolean, xs: "a"[] | 1, ys: "b"[] | 2): boolean => { total(); ensures((r) => r); const v = c ? xs : ys; return typeof v === "number" || v.length >= 0; };
+export const ok_size = (c: boolean, xs: Set<"a"> | undefined, ys: Set<"b"> | undefined): boolean => { total(); ensures((r) => r); const v = c ? xs : ys; return v === undefined || v.size >= 0; };
+export const ok_has = (b: Set<"q"> | undefined): boolean => { total(); requires(b !== undefined && b.has("q")); ensures((r) => r && b!.has("q")); return true; };
+export const ok_get = (b: Map<int, "q"> | undefined): boolean => { total(); requires(b !== undefined && b.has(1) && b.get(1) === "q"); ensures((r) => r); return true; };
+export const ok_same = (c: boolean, xs: "a"[] | undefined, ys: "b"[] | undefined): "a"[] | "b"[] | undefined => { total(); ensures((r) => T.equal(r, c ? xs : ys)); return c ? xs : ys; };
+`), []));
