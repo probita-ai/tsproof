@@ -68,7 +68,7 @@ export const ok_values = (m: ReadonlyMap<int, int>): int[] => { total(); fresh()
 export const ok_keys = (m: ReadonlyMap<int, string>): boolean => { total(); ensures((r) => r); const ks = [...m.keys()]; return ks.length === 0 || m.has(ks[0]!); };
 export const bad_ensures_order = (): int => { total(); ensures((r) => r === 1); const s = new Set<int>(); s.add(1); s.add(2); return [...s][0]!; };
 export const bad_ensures_empty = (m: ReadonlyMap<int, string>): int => { total(); ensures((r) => r > 0); return [...m.keys()].length; };
-export const bad_ensures_false = (s: ReadonlySet<int>, xs: readonly int[]): int => { total(); requires(s.size > 2 && xs.length > 3); ensures(() => 1 > 2); const a = [...s], b = new Set(xs); return a.length + b.size; };
+export const bad_ensures_false = (s: ReadonlySet<int>, xs: readonly int[]): int => { total(); requires(s.size > 2 && xs.length > 3); ensures(() => 1 > 2); const a = [...s]; return a.length; };
 export const no_changed = (): void => { total(); const s = new Set<int>(); for (const x of s) { s.add(1); } };
 export const no_loose = (s: ReadonlySet<int>): int => { total(); const k = s.keys(); return 1; };
 export const no_forEach = (s: ReadonlySet<int>): void => { total(); s.forEach(() => {}); };

@@ -68,7 +68,7 @@ export const inLoop = (xs: int[]): int => { total(); ensures((r) => r === 0); fo
 
 test("contracts that would be skipped are errors", async () => {
   for (const source of [
-    `export class A { set n(a: int) { requires(a > 0); } }`,
+    `export class A { static { requires(1 > 0); } }`,
     `export function f(a: int): int { const b = a; ensures((r) => r > a); return b; }`,
     `export const o = { f(a: int): int { requires(a > 0); return a; } };`,
     `export const f = (a: int): void => assert(a > 0);`,

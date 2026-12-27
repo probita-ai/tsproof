@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { after, test } from "node:test";
-import { check, mismatches } from "./helpers.ts";
+import { check, fn, mismatches } from "./helpers.ts";
 after(() => setTimeout(() => process.exit(), 50));
 
 test("methods", async () => assert.deepEqual(await mismatches(`
@@ -143,4 +143,41 @@ test("contracts on constructors", async () => {
     /error: total/, /error: ensures/, /failed trivial/, /again failed decreases/, /recursion needs decreases/, /field 'n' needs a type/,
   ];
   got.forEach((g, i) => assert.match(g, want[i]!));
+});
+
+test("setters", async () => assert.deepEqual(await mismatches(`
+export class Temp {
+  private c: int = 0;
+  log: int[] = [];
+  get ok_c(): int { total(); ensures((r) => r === this.c); return this.c; }
+  set ok_c(v: int) { total(); modifies(this); requires(v >= -273); ensures(() => this.c === v); this.c = v; }
+  set bad_ensures_wrong(v: int) { total(); modifies(this); ensures(() => this.c === v); this.c = 1; }
+  set no_change(v: int) { total(); this.c = v; }
+  set ok_strict(v: int) { total(); modifies(this); throws(v < 0); ensures(() => this.c === v); if (v < 0) throw new Error("x"); this.c = v; }
+  set ok_log(v: int[]) { total(); modifies(this); ensures(() => this.log.length === v.length); this.log = v.slice(); }
+  set plain(v: int) { this.c = v; }
+  static set no_static(v: int) { total(); }
+  ok_use(): int { total(); modifies(this); ensures((r) => r === 5 && this.c === 5); this.ok_c = 5; return this.ok_c; }
+}
+export const ok_set = (t: Temp): int => { total(); modifies(t); ensures((r) => r === 20); t.ok_c = 20; return t.ok_c; };
+export const bad_precondition_cold = (t: Temp): void => { total(); modifies(t); t.ok_c = -300; };
+export const bad_ensures_forgets = (t: Temp): int => { total(); modifies(t); requires(t.log.length === 1); ensures((r) => r === 1); t.ok_c = 1; t.ok_c = 2; return t.ok_c; };
+export const no_param = (t: Temp): void => { total(); t.ok_c = 1; };
+export const no_plain = (t: Temp): void => { total(); modifies(t); t.plain = 1; };
+export const no_compound = (t: Temp): void => { total(); modifies(t); t.ok_c += 1; };
+export const bad_throw_strict = (t: Temp, n: int): void => { total(); modifies(t); t.ok_strict = n; };
+export const ok_caught = (t: Temp, n: int): int => { total(); modifies(t); ensures((r) => r === (n < 0 ? 0 : 1)); try { t.ok_strict = n; } catch { return 0; } return 1; };
+export const ok_alias = (t: Temp): int => { total(); modifies(t); ensures((r) => r === 7); const u = t; u.ok_c = 7; return t.ok_c; };
+`), []));
+
+test("setters that replace others", async () => {
+  const base = `class A { n: int = 0; get v(): int { total(); return this.n; } set v(x: int) { total(); modifies(this); requires(x > 0); ensures(() => this.n === x); this.n = x; } }\n`;
+  const weak = await check(`${base}class B extends A { get v(): int { total(); return 1; } set v(x: int) { total(); modifies(this); requires(x > 5); ensures(() => this.n === x); this.n = x; } }`);
+  assert.ok(fn(weak, "B.v (set)").goals.some((g) => g.kind === "override" && g.status === "failed"));
+  const hidden = await check(`${base}class B extends A { get v(): int { total(); return 1; } }`);
+  assert.ok(!hidden.ok && hidden.errors.some((e) => /hides A\.v \(set\)/.test(e.message)), JSON.stringify(hidden.errors));
+  const bare = await check(`${base}class B extends A { get v(): int { total(); return 1; } set v(x: int) { this.n = 3; } }`);
+  assert.ok(!bare.ok && bare.errors.some((e) => /replaces A\.v \(set\)/.test(e.message)), JSON.stringify(bare.errors));
+  const loop = await check(`class L { n: int = 0; set v(x: int) { total(); modifies(this); ensures(() => 1 > 2); this.v = x; } }`);
+  assert.equal(fn(loop, "L.v (set)").status, "unsupported");
 });

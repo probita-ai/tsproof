@@ -2201,6 +2201,14 @@ export class Exec {
       const op = e.operatorToken.kind;
       if (op === K.EqualsToken) {
         const target = strip(e.left);
+        const key = ts.isPropertyAccessExpression(target) ? this.g.p.setters.get(resolveSymbol(this.checker, target.name)!) : undefined, setter = key && this.g.p.fns.get(key);
+        if (setter) {
+          if (setter.error) throw new Unsupported(e, `'${setter.name}' is not usable: ${setter.error.message}`);
+          const owner = (target as ts.PropertyAccessExpression).expression;
+          if (owner.kind === K.SuperKeyword) throw new Unsupported(e, "super is not supported");
+          this.invoke(setter, [owner, e.right], true, e, st, CODE, true);
+          return;
+        }
         const local = ts.isIdentifier(target) ? st.env.get(resolveSymbol(this.checker, target)!) : undefined;
         if (local) this.effectful = strip(e.right);
         const mark = this.g.nextId;
@@ -2256,6 +2264,7 @@ export class Exec {
       const o = this.eval(t.expression, st, CODE);
       const now = this.view(o, st.heap);
       const f = t.name.text;
+      if (this.g.p.setters.has(resolveSymbol(this.checker, t.name)!)) throw new Unsupported(t, `'${f}' has a setter, so write it out, as in x.${f} = x.${f} + 1`);
       if (now.k !== "record" || !Object.hasOwn(now.fields, f)) throw new Unsupported(t, `'${t.getText()}' cannot be assigned`);
       if (o.k !== "ref") throw new Unsupported(t, `'${t.expression.getText()}' ${owned}`);
       const s = this.sortOfVal(now.fields[f]!, st.heap);

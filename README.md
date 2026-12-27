@@ -105,7 +105,7 @@ If `from` and `to` were the same wallet, the promise would be false. So every ca
 
 ### Class methods
 
-Methods can have contracts that mention `this`. A method that overrides one with a contract needs its own, and it must accept every call the original accepts and promise at least as much. Static methods, getters and constructors can have contracts too. Setters can't, and contracts can't use a getter.
+Methods can have contracts that mention `this`. A method that overrides one with a contract needs its own, and it must accept every call the original accepts and promise at least as much. Static methods, getters, setters and constructors can have contracts too. Write `x.level = x.level + 1` instead of `x.level += 1` when `level` has a setter. Contracts can't use a getter.
 
 ```ts
 export class Wallet {

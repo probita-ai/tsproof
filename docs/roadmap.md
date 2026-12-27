@@ -4,7 +4,7 @@ What tsproof can't do yet and is planned. Nothing here has a date. If one of the
 
 ## Language
 
-- [Finish contracts on classes](https://github.com/probita-ai/tsproof/issues/21): Setters, constructors of classes that extend another, and facts that hold for every object of a class.
+- [Finish contracts on classes](https://github.com/probita-ai/tsproof/issues/21): Constructors of classes that extend another, and facts that hold for every object of a class.
 - [Support async functions](https://github.com/probita-ai/tsproof/issues/22): Other code can run at every `await`.
 - [Support more string methods](https://github.com/probita-ai/tsproof/issues/39): `split`, `join`, `parseInt`, and helpers such as `capitalize` and `camelCase`.
 - [Support objects used as dictionaries](https://github.com/probita-ai/tsproof/issues/42): `Record<string, T>` and keys held in a variable, for functions such as `countBy`.

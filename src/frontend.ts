@@ -6,7 +6,7 @@ import { type Lit, type Sort, Unsupported, fill, leaves, showSort, unionOf } fro
 export interface Fn {
   id: number;
   name: string;
-  node: ts.FunctionDeclaration | ts.ArrowFunction | ts.FunctionExpression | ts.MethodDeclaration | ts.GetAccessorDeclaration | ts.ConstructorDeclaration;
+  node: ts.FunctionDeclaration | ts.ArrowFunction | ts.FunctionExpression | ts.MethodDeclaration | ts.GetAccessorDeclaration | ts.SetAccessorDeclaration | ts.ConstructorDeclaration;
   file: ts.SourceFile;
   symbol: ts.Symbol;
   params: { name: string; symbol: ts.Symbol; sort: Sort }[];
@@ -37,6 +37,8 @@ export interface Project {
   checker: ts.TypeChecker;
   files: ts.SourceFile[];
   fns: Map<ts.Symbol, Fn>;
+  /** A setter has the same symbol as its getter, so setters are in `fns` under a key found here. */
+  setters: Map<ts.Symbol, ts.Symbol>;
   tsErrors: ts.Diagnostic[];
   /** Contract calls that no verified function owns. Reported, so they cannot be silently skipped. */
   stray: ts.CallExpression[];
@@ -107,7 +109,10 @@ const isContractFile = (file: string): boolean => {
 
 export const resolveSymbol = (checker: ts.TypeChecker, node: ts.Node): ts.Symbol | undefined => {
   const s = checker.getSymbolAtLocation(node);
-  return s && s.flags & ts.SymbolFlags.Alias ? checker.getAliasedSymbol(s) : s;
+  if (s && s.flags & ts.SymbolFlags.Alias) return checker.getAliasedSymbol(s);
+  // The compiler sometimes gives a member another symbol where it is used. Its declaration has the original.
+  const d = s && s.flags & ts.SymbolFlags.Transient ? s.valueDeclaration : undefined;
+  return d && ts.isClassElement(d) && d.name ? checker.getSymbolAtLocation(d.name) ?? s : s;
 };
 
 /** Name of the tsproof contract function this node calls, decided by symbol and not by spelling. */
@@ -323,7 +328,7 @@ export const loadProject = (paths: string[], sources?: Sources): Project => {
   );
   const files = readable.filter((f) => !isLibrary(f));
   const tsErrors = ts.getPreEmitDiagnostics(program).filter((d) => d.category === ts.DiagnosticCategory.Error);
-  const fns = new Map<ts.Symbol, Fn>();
+  const fns = new Map<ts.Symbol, Fn>(), setters: Project["setters"] = new Map();
   const stray: ts.CallExpression[] = [];
   const unchecked: string[] = [];
   const problems: Project["problems"] = [];
@@ -341,10 +346,12 @@ export const loadProject = (paths: string[], sources?: Sources): Project => {
       }
       if (headers.length === 0) { if (!isLibrary(file) && !owner) unchecked.push(name.text); return; }
       owned.add(node);
-      const symbol = checker.getSymbolAtLocation(name)!;
+      const setter = ts.isSetAccessorDeclaration(node);
+      let symbol = checker.getSymbolAtLocation(name)!;
+      if (setter) { const key = { name: symbol.name } as ts.Symbol; setters.set(symbol, key); symbol = key; }
       const has = (n: string): boolean => headers.some((h) => h.name === n);
       const fn: Fn = {
-        id: id++, name: owner ? `${owner.name!.text}.${ts.isConstructorDeclaration(node) ? "constructor" : name.text}` : name.text, node, file, symbol, params: [], ret: { k: "void" }, requires: [], ensures: [], throws: [],
+        id: id++, name: owner ? `${owner.name!.text}.${ts.isConstructorDeclaration(node) ? "constructor" : name.text}${setter ? " (set)" : ""}` : name.text, node, file, symbol, params: [], ret: { k: "void" }, requires: [], ensures: [], throws: [],
         total: has("total"), spec: has("spec"), trusted: has("trusted"), modifies: [], fresh: has("fresh"), overrides: [], library: isLibrary(file), body: statements.slice(headers.length),
       };
       fns.set(symbol, fn);
@@ -366,10 +373,12 @@ export const loadProject = (paths: string[], sources?: Sources): Project => {
             throw new Unsupported(p, "parameters must be plain, typed and required");
           }
           // `constructor(public n: int)` makes both a parameter and a field. The body means the parameter.
-          const symbol = ts.isParameterPropertyDeclaration(p, node) ? checker.getSymbolsOfParameterPropertyDeclaration(p, p.name.text)[0]! : checker.getSymbolAtLocation(p.name)!;
+          const symbol = ts.isParameterPropertyDeclaration(p, p.parent) ? checker.getSymbolsOfParameterPropertyDeclaration(p, p.name.text)[0]! : checker.getSymbolAtLocation(p.name)!;
           fn.params.push({ name: p.name.text, symbol, sort: paramSort(checker, p.type) });
         }
-        if (!ts.isConstructorDeclaration(node)) {
+        if (setter && isStatic) throw new Unsupported(name, "static setters are not supported");
+        if (setter && has("fresh")) throw new Unsupported(name, "fresh() is not for setters");
+        if (!ts.isConstructorDeclaration(node) && !setter) {
           if (!node.type) throw new Unsupported(name, "a verified function needs an explicit return type");
           fn.ret = sortOf(checker, node.type);
         }
@@ -413,7 +422,7 @@ export const loadProject = (paths: string[], sources?: Sources): Project => {
         for (const m of s.members) {
           // Known by its class, which is the name written after `new`.
           if (ts.isConstructorDeclaration(m) && m.body) add(m, s.name, s);
-          if ((ts.isMethodDeclaration(m) || ts.isGetAccessorDeclaration(m)) && m.body && ts.isIdentifier(m.name)) add(m, m.name, s, isStaticMember(m));
+          if ((ts.isMethodDeclaration(m) || ts.isAccessor(m)) && m.body && ts.isIdentifier(m.name)) add(m, m.name, s, isStaticMember(m));
         }
       }
       else if (ts.isVariableStatement(s) && s.declarationList.flags & ts.NodeFlags.Const) {
@@ -430,6 +439,10 @@ export const loadProject = (paths: string[], sources?: Sources): Project => {
     };
     scan(file);
   }
+  const contracted = (m: ts.ClassElement): Fn | undefined => {
+    const s = checker.getSymbolAtLocation(m.name!)!, key = ts.isSetAccessorDeclaration(m) ? setters.get(s) : s;
+    return key && fns.get(key);
+  };
   // A call through a parent class may reach any override, so each must keep the parent's contract.
   const classes = (n: ts.Node): void => {
     if (ts.isClassLike(n)) {
@@ -438,10 +451,13 @@ export const loadProject = (paths: string[], sources?: Sources): Project => {
         // Static members are always called through one named class, so nothing can take their place.
         if (!name || !(ts.isIdentifier(name) || ts.isStringLiteral(name)) || isStaticMember(m)) continue;
         for (let p = baseClass(checker, n), depth = 0; p && depth < 50; p = baseClass(checker, p), depth++) {
-          const above = p.members.find((x) => x.name && !isStaticMember(x) && (ts.isIdentifier(x.name) || ts.isStringLiteral(x.name)) && x.name.text === name.text);
-          const base = above && fns.get(checker.getSymbolAtLocation(above.name!)!);
+          const above = p.members.filter((x) => x.name && !isStaticMember(x) && (ts.isIdentifier(x.name) || ts.isStringLiteral(x.name)) && x.name.text === name.text);
+          const twin = ts.isAccessor(m) && above.find((x) => ts.isAccessor(x) && x.kind !== m.kind), same = above.find((x) => x.kind === m.kind) ?? above.find((x) => !ts.isAccessor(x));
+          // A getter on its own hides the setter of the parent, and the other way round.
+          if (twin && contracted(twin) && !n.members.some((x) => x.kind === twin.kind && x.name && !isStaticMember(x) && (ts.isIdentifier(x.name) || ts.isStringLiteral(x.name)) && x.name.text === name.text)) problems.push({ node: name, message: `'${name.text}' hides ${contracted(twin)!.name}, which has a contract, so it needs both a getter and a setter` });
+          const base = same && contracted(same);
           if (!base) continue;
-          const own = fns.get(checker.getSymbolAtLocation(name)!);
+          const own = contracted(m);
           if (own) own.overrides.push(base);
           else problems.push({ node: name, message: `'${name.text}' replaces ${base.name}, which has a contract, so it needs one too` });
         }
@@ -450,5 +466,5 @@ export const loadProject = (paths: string[], sources?: Sources): Project => {
     ts.forEachChild(n, classes);
   };
   files.forEach(classes);
-  return { program, checker, files, fns, tsErrors, stray, unchecked, problems };
+  return { program, checker, files, fns, setters, tsErrors, stray, unchecked, problems };
 };

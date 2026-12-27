@@ -74,6 +74,9 @@ export const mutations = (p: Project, fn: Fn): Mutation[] => {
   return out;
 };
 
+/** Functions that using this name may run. A property can be read and written, so it stands for its getter and its setter. */
+const behind = (p: Project, s: ts.Symbol | undefined): Fn[] => (s ? [p.fns.get(s), p.fns.get(p.setters.get(s)!)].filter((f) => !!f) : []);
+
 /** `Math.random()`, the real one. */
 export const isRandom = (p: Project, n: ts.Node): boolean => {
   if (!ts.isCallExpression(n) || n.arguments.length || !ts.isPropertyAccessExpression(n.expression) || n.expression.name.text !== "random" || !ts.isIdentifier(n.expression.expression) || n.expression.expression.text !== "Math") return false;
@@ -105,8 +108,7 @@ export class Generator {
         // A function that is only named here may be passed on and called from there, so it counts as a call.
         if (ts.isIdentifier(n)) {
           const s = resolveSymbol(this.p.checker, n);
-          const target = s && this.p.fns.get(s);
-          if (target) out.add(target);
+          for (const target of behind(this.p, s)) out.add(target);
         }
         ts.forEachChild(n, visit);
       };
@@ -141,8 +143,7 @@ export class Generator {
             while (ts.isParenthesizedExpression(t) || ts.isNonNullExpression(t)) t = t.expression;
             if (ts.isPropertyAccessExpression(t) && !plain(checker.getTypeAtLocation(t))) out.add(f);
           }
-          const s = ts.isIdentifier(n) ? resolveSymbol(checker, n) : undefined, g = s && fns.get(s);
-          if (g) to.add(g);
+          for (const g of behind(this.p, ts.isIdentifier(n) ? resolveSymbol(checker, n) : undefined)) to.add(g);
           ts.forEachChild(n, visit);
         };
         f.body.forEach(visit);
@@ -168,8 +169,7 @@ export class Generator {
         const to = new Set<Fn>();
         const visit = (n: ts.Node): void => {
           if (isRandom(this.p, n)) out.add(f);
-          const s = ts.isIdentifier(n) ? resolveSymbol(checker, n) : undefined, g = s && fns.get(s);
-          if (g) to.add(g);
+          for (const g of behind(this.p, ts.isIdentifier(n) ? resolveSymbol(checker, n) : undefined)) to.add(g);
           ts.forEachChild(n, visit);
         };
         f.body.forEach(visit);
