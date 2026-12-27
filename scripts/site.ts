@@ -199,5 +199,5 @@ if (import.meta.main) {
   fs.mkdirSync(path.join(out, "std"), { recursive: true });
   fs.writeFileSync(path.join(out, "index.html"), page());
   fs.writeFileSync(path.join(out, ".nojekyll"), "");
-  for (const f of ["index", "int", "number", "object", "array", "sorted", "string", "callback", "nested"]) fs.copyFileSync(path.join(root, `dist/std/${f}.js`), path.join(out, `std/${f}.js`));
+  for (const f of ["index", "int", "number", "object", "unknown", "array", "sorted", "string", "callback", "nested"]) fs.copyFileSync(path.join(root, `dist/std/${f}.js`), path.join(out, `std/${f}.js`));
 }

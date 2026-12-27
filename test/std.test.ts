@@ -193,6 +193,10 @@ test("sorting, dictionaries and numbers agree with plain JavaScript", () => {
     const found = std.findKey(o, big);
     eq(found === undefined ? entries.some(([, v]) => big(v)) : !big(o[found]!), false, "findKey");
     eq([std.keys(o), std.values(o), std.isEmpty(o), std.isEmpty({}), std.has(o, "toString"), std.get(o, "toString", 7)], [Object.keys(o), Object.values(o), false, true, false, 7], "keys");
+    for (const x of [1, NaN, Infinity, "", "a", true, null, undefined, {}, [], () => 1]) {
+      eq([std.isString(x), std.isNumber(x), std.isBoolean(x), std.isNullish(x), std.isObject(x), std.stringOr(x, "z"), std.finiteOr(x, 7)],
+        [typeof x === "string", typeof x === "number", x === true, x == null, x !== null && typeof x === "object", typeof x === "string" ? x : "z", x === 1 ? 1 : 7], "unknown");
+    }
     const fractions = xs.map((x) => x / 7);
     eq(std.mean(fractions), fractions.reduce((a, b) => a + b, 0) / xs.length, "mean");
     eq(std.meanBy(ps, (p) => p.x / 7), std.mean(fractions), "meanBy");
@@ -203,7 +207,7 @@ test("sorting, dictionaries and numbers agree with plain JavaScript", () => {
 test("every group can be imported on its own, with its contracts", async () => {
   const groups = Object.keys(JSON.parse(fs.readFileSync(path.join(root, "package.json"), "utf8")).exports).flatMap((k) => /^\.\/std\/(\w+)$/.exec(k)?.[1] ?? []);
   assert.deepEqual(groups.sort(), fs.readdirSync(path.join(root, "std")).filter((f) => f.endsWith(".ts") && f !== "index.ts").map((f) => path.basename(f, ".ts")).sort());
-  const calls: Record<string, string> = { nested: "chunk([n], 1).length", callback: "countIf([n], (x) => x > 0)", array: "count([n], 0)", int: "clamp(n, 0, 5)", sorted: "sortedIndex([1], n)", string: 'truncate("contract", 5).length', number: "mean([0.5]) > 9 ? 1 : 0", object: 'has<int>({}, "a") ? 1 : 0' };
+  const calls: Record<string, string> = { nested: "chunk([n], 1).length", callback: "countIf([n], (x) => x > 0)", array: "count([n], 0)", int: "clamp(n, 0, 5)", sorted: "sortedIndex([1], n)", string: 'truncate("contract", 5).length', number: "mean([0.5]) > 9 ? 1 : 0", unknown: 'stringOr(null, "abc").length', object: 'has<int>({}, "a") ? 1 : 0' };
   for (const g of groups) {
     const r = await check(`import { ${/^\w+/.exec(calls[g]!)![0]} } from "tsproof/std/${g}";
 export const f = (n: int): int => { total(); ensures((r) => r >= 0 && r <= 5); return ${calls[g]}; };`);

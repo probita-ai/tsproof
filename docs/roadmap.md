@@ -4,11 +4,11 @@ What tsproof can't do yet and is planned. Nothing here has a date. If one of the
 
 ## Language
 
-- [Finish contracts on classes](https://github.com/probita-ai/tsproof/issues/21): Constructors of classes that extend another, and facts that hold for every object of a class.
+- [Finish contracts on classes](https://github.com/probita-ai/tsproof/issues/21): Facts that hold for every object of a class, and `super.method()`.
 - [Support async functions](https://github.com/probita-ai/tsproof/issues/22): Other code can run at every `await`.
 - [Support more string methods](https://github.com/probita-ai/tsproof/issues/39): `parseInt`, and helpers that split text into words, such as `camelCase`.
 - [Support functions that return functions and keep state](https://github.com/probita-ai/tsproof/issues/44): For example `once` and `memoize`, and callbacks that change something, as in `forEachRight`.
-- [Support values of unknown type](https://github.com/probita-ai/tsproof/issues/47): Checking and converting data from outside.
+- [Support values of unknown type](https://github.com/probita-ai/tsproof/issues/47): `typeof`, `Array.isArray` and type guards work. Reading the items and fields of unknown arrays and objects does not yet.
 
 ## Library
 

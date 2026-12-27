@@ -95,7 +95,7 @@ export const bad_ensures_onlyContract = (): int => { total(); ensures((r) => r =
 export const ok_cart = (): int => { total(); ensures((r) => r === 4); return new Cart({ price: 4 }).items[0]!.price; };
 export const ok_changeMade = (): int => { total(); ensures((r) => r === 7); const v = new Vague(3); v.n = 7; return v.n; };
 export const no_noContract = (): int => { total(); return new Plain(1).n; };
-export const no_child = (): int => { total(); return new Child(1, 2).x; };
+export const ok_child = (): int => { total(); ensures((r) => r === 1); return new Child(1, 2).x; };
 export const no_notTotal = (): int => { total(); return new Slow(1).n; };
 export const no_date = (): int => { total(); const d = new Date(); return 1; };
 export const no_inContract = (): int => { total(); ensures((r) => r === new Point(1, 2).x); return 1; };
@@ -140,7 +140,7 @@ test("contracts on constructors", async () => {
   const want = [
     /verified/, /failed ensures/, /verified/, /verified/, /'n' is not set on every path/, /'n' is read before it is set/, /'n' is not set on every path/,
     /can only use 'this' to read or set a field/, /can only use 'this' to read or set a field/, /old\(\.\.\.\) can only be used on what existed/, /'this' is only supported in class methods/,
-    /error: total/, /error: ensures/, /failed trivial/, /again failed decreases/, /recursion needs decreases/, /field 'n' needs a type/,
+    /the parent class cannot be resolved/, /A.constructor verified/, /failed trivial/, /again failed decreases/, /recursion needs decreases/, /field 'n' needs a type/,
   ];
   got.forEach((g, i) => assert.match(g, want[i]!));
 });
@@ -181,3 +181,32 @@ test("setters that replace others", async () => {
   const loop = await check(`class L { n: int = 0; set v(x: int) { total(); modifies(this); ensures(() => 1 > 2); this.v = x; } }`);
   assert.equal(fn(loop, "L.v (set)").status, "unsupported");
 });
+
+test("constructors of classes that extend another", async () => assert.deepEqual(await mismatches(`
+class Base { n: int; constructor(n: int) { total(); requires(n > 0); ensures(() => this.n === n); this.n = n; } get(): int { total(); ensures((r) => r === this.n); return this.n; } }
+class Plain { tag: string = "p"; constructor(readonly z: int) {} }
+export class ok_Kid extends Base { m = 7; constructor(a: int) { total(); requires(a > 1); ensures(() => this.n === a - 1 && this.m === 7 && this.k === a); super(a - 1); this.k = a; } k: int; }
+export class bad_precondition_Kid extends Base { constructor(a: int) { super(a); total(); ensures(() => this.n === a); } }
+export class bad_ensures_Kid extends Base { constructor(a: int) { super(5); total(); ensures(() => this.n === a); } }
+export class ok_After extends Base { constructor(readonly a: int) { super(5); total(); requires(a > 5); ensures(() => this.n === a && this.a === a); this.n = a; } }
+export class ok_PlainKid extends Plain { constructor() { super(1); total(); ensures(() => this.z === 1 && this.tag === "p"); } }
+export class ok_Grand extends ok_Kid { constructor() { super(4); total(); ensures(() => this.n === 3 && this.k === 4); } }
+class Implicit extends Base { extra = 2; }
+export const ok_implicit = (): int => { total(); ensures((r) => r === 11); const x = new Implicit(9); return x.get() + x.extra; };
+export const bad_precondition_implicit = (n: int): int => { total(); const x = new Implicit(n); return 1; };
+export const ok_use = (): int => { total(); ensures((r) => r === 8); const k = new ok_Kid(2); k.n = k.n + 0; return k.get() + k.m; };
+export const ok_apart = (): int => { total(); ensures((r) => r === 1); const a = new ok_Kid(2), b = new ok_Kid(2); b.n = 50; return a.n; };
+export class no_NotFirst extends Base { constructor(a: int) { total(); requires(a > 0); ensures(() => this.n > 0); const b = a; super(b); } }
+export class no_Twice extends Base { constructor(a: int) { total(); requires(a > 0); ensures(() => this.n > 0); if (a > 3) super(a); else super(1); } }
+class no_Loop { constructor(public n: int) { total(); ensures(() => this.n === n); no_again(n); } }
+class no_LoopKid extends no_Loop { constructor(n: int) { super(n); total(); ensures(() => this.n === n); } }
+export const no_again = (n: int): void => { total(); const a = new no_LoopKid(n); };
+class Boom { constructor(readonly n: int) { total(); throws(n < 0); ensures(() => this.n === n); if (n < 0) throw new Error("x"); } }
+export class ok_BoomKid extends Boom { constructor(n: int) { super(n); total(); throws(n < 0); ensures(() => this.n === n); } }
+export class bad_throw_BoomKid extends Boom { constructor(n: int) { super(n); total(); ensures(() => this.n === n); } }
+export class bad_ensures_false extends Base { constructor(n: int) { super(3); total(); ensures(() => 1 > 2 && this.n > 0); } }
+class Box { constructor(readonly xs: int[]) {} }
+export class ok_BoxKid extends Box { constructor() { super([1, 2]); total(); ensures(() => this.xs[0]! === 1); } }
+export const no_shared = (): int => { total(); ensures((r) => r === 1); const xs = [1]; const b = new BoxK2(xs); xs[0] = 5; return b.xs[0]!; };
+class BoxK2 extends Box { constructor(xs: int[]) { super(xs); total(); ensures(() => this.xs.length === xs.length); } }
+`), []));

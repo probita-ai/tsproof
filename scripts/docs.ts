@@ -6,7 +6,7 @@ import * as std from "tsproof/std";
 import { type Fn, loadProject } from "../dist/frontend.js";
 
 const root = path.join(import.meta.dirname, "..");
-const TITLES: Record<string, string> = { int: "Integers", number: "Numbers with a fraction", array: "Arrays", sorted: "Sorted arrays", callback: "Functions that take a function", nested: "Arrays of arrays", string: "Strings", object: "Objects used as dictionaries" };
+const TITLES: Record<string, string> = { int: "Integers", number: "Numbers with a fraction", array: "Arrays", sorted: "Sorted arrays", callback: "Functions that take a function", nested: "Arrays of arrays", string: "Strings", object: "Objects used as dictionaries", unknown: "Values of unknown type" };
 
 export interface Entry {
   name: string; signature: string; about: string; line: number;

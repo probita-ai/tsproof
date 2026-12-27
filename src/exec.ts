@@ -1,7 +1,7 @@
 import ts from "typescript";
-import { type Fn, THIS, classSort, collectionSort, contractName, resolveSymbol, sortOf } from "./frontend.ts";
+import { type Fn, THIS, classSort, baseClass, collectionSort, contractName, isSuperCall, resolveSymbol, sortOf } from "./frontend.ts";
 import {
-  ASCII, and, type ArrayVal, type FnSort, type Lit, MAX_SAFE, type MapSort, type MapVal, SPACE, type RecordVal, type Scalar, type Sort, Unsupported, type Val, assemble, blank, couldBe, fill, holdsAggregate, inRange, isGeneric, isScalar,
+  OTHER, ASCII, and, type ArrayVal, type FnSort, type Lit, MAX_SAFE, type MapSort, type MapVal, SPACE, type RecordVal, type Scalar, type Sort, Unsupported, type Val, assemble, blank, couldBe, fill, holdsAggregate, inRange, isGeneric, isScalar,
   itemAt, leaves, sameSort, seal, shapeOf, showSort, smtDouble, smtInt, smtScalar, smtString, unionOf, valueAt,
 } from "./values.ts";
 import { type FnGoals, type Generator, type Obligation, isRandom } from "./vcgen.ts";
@@ -220,7 +220,10 @@ export class Exec {
   private construct(st: State): void {
     const { node } = this.fn, sort = this.fn.ret as Extract<Sort, { k: "record" }>;
     if (!ts.isConstructorDeclaration(node)) return;
+    const c = node.parent as ts.ClassDeclaration, above = c.heritageClauses?.some((h) => h.token === K.ExtendsKeyword);
+    if (above && !isSuperCall(this.fn.body[0])) throw new Unsupported(node, "super(…) must come first here, right before or after the contract");
     const visit = (n: ts.Node): void => {
+      if (n.kind === K.SuperKeyword && n.parent.parent !== this.fn.body[0]) throw new Unsupported(n, "super can only be used once here, as the first statement");
       if (n.kind === K.ThisKeyword) {
         const p = n.parent;
         if (!ts.isPropertyAccessExpression(p) || !Object.hasOwn(sort.fields, p.name.text)) throw new Unsupported(n, "a constructor can only use 'this' to read or set a field, because the object is not complete yet");
@@ -230,9 +233,20 @@ export class Exec {
     this.fn.body.forEach(visit);
     const unset = Object.fromEntries(Object.entries(sort.fields).map(([f, s]) => [f, { k: "absent", sort: s } as Val]));
     const given = new Map(node.parameters.map((p, i) => [p, st.env.get(this.fn.params[i]!.symbol)!] as const));
-    const v = this.identify({ k: "record", name: sort.name, cls: sort.cls, fields: { ...unset, ...this.initial(node.parent as ts.ClassDeclaration, sort, given, st) } }, st) as { k: "ref"; id: number };
+    const v = this.identify({ k: "record", name: sort.name, cls: sort.cls, fields: { ...unset, ...(above ? {} : this.initial(c, sort, given, st)) } }, st) as { k: "ref"; id: number };
     this.self = v.id;
     st.env.set(THIS, v);
+  }
+  /** `super(…)`: make an object of the parent class and take over its fields. Then come the initial values of the fields added here. */
+  private above(call: ts.CallExpression, st: State): void {
+    const { node } = this.fn, sort = this.fn.ret as Extract<Sort, { k: "record" }>, c = node.parent as ts.ClassDeclaration, given = new Map(node.parameters.map((p, i) => [p, st.env.get(this.fn.params[i]!.symbol)!] as const));
+    const made = this.view(this.make(this.parent(c, call), [...call.arguments], call, st), st.heap) as RecordVal, now = st.heap.get(this.self!) as RecordVal;
+    st.heap.set(this.self!, { ...now, fields: { ...now.fields, ...made.fields, ...this.initial(c, sort, given, st) } });
+  }
+  private parent(c: ts.ClassLikeDeclaration, at: ts.Node): ts.Symbol {
+    const p = baseClass(this.checker, c), s = p?.name && this.checker.getSymbolAtLocation(p.name);
+    if (!s) throw new Unsupported(at, "the parent class cannot be resolved");
+    return s;
   }
   /** Fields that have a value before the body of the constructor runs. */
   private initial(c: ts.ClassDeclaration, sort: Extract<Sort, { k: "record" }>, given: Map<ts.ParameterDeclaration, Val>, st: State): Record<string, Val> {
@@ -266,15 +280,31 @@ export class Exec {
   /** `new C(…)`. Without a contract, only a class whose constructor does nothing but store its parameters is understood. */
   private create(e: ts.NewExpression, st: State, m: Mode): Val {
     if (m.contract) throw new Unsupported(e, "contracts cannot make objects");
-    const symbol = resolveSymbol(this.checker, e.expression), c = symbol?.declarations?.[0], args = [...(e.arguments ?? [])];
-    if (!symbol || !c || !ts.isClassDeclaration(c) || !c.name || symbol.declarations!.length !== 1 || c.getSourceFile().isDeclarationFile) throw new Unsupported(e, `'new ${e.expression.getText()}' is not in the verified subset`);
+    const symbol = resolveSymbol(this.checker, e.expression);
+    if (!symbol) throw new Unsupported(e, `'new ${e.expression.getText()}' is not in the verified subset`);
+    return this.make(symbol, [...(e.arguments ?? [])], e, st);
+  }
+  private make(symbol: ts.Symbol, args: ts.Expression[], e: ts.NewExpression | ts.CallExpression, st: State): Val {
+    const m = CODE, c = symbol.declarations?.[0];
+    if ( !c || !ts.isClassDeclaration(c) || !c.name || symbol.declarations!.length !== 1 || c.getSourceFile().isDeclarationFile) throw new Unsupported(e, `'${e.getText()}' is not in the verified subset`);
     if (args.some(ts.isSpreadElement)) throw new Unsupported(e, "spread arguments are not supported");
     const fn = this.g.p.fns.get(symbol);
     if (fn?.error) throw new Unsupported(e, `'${fn.name}' is not usable: ${fn.error.message}`);
     if (fn) return this.invoke(fn, args, false, e, st, m, false);
     const maker = c.members.filter(ts.isConstructorDeclaration);
-    if (maker.length > 1 || maker[0]?.body?.statements.length || c.heritageClauses?.some((h) => h.token === K.ExtendsKeyword)) throw new Unsupported(e, `the constructor of '${c.name.text}' has no contract`);
+    const above = c.heritageClauses?.some((h) => h.token === K.ExtendsKeyword);
+    if (maker.length > 1 || maker[0]?.body?.statements.length || (above && maker.length)) throw new Unsupported(e, `the constructor of '${c.name.text}' has no contract`);
     const sort = classSort(this.checker, c, symbol) as Extract<Sort, { k: "record" }>, params = maker[0]?.parameters ?? [];
+    if (above) {
+      // Without a constructor of its own, the arguments go to the parent.
+      const made = this.view(this.make(this.parent(c, e), args, e, st), st.heap) as RecordVal, known = { ...made.fields, ...this.initial(c, sort, new Map(), st) };
+      const fields = Object.entries(sort.fields).map(([f, s]) => {
+        if (Object.hasOwn(known, f)) return [f, known[f]!] as const;
+        if (!this.accepts(s, "undefined")) throw new Unsupported(e, `'${f}' is never set`);
+        return [f, this.coerce({ k: "undefined" }, s, e, st, m)] as const;
+      });
+      return this.made({ k: "record", name: sort.name, cls: sort.cls, fields: Object.fromEntries(fields) }, st, m);
+    }
     if (args.length !== params.length) throw new Unsupported(e, "wrong number of arguments");
     const given = new Map([...params].map((p, i) => {
       if (!ts.isIdentifier(p.name) || p.questionToken || p.initializer || p.dotDotDotToken || !p.type) throw new Unsupported(e, "the parameters of this constructor must be plain, typed and required");
@@ -968,12 +998,15 @@ export class Exec {
       return { k: "union", name: a.name, tag: `(ite ${c} ${a.tag} ${y.tag})`, alts: a.alts.map((x, i) => this.ite(c, x, y.alts[i]!, at, st, m)) };
     }
     if (a.k === "void" || b.k === "void") return a;
-    const to = unionOf([this.sortOfVal(a, st.heap), this.sortOfVal(b, st.heap)]);
+    // A whole number written out next to something that may be a number is one too.
+    const written = (v: Val, other: Val): Val => (v.k === "int" && v.lit !== undefined && other.k === "union" && this.sortOfVal(other, st.heap).k === "union" && (this.sortOfVal(other, st.heap) as Extract<Sort, { k: "union" }>).alts.some((x) => x.k === "number") ? this.coerce(v, { k: "number" }, at, st, m) : v);
+    const [one, two] = [written(a, b), written(b, a)];
+    const to = unionOf([this.sortOfVal(one, st.heap), this.sortOfVal(two, st.heap)]);
     if (to.k !== "union") throw new Unsupported(at, "these two results cannot be combined");
     const kinds = to.alts.map((x) => x.k);
     if (kinds.includes("int") && kinds.includes("number")) throw new Unsupported(at, "expected number, found int (int and number are modelled differently and are not mixed; use one of them throughout)");
     const wide = (v: Val): Extract<Val, { k: "union" }> => this.coerce(v, to, at, st, { ...m, contract: true }) as Extract<Val, { k: "union" }>;
-    const x = wide(a), y = wide(b);
+    const x = wide(one), y = wide(two);
     return { k: "union", name: to.name, tag: `(ite ${c} ${x.tag} ${y.tag})`, alts: x.alts.map((p, i) => this.ite(c, p, y.alts[i]!, at, st, m)) };
   }
 
@@ -1109,12 +1142,33 @@ export class Exec {
     const v = this.view(v0, st.heap);
     const name = (x: Val): string => {
       const y = x.k === "absent" ? this.shell(x.sort) : this.view(x, st.heap);
-      if (y.k === "opaque") throw new Unsupported(at, `the kind of a value of type ${y.name} is not known here`);
+      if (y.k === "opaque" && y.id !== OTHER) throw new Unsupported(at, `the kind of a value of type ${y.name} is not known here`);
       return y.k === "int" || y.k === "number" ? "number" : y.k === "bool" ? "boolean" : y.k === "string" || y.k === "undefined" ? y.k : y.k === "fn" ? "function" : "object";
     };
     const str = (s: string): Val => ({ k: "string", t: smtString(s), lit: s });
-    if (v.k !== "union") return str(name(v));
-    return v.alts.slice(0, -1).reduceRight<Val>((rest, a, i) => this.ite(`(= ${v.tag} ${i})`, str(name(a)), rest, at, st, m), str(name(v.alts.at(-1)!)));
+    const kind = (x: Val): Val => {
+      const y = x.k === "absent" ? this.shell(x.sort) : x;
+      if (y.k !== "opaque" || y.id !== OTHER) return str(name(x));
+      if (m.quant || m.specBody) throw new Unsupported(at, "typeof an unknown value is not supported inside forall, exists or a spec function");
+      const sort = "(Array TsAny String)", kinds = this.g.bagName(sort), t = `(select ${kinds} ${y.parts[0] ?? "ts_any"})`;
+      this.out.decls.set(kinds, sort);
+      st.facts.push(`(or ${["object", "function", "symbol", "bigint"].map((n) => `(= ${t} "${n}")`).join(" ")})`);
+      return { k: "string", t };
+    };
+    if (v.k !== "union") return kind(v);
+    return v.alts.slice(0, -1).reduceRight<Val>((rest, a, i) => this.ite(`(= ${v.tag} ${i})`, kind(a), rest, at, st, m), kind(v.alts.at(-1)!));
+  }
+
+  private isArray(v0: Val, at: ts.Node, st: State, m: Mode): Val {
+    const v = this.view(v0, st.heap), test = (x: Val): string => {
+      const y = x.k === "absent" ? this.shell(x.sort) : this.view(x, st.heap);
+      if (y.k !== "opaque") return String(y.k === "array");
+      if (y.id !== OTHER || m.quant || m.specBody) throw new Unsupported(at, "Array.isArray is not supported here");
+      const sort = "(Array TsAny Bool)", arrays = this.g.bagName(sort);
+      this.out.decls.set(arrays, sort);
+      return `(select ${arrays} ${y.parts[0] ?? "ts_any"})`;
+    };
+    return { k: "bool", t: v.k === "union" ? v.alts.slice(0, -1).reduceRight((rest, a, i) => `(ite (= ${v.tag} ${i}) ${test(a)} ${rest})`, test(v.alts.at(-1)!)) : test(v) };
   }
 
   property(e: ts.PropertyAccessExpression, st: State, m: Mode): Val {
@@ -1228,6 +1282,8 @@ export class Exec {
       } else if (x.k === "opaque" || y.k === "opaque") {
         // A type argument never includes null or undefined, so those are always different.
         if (isNullish(x) || isNullish(y)) continue;
+        // Something else than a simple value, so never equal to one.
+        if ((x.k === "opaque" && x.id === OTHER && isScalar(y)) || (y.k === "opaque" && y.id === OTHER && isScalar(x))) continue;
         if (x.k !== "opaque" || y.k !== "opaque" || x.id !== y.id) throw new Unsupported(at, `${showSort(x)} and ${showSort(y)} may or may not be the same type, so they cannot be compared`);
         if (!m.contract) throw new Unsupported(at, `'===' on type ${x.name} means something different for objects and for NaN; take a function that compares, such as (a: ${x.name}, b: ${x.name}) => boolean`);
         conds.push(...x.parts.map((p, i) => `(= ${p} ${y.parts[i]})`));
@@ -1406,13 +1462,14 @@ export class Exec {
     const callee = this.callee(e);
     const access = ts.isPropertyAccessExpression(e.expression) ? e.expression : undefined;
     const isMethod = callee && callee.params[0]?.symbol === THIS;
+    if (access && !callee && this.isGlobal(access.expression, "Array") && access.name.text === "isArray" && e.arguments.length === 1) return this.isArray(this.eval(e.arguments[0]!, st, m), e, st, m);
     if (this.isGlobal(e.expression, "String") && e.arguments.length === 1) return this.asText(this.eval(e.arguments[0]!, st, m), e, st, m);
     if (access && !callee && this.isGlobal(access.expression, "Object")) {
       const [x, y] = e.arguments, name = access.name.text;
       if (name === "is" && x && y) {
         // A whole number written out counts as a number here, and -0 differs from 0.
         const [a, b] = [x, y].map((n): Val => {
-          const v = this.eval(n, st, m), s = strip(n);
+          const v = this.as(this.eval(n, st, m), (z) => z.k === "number", n, st, m), s = strip(n);
           if (v.k !== "int" || v.lit === undefined) return v;
           return { k: "number", t: smtDouble(ts.isPrefixUnaryExpression(s) && s.operator === K.MinusToken && v.lit === 0 ? -0 : (v.lit as number)) };
         }) as [Val, Val];
@@ -1502,7 +1559,7 @@ export class Exec {
       }
     });
     // Inside an array items have no identity, but `{ value: T }` could be holding on to an argument.
-    const holds = (s: Sort): boolean => (s.k === "opaque" ? holdsAggregate(types!.get(s.id)!) : s.k === "record" ? Object.values(s.fields).some(holds) : s.k === "union" && s.alts.some(holds));
+    const holds = (s: Sort): boolean => (s.k === "opaque" ? s.id !== OTHER && holdsAggregate(types!.get(s.id)!) : s.k === "record" ? Object.values(s.fields).some(holds) : s.k === "union" && s.alts.some(holds));
     if (types && callee.fresh && holds(callee.ret)) throw new Unsupported(e, `the result of '${callee.name}' would be new, but not the ${showSort([...types.values()].find(holdsAggregate)!)} inside it`);
     const cs: State = { ...st, env, heap: start.heap, index: undefined, old: undefined, clause: true };
     for (const r of callee.requires) {
@@ -1541,6 +1598,7 @@ export class Exec {
   /** See a value as a generic contract does. `out` gets the same view of everything it refers to. */
   private sealed(v: Val, to: Sort, heap: Heap, out: Heap, at: ts.Node): Val {
     if (v.k === "absent") return { k: "absent", sort: to };
+    if (to.k === "opaque" && !to.as) return v;
     if (to.k === "opaque") return { ...to, parts: this.flat(this.coerceSealed(v, to.as!, heap), to.as!, at) };
     if (v.k === "ref") {
       const now = this.view(v, heap), next = this.sealed(now, to, heap, out, at) as Held, had = out.get(v.id);
@@ -1549,7 +1607,7 @@ export class Exec {
       return v;
     }
     if ((v.k === "array" && to.k === "array") || (v.k === "map" && to.k === "map")) {
-      const same = (a: Sort, b: Sort): boolean => (b.k === "opaque" ? sameSort(a, b.as!) : a.k === "array" && b.k === "array" ? same(a.elem, b.elem)
+      const same = (a: Sort, b: Sort): boolean => (b.k === "opaque" ? (b.as ? sameSort(a, b.as) : sameSort(a, b)) : a.k === "array" && b.k === "array" ? same(a.elem, b.elem)
         : a.k === "map" && b.k === "map" ? sameSort(a.key, b.key) && a.dict === b.dict && (a.val && b.val ? same(a.val, b.val) : a.val === b.val)
         : a.k === "record" && b.k === "record" ? Object.keys(b.fields).every((f) => Object.hasOwn(a.fields, f) && same(a.fields[f]!, b.fields[f]!))
         : a.k === "union" && b.k === "union" ? a.alts.length === b.alts.length && b.alts.every((x, i) => same(a.alts[i]!, x)) : a.k === b.k);
@@ -2346,6 +2404,10 @@ export class Exec {
     if (ts.isBlock(s)) return this.block(s.statements, st);
     if (ts.isEmptyStatement(s)) return next;
     if (ts.isVariableStatement(s)) { this.declare(s.declarationList, st); return next; }
+    if (isSuperCall(s) && s === this.fn.body[0]) {
+      this.above(s.expression, st);
+      return next;
+    }
     if (ts.isExpressionStatement(s)) {
       const c = contractName(this.checker, s.expression);
       if (c === "assert" || c === "assume") {

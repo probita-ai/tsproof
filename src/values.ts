@@ -22,6 +22,9 @@ export interface FnSort { k: "fn"; params: Sort[]; ret: Sort }
  * `as` is what a caller filled in, so that a generic contract keeps its meaning when it is used.
  */
 export interface OpaqueSort { k: "opaque"; name: string; id: number; as?: Sort }
+/** What an `unknown` value is when it is none of the simple types: an object, array, function, symbol or bigint. */
+export const OTHER = -1;
+export const isUnknown = (s: Sort): boolean => s.k === "union" && s.alts.some((a) => a.k === "opaque" && a.id === OTHER);
 
 /** `cols` has one solver array for each simple part of an item, in the order of `leaves`. */
 export type ArrayVal = { k: "array"; elem: Sort; cols: string[]; len: string };
@@ -188,7 +191,7 @@ export const fill = (s: Sort, types: Map<number, Sort>): Sort => {
 export const seal = (s: Sort, types: Map<number, Sort>): Sort => {
   const go = (x: Sort): Sort => seal(x, types);
   switch (s.k) {
-    case "opaque": return { ...s, as: types.get(s.id)! };
+    case "opaque": return s.id === OTHER ? s : { ...s, as: types.get(s.id)! };
     case "array": return { k: "array", elem: go(s.elem) };
     case "record": return { ...s, fields: Object.fromEntries(Object.entries(s.fields).map(([f, x]) => [f, go(x)])) };
     case "map": return s.val ? { ...s, val: go(s.val) } : s;

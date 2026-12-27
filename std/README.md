@@ -1896,6 +1896,87 @@ Proved about the result `r`:
 - `forall(r, (k) => forall(0, r[k].length, (j) => name(r[k]![j]) === k))`
 - `forall(0, xs.length, (i) => exists(0, r[name(xs[i])].length, (j) => r[name(xs[i])]![j] === xs[i]))`
 
+## Values of unknown type
+
+`import { … } from "tsproof/std/unknown"`
+
+### `isString(x: unknown): x is string`
+
+Whether `x` is a string.
+
+```ts
+isString("a"); // true
+```
+
+Proved about the result `r`:
+- `r === (typeof x === "string")`
+
+### `isNumber(x: unknown): x is number`
+
+Whether `x` is a number, including NaN and infinities.
+
+```ts
+isNumber(0 / 0); // true
+```
+
+Proved about the result `r`:
+- `r === (typeof x === "number")`
+
+### `isBoolean(x: unknown): x is boolean`
+
+Whether `x` is true or false.
+
+```ts
+isBoolean(0); // false
+```
+
+Proved about the result `r`:
+- `r === (typeof x === "boolean")`
+
+### `isNullish(x: unknown): x is null | undefined`
+
+Whether `x` is null or undefined.
+
+```ts
+isNullish(null); // true
+```
+
+Proved about the result `r`:
+- `r === (x === null || x === undefined)`
+
+### `isObject(x: unknown): x is object`
+
+Whether `x` is an object or array. `typeof null` is "object" too, but null does not count here.
+
+```ts
+isObject(null); // false
+```
+
+Proved about the result `r`:
+- `r === (typeof x === "object" && x !== null)`
+
+### `stringOr(x: unknown, other: string): string`
+
+`x` if it is a string, or else `other`.
+
+```ts
+stringOr(5, "none"); // "none"
+```
+
+Proved about the result `r`:
+- `r === (typeof x === "string" ? x : other)`
+
+### `finiteOr(x: unknown, other: number): number`
+
+`x` if it is a number other than NaN and the infinities, or else `other`.
+
+```ts
+finiteOr(1 / 0, 7); // 7
+```
+
+Proved about the result `r`:
+- `Object.is(r, typeof x === "number" && Number.isFinite(x) ? x : other)`
+
 ## For contracts only
 
 These define what totals and counts mean. Calling them in running code throws an error.

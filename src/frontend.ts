@@ -1,7 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import ts from "typescript";
-import { type Lit, type Sort, Unsupported, fill, leaves, showSort, unionOf } from "./values.ts";
+import { type Lit, OTHER, type Sort, Unsupported, fill, leaves, showSort, unionOf } from "./values.ts";
 
 export interface Fn {
   id: number;
@@ -137,6 +137,10 @@ export const baseClass = (checker: ts.TypeChecker, c: ts.ClassLikeDeclaration): 
   return parent && resolveSymbol(checker, parent.expression)?.declarations?.find(ts.isClassLike);
 };
 
+/** `super(…);` in a constructor. */
+export const isSuperCall = (s: ts.Node | undefined): s is ts.ExpressionStatement & { expression: ts.CallExpression } =>
+  !!s && ts.isExpressionStatement(s) && ts.isCallExpression(s.expression) && s.expression.expression.kind === ts.SyntaxKind.SuperKeyword;
+
 /** The type of a field that starts as a plain literal. As for `let`, an integer literal means int. */
 const literalSort = (e: ts.Expression): Sort | undefined => {
   if (ts.isStringLiteral(e)) return { k: "string" };
@@ -197,7 +201,10 @@ export const sortOf = (checker: ts.TypeChecker, t: ts.TypeNode, depth = 0): Sort
     case ts.SyntaxKind.StringKeyword: return { k: "string" };
     case ts.SyntaxKind.VoidKeyword: return { k: "void" };
     case ts.SyntaxKind.UndefinedKeyword: return { k: "undefined" };
+    case ts.SyntaxKind.UnknownKeyword: return { k: "union", name: "unknown", alts: [{ k: "number" }, { k: "string" }, { k: "bool" }, { k: "undefined" }, { k: "null" }, { k: "opaque", name: "object", id: OTHER }] };
   }
+  // A type guard gives a boolean. What it says about the type is checked again wherever that is relied on.
+  if (ts.isTypePredicateNode(t) && !t.assertsModifier) return { k: "bool" };
   if (ts.isLiteralTypeNode(t)) {
     const l = t.literal;
     if (l.kind === ts.SyntaxKind.NullKeyword) return { k: "null" };
@@ -356,7 +363,9 @@ export const loadProject = (paths: string[], sources?: Sources): Project => {
     const add = (node: Fn["node"], name: ts.Identifier, owner?: ts.ClassDeclaration, isStatic = false): void => {
       const statements = node.body && ts.isBlock(node.body) ? node.body.statements : [];
       const headers: { name: string; call: ts.CallExpression }[] = [];
-      for (const st of statements) {
+      // super(…) may come before the contract.
+      const first = ts.isConstructorDeclaration(node) && isSuperCall(statements[0]) ? 1 : 0;
+      for (const st of statements.slice(first)) {
         const c = ts.isExpressionStatement(st) ? contractName(checker, st.expression) : undefined;
         if (!c || !HEADER.has(c)) break;
         headers.push({ name: c, call: (st as ts.ExpressionStatement).expression as ts.CallExpression });
@@ -369,7 +378,7 @@ export const loadProject = (paths: string[], sources?: Sources): Project => {
       const has = (n: string): boolean => headers.some((h) => h.name === n);
       const fn: Fn = {
         id: id++, name: owner ? `${owner.name!.text}.${ts.isConstructorDeclaration(node) ? "constructor" : name.text}${setter ? " (set)" : ""}` : name.text, node, file, symbol, params: [], ret: { k: "void" }, requires: [], ensures: [], throws: [],
-        total: has("total"), spec: has("spec"), trusted: has("trusted"), modifies: [], fresh: has("fresh"), overrides: [], library: isLibrary(file), body: statements.slice(headers.length),
+        total: has("total"), spec: has("spec"), trusted: has("trusted"), modifies: [], fresh: has("fresh"), overrides: [], library: isLibrary(file), body: [...statements.slice(0, first), ...statements.slice(first + headers.length)],
       };
       fns.set(symbol, fn);
       try {
@@ -377,7 +386,6 @@ export const loadProject = (paths: string[], sources?: Sources): Project => {
           throw new Unsupported(name, "async functions and generators are not supported");
         }
         if (ts.isConstructorDeclaration(node)) {
-          if (owner!.heritageClauses?.some((h) => h.token === ts.SyntaxKind.ExtendsKeyword)) throw new Unsupported(name, "constructors of classes that extend another are not supported");
           for (const h of ["spec", "fresh", "trusted"]) if (has(h)) throw new Unsupported(name, `${h}() is not for constructors`);
           fn.ret = classSort(checker, owner!, symbol);
         } else if (owner && !isStatic) {

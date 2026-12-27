@@ -32,7 +32,7 @@ export const mismatches = async (source: string, timeout?: number): Promise<stri
   if (r.errors.length) return r.errors.map((e) => `${e.line}: ${e.message}`);
   const out: string[] = [];
   for (const f of r.functions) {
-    const name = f.name.replace(/.*\./, "");
+    const name = f.name.split(".").find((x) => /^(ok|bad|no)_/.test(x)) ?? f.name.replace(/.*\./, "");
     const [want, kind] = name.split("_");
     const open = f.goals.filter((g) => g.status !== "proved");
     const right = want === "ok" ? f.status === "verified" : want === "bad" ? open.some((g) => g.kind === kind) : want === "no" ? f.status === "unsupported" : ["verified", "trusted"].includes(f.status);

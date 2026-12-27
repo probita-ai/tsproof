@@ -50,6 +50,10 @@
     "./std/object": {
       "types": "./dist/std/object.d.ts",
       "default": "./dist/std/object.js"
+    },
+    "./std/unknown": {
+      "types": "./dist/std/unknown.d.ts",
+      "default": "./dist/std/unknown.js"
     }
   },
   "files": [

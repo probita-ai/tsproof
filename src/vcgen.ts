@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import ts from "typescript";
-import { type Fn, type Project, contractName, resolveSymbol } from "./frontend.ts";
+import { type Fn, type Project, baseClass, contractName, resolveSymbol } from "./frontend.ts";
 import { COMPOUND, Exec, type State, emptyState, substitutes } from "./exec.ts";
 import { type Val, Unsupported, isScalar, leaves, shapeOf, type Sort, assemble, smtScalar } from "./values.ts";
 
@@ -78,7 +78,18 @@ export const mutations = (p: Project, fn: Fn): Mutation[] => {
 const bags = new Map<string, string>();
 
 /** Functions that using this name may run. A property can be read and written, so it stands for its getter and its setter. */
-const behind = (p: Project, s: ts.Symbol | undefined): Fn[] => (s ? [p.fns.get(s), p.fns.get(p.setters.get(s)!)].filter((f) => !!f) : []);
+const behind = (p: Project, n: ts.Node): Fn[] => {
+  const s = ts.isIdentifier(n) ? resolveSymbol(p.checker, n) : undefined, out = s ? [p.fns.get(s), p.fns.get(p.setters.get(s)!)] : [];
+  // Making an object also runs the constructors of the classes above it.
+  let c: ts.Node | undefined = s?.declarations?.find(ts.isClassLike);
+  if (n.kind === K.SuperKeyword) for (c = n; c && !ts.isClassLike(c);) c = c.parent;
+  for (let depth = 0; c && ts.isClassLike(c) && depth < 50; depth++) {
+    c = baseClass(p.checker, c);
+    const above = c && ts.isClassLike(c) && c.name && p.checker.getSymbolAtLocation(c.name);
+    if (above) out.push(p.fns.get(above));
+  }
+  return out.filter((f) => !!f);
+};
 
 /** `Math.random()`, the real one. */
 export const isRandom = (p: Project, n: ts.Node): boolean => {
@@ -109,10 +120,7 @@ export class Generator {
       const out = new Set<Fn>();
       const visit = (n: ts.Node): void => {
         // A function that is only named here may be passed on and called from there, so it counts as a call.
-        if (ts.isIdentifier(n)) {
-          const s = resolveSymbol(this.p.checker, n);
-          for (const target of behind(this.p, s)) out.add(target);
-        }
+        for (const target of behind(this.p, n)) out.add(target);
         ts.forEachChild(n, visit);
       };
       visit(fn.node);
@@ -146,7 +154,7 @@ export class Generator {
             while (ts.isParenthesizedExpression(t) || ts.isNonNullExpression(t)) t = t.expression;
             if (ts.isPropertyAccessExpression(t) && !plain(checker.getTypeAtLocation(t))) out.add(f);
           }
-          for (const g of behind(this.p, ts.isIdentifier(n) ? resolveSymbol(checker, n) : undefined)) to.add(g);
+          for (const g of behind(this.p, n)) to.add(g);
           ts.forEachChild(n, visit);
         };
         f.body.forEach(visit);
@@ -182,7 +190,7 @@ export class Generator {
         const to = new Set<Fn>();
         const visit = (n: ts.Node): void => {
           if (isRandom(this.p, n) || this.lists(n)) out.add(f);
-          for (const g of behind(this.p, ts.isIdentifier(n) ? resolveSymbol(checker, n) : undefined)) to.add(g);
+          for (const g of behind(this.p, n)) to.add(g);
           ts.forEachChild(n, visit);
         };
         f.body.forEach(visit);
