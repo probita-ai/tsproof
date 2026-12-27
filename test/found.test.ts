@@ -80,3 +80,38 @@ export const ok_zero = (): number => { total(); ensures((r) => Object.is(r, -0))
 export const ok_map = (xs: readonly int[], f: (a: int, b: int) => int): int[] => { total(); fresh(); ensures((r) => implies(xs.length === 0, T.sameItems(r, xs))); return xs.map((x, i) => f(7, i)); };
 export const bad_ensures_pop = (xs: string[]): void => { total(); modifies(xs); requires(xs.length < 5); ensures(() => 1 > 2 && T.sameItems(xs, old(xs))); xs.sort(); xs.pop(); xs.push("a"); const s = xs.join(); };
 `, 4000), []));
+
+test("overrides that are easy to miss", async () => {
+  const A = "export class A { m(): int { total(); ensures((r) => r === 1); return 1; } call(): int { total(); ensures((r) => r === 1); return this.m(); } }\n";
+  const errors = async (more: string): Promise<string> => (await check(A + more)).errors.map((e) => e.message).join();
+  assert.match(await errors('export class B extends A { override ["m"](): int { return 2; } }'), /'m' replaces A.m, which has a contract/);
+  assert.match(await errors('const k = "m"; export class B extends A { override [k](): int { return 2; } }'), /'m' replaces A.m, which has a contract/);
+  assert.match(await errors("export const mk = (k: string) => class extends A { [k](): int { return 2; } };"), /only known at run time/);
+  assert.match(await errors("const same = (c: typeof A): typeof A => c; export class B extends same(A) { override m(): int { return 2; } }"), /name the parent class directly/);
+  assert.equal(await errors("export class B extends A { [Symbol.toStringTag] = 'b'; other(): int { return 2; } }"), "");
+});
+
+test("static getters are read through a class name", async () => assert.deepEqual(await mismatches(`
+export class A { static get x(): int { total(); ensures((r) => r === 1); return 1; } static no_read(): int { total(); ensures((r) => r === 1); return this.x; } }
+export class B extends A { static override get x(): int { return 2; } }
+export const no_cast = (): int => { total(); ensures((r) => r === 1); return (B as typeof A).x; };
+export const no_skipped = (xs: int[]): int => { total(); modifies(xs); requires(xs.length === 0); ensures((r) => r === 1 && xs.length === 0); return (xs.push(7), A).x; };
+export const ok_name = (): int => { total(); ensures((r) => r === 1); return A.x; };
+`), []));
+
+test("a function that throws later is not caught where it is written", async () => assert.deepEqual(await mismatches(`
+const boom = (x: int): undefined => { total(); throws(true); throw new Error("x"); };
+const apply = (f: (x: int) => int): int => { total(); ensures((r) => r === f(0)); try { return f(0); } catch { return 7; } };
+export const bad_throw_caught = (): int => { total(); ensures((r) => r === 0); try { return apply((x) => boom(x) ?? 0); } catch { return 0; } };
+export const bad_throw_declared = (): int => { total(); throws(true); return apply((x) => boom(x) ?? 0); };
+export const ok_inside = (): int => { total(); ensures((r) => r === 1); try { return apply((x) => (x > 0 ? 0 : 1)); } catch { return 0; } };
+`), []));
+
+test("a promise calls then() on what it is given", async () => assert.deepEqual(await mismatches(`
+export class Box { v: int = 1; then(resolve: (x: any) => void): void { resolve(42); } }
+export class Kid extends Box {}
+export class Fine { v: int = 1; }
+export const no_make = async (): Promise<Box> => { total(); fresh(); ensures((r) => r.v === 1); return new Box(); };
+export const no_kid = async (): Promise<Kid> => { total(); fresh(); ensures((r) => r.v === 1); return new Kid(); };
+export const ok_fine = async (): Promise<Fine> => { total(); fresh(); ensures((r) => r.v === 1); return new Fine(); };
+`), []));

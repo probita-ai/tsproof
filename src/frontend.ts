@@ -422,6 +422,11 @@ export const loadProject = (paths: string[], sources?: Sources): Project => {
         if (!ts.isConstructorDeclaration(node) && !setter) {
           if (!node.type) throw new Unsupported(name, "a verified function needs an explicit return type");
           fn.ret = sortOf(checker, fn.async ? promised(checker, node.type) : node.type);
+          if (fn.async) {
+            const t = checker.getTypeFromTypeNode(promised(checker, node.type));
+            // A promise that gives such an object calls its then() instead, and gives what that gives.
+            if ((t.isUnion() ? t.types : [t]).some((x) => x.getProperty("then"))) throw new Unsupported(node.type, "an async function cannot give an object with a 'then'");
+          }
           if (fn.async && !fn.fresh && fn.ret.k !== "void" && !simple(fn.ret)) throw new Unsupported(node.type, "an async function that gives an array or object needs fresh(): otherwise other code could still change it");
         }
         for (const { name: h, call } of headers) {
@@ -485,23 +490,44 @@ export const loadProject = (paths: string[], sources?: Sources): Project => {
     const s = checker.getSymbolAtLocation(m.name!)!, key = ts.isSetAccessorDeclaration(m) ? setters.get(s) : s;
     return key && fns.get(key);
   };
+  /** The name of a class member, also when it is computed as in ["m"]. Undefined if it is only known when the program runs. */
+  const nameOf = (m: ts.ClassElement): string | undefined => {
+    const n = m.name!;
+    if (!ts.isComputedPropertyName(n)) return n.text;
+    const t = checker.getTypeAtLocation(n.expression);
+    if (t.isStringLiteral() || t.isNumberLiteral()) return String(t.value);
+    // A symbol is never the same as a name, and only names have contracts.
+    return t.flags & ts.TypeFlags.ESSymbolLike ? "" : undefined;
+  };
   // A call through a parent class may reach any override, so each must keep the parent's contract.
   const classes = (n: ts.Node): void => {
     if (ts.isClassLike(n)) {
+      // The parent can also be an expression, such as a call, and then only its type is known.
+      let top: ts.ClassLikeDeclaration = n;
+      for (let depth = 0; depth < 50; depth++) { const next = baseClass(checker, top); if (!next) break; top = next; }
+      const from = top.heritageClauses?.find((h) => h.token === ts.SyntaxKind.ExtendsKeyword)?.types[0];
+      if (from && checker.getTypeAtLocation(from).getProperties().some((s) => fns.has(s) || s.declarations?.some((d) => ts.isClassElement(d) && d.name && contracted(d)))) {
+        problems.push({ node: from, message: "name the parent class directly here, because it has methods with contracts that must be kept" });
+      }
       for (const m of n.members) {
         const name = m.name;
         // Static members are always called through one named class, so nothing can take their place.
-        if (!name || !(ts.isIdentifier(name) || ts.isStringLiteral(name)) || isStaticMember(m)) continue;
+        if (!name || ts.isPrivateIdentifier(name) || isStaticMember(m)) continue;
+        const text = nameOf(m), is = (x: ts.ClassElement): boolean => !!x.name && !ts.isPrivateIdentifier(x.name) && !isStaticMember(x) && nameOf(x) === text;
         for (let p = baseClass(checker, n), depth = 0; p && depth < 50; p = baseClass(checker, p), depth++) {
-          const above = p.members.filter((x) => x.name && !isStaticMember(x) && (ts.isIdentifier(x.name) || ts.isStringLiteral(x.name)) && x.name.text === name.text);
+          if (text === undefined) {
+            if (p.members.some((x) => x.name && !isStaticMember(x) && contracted(x))) problems.push({ node: name, message: "this name is only known at run time, so it could replace a method that has a contract" });
+            continue;
+          }
+          const above = p.members.filter(is);
           const twin = ts.isAccessor(m) && above.find((x) => ts.isAccessor(x) && x.kind !== m.kind), same = above.find((x) => x.kind === m.kind) ?? above.find((x) => !ts.isAccessor(x));
           // A getter on its own hides the setter of the parent, and the other way round.
-          if (twin && contracted(twin) && !n.members.some((x) => x.kind === twin.kind && x.name && !isStaticMember(x) && (ts.isIdentifier(x.name) || ts.isStringLiteral(x.name)) && x.name.text === name.text)) problems.push({ node: name, message: `'${name.text}' hides ${contracted(twin)!.name}, which has a contract, so it needs both a getter and a setter` });
+          if (twin && contracted(twin) && !n.members.some((x) => x.kind === twin.kind && is(x))) problems.push({ node: name, message: `'${text}' hides ${contracted(twin)!.name}, which has a contract, so it needs both a getter and a setter` });
           const base = same && contracted(same);
           if (!base) continue;
           const own = contracted(m);
           if (own) own.overrides.push(base);
-          else problems.push({ node: name, message: `'${name.text}' replaces ${base.name}, which has a contract, so it needs one too` });
+          else problems.push({ node: name, message: `'${text}' replaces ${base.name}, which has a contract, so it needs one too` });
         }
       }
     }

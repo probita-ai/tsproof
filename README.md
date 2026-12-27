@@ -74,7 +74,7 @@ Contracts are ordinary function calls at the top of a function or class method, 
 | `forall(lo, hi, (i) => p)`, `exists(…)`, `implies(p, q)` | For use inside contracts. |
 | `forall(map, (key) => p)`, `exists(map, …)` | The same over the keys of a `Map` or dictionary, or the items of a `Set`. |
 | `equal(a, b)` | `a` and `b` have the same contents, however deep. `NaN` equals `NaN`. |
-| `sameItems(a, b)` | Two arrays hold the same items, each as often, in any order. Works for simple items, and objects without optional fields. |
+| `sameItems(a, b)` | Two arrays hold the same items, each as often, in any order. For `number`, 0 and -0 are different items. Works for simple items, and objects without optional fields. |
 | `assume(p)`, `trusted()` | Accept a fact, or a whole function, without proof. Always listed in the report. |
 
 Without `total()`, a postcondition means "if this returns, then…".

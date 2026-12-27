@@ -9,7 +9,7 @@ import { check, fn } from "./helpers.ts";
 after(() => setTimeout(() => process.exit(), 50));
 
 const root = path.join(import.meta.dirname, "..");
-const HEAD = `import { assume, decreases, ensures, forall, type int, requires, spec, total, trusted } from "tsproof";\n`;
+const HEAD = `import { assume, decreases, ensures, equal, forall, implies, type int, requires, spec, total, trusted } from "tsproof";\n`;
 
 /** A throwaway project that depends on this package the way a user's would. */
 const project = async <T>(run: (p: { dir: string; write(source: string): string; git(...a: string[]): void }) => Promise<T>): Promise<T> => {
@@ -111,6 +111,21 @@ export function one(): int { total(); return inner(1); }`);
   assert.throws(() => m.first("12"), TypeError);
   assert.throws(() => m.px({ x: 1 }), TypeError);
   assert.throws(() => m.px(null), TypeError);
+}));
+
+test("guards compare lengths, and stop at the first part of implies", () => project(async ({ dir, write }) => {
+  const f = write(`export interface P { v: int }
+export const g = (a: (int | undefined)[], b: (int | undefined)[]): int => { total(); requires(equal(a, b)); ensures((r) => r === 0); return a.length - b.length; };
+export const v = (x: P | null): int => { total(); requires(implies(x !== null, implies(x!.v !== 3, x!.v > 0))); ensures((r) => r >= 0); return x === null ? 0 : x.v; };
+export const d = (o: Record<string, int>): int => { total(); return Object.keys(o).length; };`);
+  const r = await verify([f]);
+  assert.equal(r.ok, true, JSON.stringify(r));
+  emit(path.join(dir, "out"), r, true);
+  const m = await import(path.join(dir, "out/a.js"));
+  assert.deepEqual([m.g([], []), m.v(null), m.v({ v: 3 }), m.d({ a: 1 })], [0, 0, 3, 1]);
+  assert.throws(() => m.g([], [undefined]), RangeError);
+  assert.throws(() => m.v({ v: -1 }), RangeError);
+  for (const x of [[], new Map(), new Set()]) assert.throws(() => m.d(x), TypeError);
 }));
 
 test("guards cover the newer types and shared arguments", () => project(async ({ dir, write }) => {

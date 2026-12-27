@@ -86,6 +86,8 @@ export class Exec {
   private throwing = "false";
   /** Open try blocks, each with the states in which something in it threw. */
   private tries: State[][] = [];
+  /** Inside a function that something else will call. */
+  private later = false;
   specSelf?: { fn: Fn; name: string; types?: Map<ts.Symbol, Sort> };
   outcomes: Outcome[] = [];
   private checker: ts.TypeChecker;
@@ -857,7 +859,12 @@ export class Exec {
     f.params.forEach((p, i) => s.env.set(p, vals[i]!));
     const known = new Set(this.out.decls.keys()), mark = this.g.nextId;
     // An object given back must be new, or one that cannot change: the receiver may keep it.
-    const parts = this.stored(this.evalAs(f.body, sort.ret, s, m), sort.ret, mark, f.body, s, m);
+    // It runs later, inside the receiver, which relies on it not to throw. So no try around it here counts.
+    const { tries, later } = this;
+    this.tries = [];
+    this.later = true;
+    let parts: string[];
+    try { parts = this.stored(this.evalAs(f.body, sort.ret, s, m), sort.ret, mark, f.body, s, m); } finally { this.tries = tries; this.later = later; }
     if ([...this.out.decls.keys()].some((d) => !known.has(d) && !this.positions.has(d))) throw new Unsupported(f.body, "this is too complex for a function written here; give it a name and a contract");
     const key = names.reduce((t, n, i) => t.replaceAll(n, `#${i}`), parts.join(" "));
     const ts = this.functionName(`${shapeOf(sort)} ${key}`, sort);
@@ -1195,7 +1202,8 @@ export class Exec {
       if (getter.error) throw new Unsupported(e, `'${getter.name}' is not usable: ${getter.error.message}`);
       if (getter.modifies.length) throw new Unsupported(e, `'${getter.name}' changes its object, which is not supported for a getter`);
       if (e.expression.kind === K.SuperKeyword) throw new Unsupported(e, "super is not supported");
-      const own = getter.params[0]?.symbol === THIS;
+      const own = getter.params[0]?.symbol === THIS, owner = ts.isIdentifier(e.expression) ? resolveSymbol(this.checker, e.expression) : undefined;
+      if (!own && !(owner && owner.flags & ts.SymbolFlags.Class)) throw new Unsupported(e, `read this through its class by name, as in Name.${name}`);
       return this.invoke(getter, own ? [e.expression] : [], own, e, st, m, false);
     }
     return this.field(this.eval(e.expression, st, m), name, e, e.expression, st, m);
@@ -1878,7 +1886,7 @@ export class Exec {
   private raise(st: State, at: ts.Node, message: string): void {
     const open = this.tries.at(-1);
     if (open) open.push(st);
-    else if (this.fn.throws.length) this.prove("throws", `throws only when it should: ${this.fn.throws.map((t) => t.getText()).join(" || ")}`, at, this.throwing, st);
+    else if (this.fn.throws.length && !this.later) this.prove("throws", `throws only when it should: ${this.fn.throws.map((t) => t.getText()).join(" || ")}`, at, this.throwing, st);
     else this.prove("throw", message, at, "false", st);
   }
 
