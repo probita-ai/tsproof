@@ -166,13 +166,24 @@ In a contract, `===` on a `T` means "the same value", with the same contents. Co
 `tsproof/std` has 140 small functions for integers, numbers, arrays, strings, objects used as dictionaries and values of unknown type. Those that only move items around, or that take a function to compare them, work on arrays of any type. Most others work on `int[]`. Each one is proved to do what its contract says, for every allowed input.
 
 ```ts
-import { clamp, indexOf, sortedIndex, sum } from "tsproof/std";
+// Load everything.
+import * as std from "tsproof/std";
+std.sum([3, 4, 5]); // 12
 
-sum([3, 4, 5]); // 12
-sortedIndex([10, 20, 30], 25); // 2
+// Load only the functions you name.
+import { clamp, groupBy } from "tsproof/std";
+clamp(15, 0, 10); // 10
+
+// Load one group.
+import * as array from "tsproof/std/array";
+import { mapValues } from "tsproof/std/object";
+import { meanBy } from "tsproof/std/number";
+
+// In a CommonJS file.
+const { chunk } = require("tsproof/std");
 ```
 
-They run as plain JavaScript and load nothing else, and you can use them with or without contracts of your own. In a verified function, you can rely on everything they promise. Import from `tsproof/std/int`, `/number`, `/array`, `/object`, `/unknown`, `/sorted`, `/string`, `/callback` or `/nested` if you prefer a single group.
+They run as plain JavaScript and load nothing else, and you can use them with or without contracts of your own. In a verified function, you can rely on everything they promise. The groups are `int`, `number`, `array`, `object`, `unknown`, `sorted`, `string`, `callback` and `nested`.
 
 [See every function and its contract](https://probita-ai.github.io/tsproof/), or read the [same list as Markdown](std/README.md). What a function `requires` is proved for verified callers but not checked at run time.
 
@@ -240,7 +251,7 @@ Not supported, and reported as an error if used in a verified function: changing
 
 - tsproof's model of JavaScript. The tests compare its operators with the real engine, and random programs with what it proves about them, but the translation itself is not proved.
 - Z3, the TypeScript compiler and your JavaScript engine.
-- Your contracts. A proof shows that code meets its contract, not that the contract says what you meant. Inside a contract, an item outside the array, `x!` where `x` is `undefined` or `null`, and a division by zero stand for some value that nothing is known about, not for `undefined` or `NaN`. Check first, as in `xs.length > 0 && xs[0] === 5` or `r !== undefined && r > 0`.
+- Your contracts. A proof shows that code meets its contract, not that the contract says what you meant. Inside a contract, an item outside the array, `x!` where `x` is `undefined` or `null`, and a division by zero stand for some value of that type, and nothing says which, not for `undefined` or `NaN`. Check first, as in `xs.length > 0 && xs[0] === 5` or `r !== undefined && r > 0`.
 - Everything listed as `assume` or `trusted`. A trusted function must list everything it changes in `modifies`.
 - Functions passed to verified code. tsproof checks the ones that verified code passes. Any other caller must pass a function that has no side effects, does not throw, and gives the same result for the same input.
 - Ordinary conditions at run time: enough stack and memory, no replaced built-ins such as `Math.max`, no getters or proxies posing as plain data, and arguments of the declared types (or `--guard`), with no fields beyond the declared ones where an object is spread over another.

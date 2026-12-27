@@ -106,6 +106,8 @@ const describe = (s: Sort, classes: boolean): string => {
   };
   return go(s);
 };
+/** The whole type as text, for when two uses must have exactly the same one. */
+export const exactly = (s: Sort): string => describe(s, true);
 /** Structure only: names and class numbers differ between programs. */
 export const shapeOf = (s: Sort): string => describe(s, false);
 /** The same type, down to which class it is. */
@@ -252,7 +254,7 @@ const LETTER = (from: string, to: string, by: string): string =>
   `(ite (and (str.<= "${from}" c) (str.<= c "${to}") (= (str.len c) 1)) (str.from_code (${by} (str.to_code c) 32)) c)`;
 const range = (a: string, b = a): string => `(re.range "\\u{${a}}" "\\u{${b}}")`;
 
-/** Names that every goal and every spec function may use, each with its solver type. */
+/** Names used inside spec functions, each with its solver type. Any goal may reach them. */
 export const SHARED = new Map<string, string>();
 
 /** Values of a type parameter. Nothing is known about them except whether two are the same. */

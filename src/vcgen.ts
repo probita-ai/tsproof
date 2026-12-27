@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import ts from "typescript";
 import { type Fn, type Project, baseClass, contractName, resolveSymbol } from "./frontend.ts";
 import { COMPOUND, Exec, type State, emptyState, substitutes } from "./exec.ts";
-import { type Val, Unsupported, isScalar, leaves, shapeOf, type Sort, assemble, smtScalar, SHARED } from "./values.ts";
+import { type Val, Unsupported, isScalar, leaves, shapeOf, type Sort, assemble, smtScalar } from "./values.ts";
 
 export interface Obligation {
   kind: string;
@@ -208,9 +208,10 @@ export class Generator {
     return this.varying.has(fn);
   }
 
-  bagName(sort: string): string {
-    if (!bags.has(sort)) { bags.set(sort, this.fresh("bag")); SHARED.set(bags.get(sort)!, sort); }
-    return bags.get(sort)!;
+  /** One name for each use, the same in every goal. */
+  bagName(sort: string, use = sort): string {
+    if (!bags.has(use)) bags.set(use, this.fresh("bag"));
+    return bags.get(use)!;
   }
 
   sameGroup(a: Fn, b: Fn): boolean { return this.recursive.get(a)!.has(b); }

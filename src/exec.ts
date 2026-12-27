@@ -1,7 +1,7 @@
 import ts from "typescript";
 import { type Fn, THIS, classSort, baseClass, collectionSort, contractName, isSuperCall, resolveSymbol, sortOf } from "./frontend.ts";
 import {
-  OTHER, ASCII, and, type ArrayVal, type FnSort, type Lit, MAX_SAFE, type MapSort, type MapVal, SPACE, type RecordVal, type Scalar, type Sort, Unsupported, type Val, assemble, blank, couldBe, fill, holdsAggregate, inRange, isGeneric, isScalar,
+  OTHER, ASCII, SHARED, and, type ArrayVal, type FnSort, type Lit, MAX_SAFE, type MapSort, type MapVal, SPACE, type RecordVal, type Scalar, type Sort, Unsupported, type Val, assemble, blank, couldBe, exactly, fill, holdsAggregate, inRange, isGeneric, isScalar,
   itemAt, leaves, sameSort, seal, shapeOf, showSort, smtDouble, smtInt, smtScalar, smtString, unionOf, valueAt,
 } from "./values.ts";
 import { type FnGoals, type Generator, type Obligation, isRandom } from "./vcgen.ts";
@@ -149,10 +149,10 @@ export class Exec {
 
   /**
    * What lies beyond the end of an array made here. Nothing is known about it, so a contract that looks there learns nothing.
-   * It is the same for every array, so two with the same items are still equal.
+   * It is the same for every array of one type, so two with the same items are still equal.
    */
-  private beyond(type: string): string {
-    const sort = `(Array Int ${type})`, name = this.g.bagName(sort);
+  private beyond(elem: Sort, part: number): string {
+    const sort = `(Array Int ${leaves(elem)[part]})`, name = this.g.bagName(sort, `beyond ${part} ${exactly(elem)}`);
     this.out.decls.set(name, sort);
     this.positions.add(name);
     return name;
@@ -705,18 +705,28 @@ export class Exec {
     const message = lost.every(isNullish) ? `is not ${[...new Set(lost.map((a) => showSort(a)))].join(" or ")}` : `is ${kept.map((i) => showSort(this.sortOfVal(v.alts[i]!, st.heap))).join(" or ")}`;
     this.prove("type", `${message}: ${at.getText()}`, at, anyOf(kept.map((i) => `(= ${v.tag} ${i})`)), st);
   }
-  /** Some value of the type that nothing is known about. It is always the same one, so that a contract means the same each time. */
-  private anything(s: Sort): Val { return assemble(s, leaves(s).map((l) => this.g.bagName(l))); }
+  /**
+   * Some value of the type that nothing else is known about, and a new one each time. One that is shared could
+   * be asked to be two things at once, and everything follows from a contradiction.
+   */
+  private anything(s: Sort, st: State, m: Mode): Val {
+    const before = new Set(this.out.decls.keys()), v = this.freshVal(s, "missing", st);
+    for (const [name, sort] of this.out.decls) if (!before.has(name)) {
+      this.positions.add(name);
+      if (m.specBody) SHARED.set(name, sort);
+    }
+    return v;
+  }
   /** A contract may use a union as something it is not, as in `r!` for undefined, and learns nothing from it. */
   private onlyIf(v: Extract<Val, { k: "union" }>, kept: number[], then: Val, at: ts.Node, st: State, m: Mode): Val {
     if (!m.contract || kept.length === v.alts.length || kept.some((i) => v.tag === String(i))) return then;
-    const value = this.snapshot(then, st.heap, at), r = this.ite(anyOf(kept.map((i) => `(= ${v.tag} ${i})`)), value, this.anything(this.sortOfVal(value, st.heap)), at, st, m);
+    const value = this.snapshot(then, st.heap, at), r = this.ite(anyOf(kept.map((i) => `(= ${v.tag} ${i})`)), value, this.anything(this.sortOfVal(value, st.heap), st, m), at, st, m);
     return r.k === "record" && value.k === "record" ? { ...r, literal: value.literal } : r;
   }
   /** Use a union as one of the given alternatives. */
   private pick(v: Extract<Val, { k: "union" }>, kept: number[], at: ts.Node, st: State, m: Mode): Val {
     this.require(v, kept, at, st, m);
-    const parts = kept.map((i) => { const a = v.alts[i]!; return a.k !== "absent" ? a : m.contract ? this.anything(a.sort) : this.freshVal(a.sort, "missing", st); });
+    const parts = kept.map((i) => { const a = v.alts[i]!; return a.k !== "absent" ? a : this.anything(a.sort, st, m); });
     return this.onlyIf(v, kept, parts.slice(0, -1).reduceRight((rest, p, i) => this.ite(`(= ${v.tag} ${kept[i]})`, p, rest, at, st, m), parts.at(-1)!), at, st, m);
   }
   /** Narrow a union to the kinds an operation works on. */
@@ -1486,7 +1496,7 @@ export class Exec {
     const size = items.length;
     if (!m.contract && base && size) this.prove("length", `array length stays valid: ${e.getText()}`, e, `(<= (+ ${base.len} ${size}) ${MAX_LENGTH})`, st);
     const types = leaves(kind);
-    let cols = base?.cols ?? types.map((t) => this.beyond(t));
+    let cols = base?.cols ?? types.map((_, n) => this.beyond(kind, n));
     const start = base?.len ?? "0";
     vals.forEach((v, i) => {
       const parts = this.stored(v, kind, mark, items[i]!, st, m), place = (n: number): string => (base ? (n ? `(+ ${start} ${n})` : start) : String(n)), before: ArrayVal = { k: "array", elem: kind, cols, len: place(i) };
@@ -2213,9 +2223,8 @@ export class Exec {
       const mark = this.g.nextId;
       const v = declared ? this.evalAs(args[0]!, declared, st, m) : this.as(this.eval(args[0]!, st, m), (x) => isScalar(x), args[0]!, st, m);
       const elem = (declared ?? { k: v.k }) as Sort;
-      const types = leaves(elem);
       const parts = this.stored(v, elem, mark, args[0]!, st, m), out = { ...(this.freshVal({ k: "array", elem }, "filled", st) as ArrayVal), len: n }, i = this.g.fresh("i");
-      st.facts.push(...out.cols.map((c, j) => `(forall ((${i} Int)) (! (= (select ${c} ${i}) (ite (and (<= 0 ${i}) (< ${i} ${n})) ${parts[j]} (select ${this.beyond(types[j]!)} ${i}))) :pattern ((select ${c} ${i}))))`));
+      st.facts.push(...out.cols.map((c, j) => `(forall ((${i} Int)) (! (= (select ${c} ${i}) (ite (and (<= 0 ${i}) (< ${i} ${n})) ${parts[j]} (select ${this.beyond(elem, j)} ${i}))) :pattern ((select ${c} ${i}))))`));
       return this.made(out, st, m);
     }
     if (name === "toString" && args.length === 0) return this.asText(this.eval(f.expression, st, m), e, st, m);
@@ -2279,7 +2288,7 @@ export class Exec {
       if (name === "pop" && args.length === 0) {
         const some = `(> ${o.len} 0)`;
         // The slot is emptied too, or a contract could still see what was there.
-        const types = leaves(o.elem), next: ArrayVal = { ...o, cols: o.cols.map((c, i) => `(store ${c} (- ${o.len} 1) (select ${this.beyond(types[i]!)} (- ${o.len} 1)))`), len: `(ite ${some} (- ${o.len} 1) 0)` };
+        const next: ArrayVal = { ...o, cols: o.cols.map((c, i) => `(store ${c} (- ${o.len} 1) (select ${this.beyond(o.elem, i)} (- ${o.len} 1)))`), len: `(ite ${some} (- ${o.len} 1) 0)` };
         st.heap.set(target.id, next);
         if (this.counts) st.facts.push(`(=> ${some} (= ${this.bag(next)} ${this.more(this.bag(o), o.cols.map((c) => `(select ${c} (- ${o.len} 1))`), -1)}))`);
         return this.maybe(some, itemAt(o, `(- ${o.len} 1)`), e, st, m);

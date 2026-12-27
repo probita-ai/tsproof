@@ -179,3 +179,13 @@ export const ok_checked = (x: int | undefined): int => { total(); requires(x !==
 export const ok_entry = (): Map<int, O> => { total(); fresh(); ensures((r) => r.has(1) && r.get(1)!.m === 5); return new Map<int, O>([[1, { m: 5 }]]); };
 export const ok_spec = (): Map<int, int> => { total(); fresh(); ensures((r) => five(r)); return new Map<int, int>([[1, 5]]); };
 `), []));
+
+test("values that are not there never contradict each other", async () => assert.deepEqual(await mismatches(`
+export const bad_throw_literals = (a: 1 | 2 | undefined, b: 3 | 4 | undefined): int => { total(); assert(a !== undefined || b !== undefined || ([{ v: a! }][0]!.v === [{ v: a! }][0]!.v && [{ v: b! }][0]!.v > 0)); if (a === undefined && b === undefined) throw new Error("boom"); return 0; };
+export const bad_ensures_same = (a: 1 | 2 | undefined, b: 3 | 4 | undefined): boolean => { total(); requires(a === undefined && b === undefined); ensures((r) => ([{ v: a! }][0]!.v > 0 && [{ v: b! }][0]!.v > 0 && r)); return false; };
+export const bad_ensures_text = (a: "x" | undefined, b: "y" | undefined): int => { total(); requires(a === undefined && b === undefined); ensures((r) => [{ v: a! }][0]!.v === "x" && [{ v: b! }][0]!.v === "y" && r === 5); return 0; };
+export const bad_ensures_past = (): int => { total(); ensures((r) => r === 1); const xs: (1 | 2)[] = [1], ys: (3 | 4)[] = [3]; assert([{ v: xs[5]! }][0]!.v < 3 && [{ v: ys[5]! }][0]!.v > 2); return 0; };
+export const bad_ensures_nothing = (a: int | undefined, c: int | null): int => { total(); requires(a === undefined && c === null); ensures((r) => a! - c! === r); return 0; };
+export const bad_ensures_equal = (a: int | undefined, c: int | null): int => { total(); requires(a === undefined && c === null); ensures(() => a! === c!); return 0; };
+export const ok_there = (a: 1 | 2 | undefined): int => { total(); requires(a !== undefined); ensures((r) => r === a! && a! < 3); return a!; };
+`), []));
