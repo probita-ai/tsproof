@@ -3043,6 +3043,8 @@ export const substitutes = (a: Exec, prior: Fn, b: Exec, next: Fn): void => {
   const before = new Map(st.heap);
   next.params.forEach((p, i) => { if (changes(next, i)) st.heap.set((args[i] as { id: number }).id, b.freshVal(p.sort, p.name, st) as Held); });
   const result = b.freshVal(next.ret, "result", st);
+  // What a constructor makes is called `this` in its contract.
+  if (ts.isConstructorDeclaration(next.node)) for (const env of [envA, envB]) env.set(THIS, result);
   b.assumeEnsures(next, envB, result, st, before);
   for (const e of prior.ensures) {
     const s: State = { ...st, env: new Map(envA), facts: [...st.facts], old: before, clause: true };
