@@ -1,6 +1,6 @@
 {
   "name": "tsproof",
-  "version": "0.3.0",
+  "version": "0.3.1",
   "description": "Prove your TypeScript functions correct. Write contracts in plain TypeScript, and tsproof proves them for every input or shows one that breaks them.",
   "type": "module",
   "bin": {

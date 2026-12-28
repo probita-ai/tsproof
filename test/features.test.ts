@@ -89,6 +89,16 @@ test("diff reports exactly the contract changes that lose something", () => proj
   assert.equal((await diff([dir], "HEAD", 5000)).functions.find((x) => x.name === "f")!.status, "ok");
   write(two.replace("a: A", "a: B"));
   assert.equal((await diff([dir], "HEAD", 5000)).functions.find((x) => x.name === "f")!.status, "review");
+  // The contract of a constructor is about `this`.
+  const made = "export class P { b: int; constructor(public a: int) { total(); requires(a > 0); ensures(() => this.a === a && this.b === 1); this.b = 1; } }";
+  const maker = async (): Promise<string> => (await diff([dir], "HEAD", 5000)).functions.find((x) => x.name === "P.constructor")!.status;
+  write(made);
+  git("commit", "-qam", "constructor");
+  assert.equal(await maker(), "ok");
+  write(made.replace("this.b === 1", "this.b > 0"));
+  assert.equal(await maker(), "weaker");
+  write(made.replace("a > 0", "a > 1"));
+  assert.equal(await maker(), "weaker");
   write(BASE);
   git("commit", "-qam", "back");
   // Same text in the contract, but the definition underneath it moved.
