@@ -269,6 +269,8 @@ npm install
 npm test
 ```
 
+A version for Python is being worked on in [python/](python/README.md).
+
 `src/frontend.ts` reads contracts, `src/exec.ts` runs functions symbolically, `src/vcgen.ts` collects the goals, and `src/solver.ts` asks Z3. `npm run docs` and `npm run site` write the documentation from the source. `npm run test:vscode` tries the extension in your own VS Code. `test/soundness.test.ts` holds wrong programs that must never pass; add one whenever you extend the subset. `npm run fuzz` writes random functions, runs them, and reports any proof or counterexample that the real run contradicts. It prints a seed, and `node scripts/fuzz.ts --seed N` repeats a run. When you add syntax, teach it to `scripts/fuzz.ts` too.
 
 To release, run `npm version minor` (or `patch`) on a branch without tagging (`--no-git-tag-version`), merge it, then push a tag such as `v0.3.0` from `main`. A workflow runs the tests and publishes that version to npm.

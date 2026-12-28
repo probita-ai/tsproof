@@ -24,3 +24,14 @@ jobs:
         with:
           paths: examples/verified std
           command: node dist/cli.js
+  python:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: python
+    steps:
+      - uses: actions/checkout@v7
+      - run: python3 -m venv .venv && .venv/bin/pip install -q -e . "pytest>=8"
+      - run: .venv/bin/pytest -q
+      - run: .venv/bin/python tests/fuzz.py --count 100

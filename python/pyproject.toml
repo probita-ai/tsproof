@@ -1,0 +1,24 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "pyproof"
+version = "0.1.0.dev0"
+description = "Contracts for Python functions, proved for every input with Z3."
+readme = "README.md"
+license = "Apache-2.0"
+requires-python = ">=3.11"
+dependencies = ["z3-solver==5.5.0.0"]
+keywords = ["verification", "contracts", "z3", "smt", "proof", "design-by-contract"]
+classifiers = ["Development Status :: 2 - Pre-Alpha", "Topic :: Software Development :: Quality Assurance", "Typing :: Typed"]
+
+[project.scripts]
+pyproof = "pyproof.cli:main"
+
+[project.urls]
+Repository = "https://github.com/probita-ai/tsproof/tree/main/python"
+Issues = "https://github.com/probita-ai/tsproof/issues"
+
+[dependency-groups]
+dev = ["pytest>=8"]
