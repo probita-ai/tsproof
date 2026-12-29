@@ -14,6 +14,8 @@ export interface Fn {
   requires: ts.Expression[];
   ensures: ts.ArrowFunction[];
   decreases?: ts.Expression;
+  /** What the class says of every object, its parents' facts first. For a constructor and for methods that use `this`. */
+  facts: ts.Expression[];
   /** It throws when one of these holds on entry, and only then. */
   throws: ts.Expression[];
   total: boolean;
@@ -302,7 +304,7 @@ export const sortOf = (checker: ts.TypeChecker, t: ts.TypeNode, depth = 0): Sort
 };
 
 /** Values that nothing can change, whoever else has them. */
-const simple = (s: Sort): boolean => isScalar(s) || s.k === "null" || s.k === "undefined" || (s.k === "union" && s.alts.every(simple));
+export const simple = (s: Sort): boolean => isScalar(s) || s.k === "null" || s.k === "undefined" || (s.k === "union" && s.alts.every(simple));
 
 /** The `T` in `Promise<T>`. */
 const promised = (checker: ts.TypeChecker, t: ts.TypeNode): ts.TypeNode => {
@@ -372,6 +374,7 @@ export const loadProject = (paths: string[], sources?: Sources): Project => {
   const stray: ts.CallExpression[] = [];
   const unchecked: string[] = [];
   const problems: Project["problems"] = [];
+  const facts = new Map<ts.ClassLikeDeclaration, ts.Expression[]>();
   let id = 0;
 
   for (const file of readable) {
@@ -383,7 +386,8 @@ export const loadProject = (paths: string[], sources?: Sources): Project => {
       const first = ts.isConstructorDeclaration(node) && isSuperCall(statements[0]) ? 1 : 0;
       for (const st of statements.slice(first)) {
         const c = ts.isExpressionStatement(st) ? contractName(checker, st.expression) : undefined;
-        if (!c || !HEADER.has(c)) break;
+        // In a constructor, an invariant is a fact about every object of the class.
+        if (!c || (!HEADER.has(c) && !(c === "invariant" && ts.isConstructorDeclaration(node)))) break;
         headers.push({ name: c, call: (st as ts.ExpressionStatement).expression as ts.CallExpression });
       }
       if (headers.length === 0) { if (!isLibrary(file) && !owner) unchecked.push(name.text); return; }
@@ -393,7 +397,7 @@ export const loadProject = (paths: string[], sources?: Sources): Project => {
       if (setter) { const key = { name: symbol.name } as ts.Symbol; setters.set(symbol, key); symbol = key; }
       const has = (n: string): boolean => headers.some((h) => h.name === n);
       const fn: Fn = {
-        id: id++, name: owner ? `${owner.name!.text}.${ts.isConstructorDeclaration(node) ? "constructor" : name.text}${setter ? " (set)" : ""}` : name.text, node, file, symbol, params: [], ret: { k: "void" }, requires: [], ensures: [], throws: [],
+        id: id++, name: owner ? `${owner.name!.text}.${ts.isConstructorDeclaration(node) ? "constructor" : name.text}${setter ? " (set)" : ""}` : name.text, node, file, symbol, params: [], ret: { k: "void" }, requires: [], ensures: [], facts: [], throws: [],
         total: has("total"), spec: has("spec"), trusted: has("trusted"), modifies: [], fresh: has("fresh"), overrides: [], library: isLibrary(file), body: [...statements.slice(0, first), ...statements.slice(first + headers.length)],
       };
       fns.set(symbol, fn);
@@ -401,7 +405,6 @@ export const loadProject = (paths: string[], sources?: Sources): Project => {
         if (node.asteriskToken) throw new Unsupported(name, "generators are not supported");
         if (node.modifiers?.some((m) => m.kind === ts.SyntaxKind.AsyncKeyword)) {
           if (has("spec")) throw new Unsupported(name, "a spec function cannot be async");
-          if (owner && !isStatic) throw new Unsupported(name, "async methods are not supported: other code could change the object during an await");
           fn.async = true;
         }
         if (ts.isConstructorDeclaration(node)) {
@@ -419,7 +422,6 @@ export const loadProject = (paths: string[], sources?: Sources): Project => {
           // `constructor(public n: int)` makes both a parameter and a field. The body means the parameter.
           const symbol = ts.isParameterPropertyDeclaration(p, p.parent) ? checker.getSymbolsOfParameterPropertyDeclaration(p, p.name.text)[0]! : checker.getSymbolAtLocation(p.name)!;
           fn.params.push({ name: p.name.text, symbol, sort: paramSort(checker, p.type) });
-          if (fn.async && !simple(fn.params.at(-1)!.sort)) throw new Unsupported(p, "an async function can only take simple values here: other code could change an array or object during an await");
         }
         if (setter && isStatic) throw new Unsupported(name, "static setters are not supported");
         if (setter && has("fresh")) throw new Unsupported(name, "fresh() is not for setters");
@@ -444,6 +446,17 @@ export const loadProject = (paths: string[], sources?: Sources): Project => {
             }
           }
           if (h === "requires") fn.requires.push(arg!);
+          if (h === "invariant") {
+            const check = (n: ts.Node): void => {
+              const d = ts.isIdentifier(n) ? resolveSymbol(checker, n)?.declarations?.[0] : undefined;
+              // `this.n` and the parameter `n` differ, and methods only know the first.
+              if (d && ts.isParameter(d) && d.parent === node && !(ts.isPropertyAccessExpression(n.parent) && n.parent.name === n)) throw new Unsupported(n, `a fact about every object can only speak of 'this', so write this.${n.getText()} or use ensures`);
+              if (contractName(checker, n) === "old") throw new Unsupported(n, "a fact about every object cannot use old(...)");
+              ts.forEachChild(n, check);
+            };
+            check(arg!);
+            facts.set(owner!, [...(facts.get(owner!) ?? []), arg!]);
+          }
           if (h === "throws") fn.throws.push(arg!);
           if (h === "decreases") {
             if (fn.decreases) throw new Unsupported(call, "only one decreases clause is allowed");
@@ -489,6 +502,10 @@ export const loadProject = (paths: string[], sources?: Sources): Project => {
       else ts.forEachChild(n, scan);
     };
     scan(file);
+  }
+  if (facts.size) for (const fn of fns.values()) {
+    if (fn.spec || !(ts.isConstructorDeclaration(fn.node) || fn.params[0]?.symbol === THIS)) continue;
+    for (let c: ts.ClassLikeDeclaration | undefined = fn.node.parent as ts.ClassDeclaration, depth = 0; c && depth < 50; c = baseClass(checker, c), depth++) fn.facts.unshift(...(facts.get(c) ?? []));
   }
   const contracted = (m: ts.ClassElement): Fn | undefined => {
     const s = checker.getSymbolAtLocation(m.name!)!, key = ts.isSetAccessorDeclaration(m) ? setters.get(s) : s;

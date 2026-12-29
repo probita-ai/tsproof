@@ -24,3 +24,20 @@ jobs:
         with:
           paths: examples/verified std
           command: node dist/cli.js
+  vscode:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - run: npm run build
+      - name: Get VS Code
+        run: |
+          mkdir "$RUNNER_TEMP/vscode"
+          curl -fsSL --retry 3 https://update.code.visualstudio.com/latest/linux-x64/stable | tar -xz -C "$RUNNER_TEMP/vscode" --strip-components=1
+      - name: Try the extension in it
+        run: VSCODE="$RUNNER_TEMP/vscode/bin/code" xvfb-run -a npm run test:vscode

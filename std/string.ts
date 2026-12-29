@@ -203,3 +203,177 @@ export const lowerFirst = (text: string): string => {
   ensures((r) => r === text.charAt(0).toLowerCase() + text.slice(1));
   return text.charAt(0).toLowerCase() + text.slice(1);
 };
+
+/**
+ * Whether `text` is one or more of the digits 0 to 9, and nothing else.
+ * @example isDigits("042")
+ */
+export const isDigits = (text: string): boolean => {
+  total();
+  ensures((r) => r === (text !== "" && forall(0, text.length, (i) => text.charAt(i) >= "0" && text.charAt(i) <= "9")));
+  for (let i = 0; i < text.length; i++) {
+    invariant(0 <= i && i <= text.length);
+    invariant(forall(0, i, (k) => text.charAt(k) >= "0" && text.charAt(k) <= "9"));
+    decreases(text.length - i);
+    const c = text.charAt(i);
+    if (c < "0" || c > "9") return false;
+  }
+  return text !== "";
+};
+
+/**
+ * The whole number written in `text`, or `other` if it is anything else than 1 to 15 digits.
+ * Unlike `parseInt`, it does not accept text that only begins with a number, such as "12px".
+ * @example parseIntOr("12px", 0)
+ */
+export const parseIntOr = (text: string, other: int): int => {
+  total();
+  ensures((r) => r === (text !== "" && text.length <= 15 && forall(0, text.length, (i) => text.charAt(i) >= "0" && text.charAt(i) <= "9") ? parseInt(text, 10) : other));
+  return text.length <= 15 && isDigits(text) ? parseInt(text, 10) : other;
+};
+
+/**
+ * `text` with `&`, `<`, `>` and both kinds of quotes written as HTML entities, so that it is shown as it is.
+ * @example escape("<b>")
+ */
+export const escape = (text: string): string => {
+  total();
+  ensures((r) => !r.includes("<") && !r.includes(">") && !r.includes('"') && !r.includes("'"));
+  ensures((r) => implies(forall(0, text.length, (i) => text.charAt(i) !== "&" && text.charAt(i) !== "<" && text.charAt(i) !== ">" && text.charAt(i) !== '"' && text.charAt(i) !== "'"), r === text));
+  let out = "";
+  for (let i = 0; i < text.length; i++) {
+    invariant(0 <= i && i <= text.length);
+    invariant(!out.includes("<") && !out.includes(">") && !out.includes('"') && !out.includes("'"));
+    invariant(implies(forall(0, i, (k) => text.charAt(k) !== "&" && text.charAt(k) !== "<" && text.charAt(k) !== ">" && text.charAt(k) !== '"' && text.charAt(k) !== "'"), out === text.slice(0, i)));
+    decreases(text.length - i);
+    const c = text.charAt(i);
+    out = out + (c === "&" ? "&amp;" : c === "<" ? "&lt;" : c === ">" ? "&gt;" : c === '"' ? "&quot;" : c === "'" ? "&#39;" : c);
+  }
+  return out;
+};
+
+/** Whether `c` is an ASCII letter or digit. */
+const isWordCharacter = (c: string): boolean => {
+  total();
+  requires(c.length === 1);
+  ensures((r) => r === ((c >= "a" && c <= "z") || (c >= "A" && c <= "Z") || (c >= "0" && c <= "9")));
+  return (c >= "a" && c <= "z") || (c >= "A" && c <= "Z") || (c >= "0" && c <= "9");
+};
+
+/**
+ * Whether a new word starts at `i`: after something that is no letter or digit, at a capital after a small letter or
+ * digit, and at the last capital of several when a small letter follows, as in "HTMLPage".
+ */
+const startsWord = (text: string, i: int): boolean => {
+  total();
+  requires(0 <= i && i < text.length);
+  ensures((r) => implies(r, (text.charAt(i) >= "a" && text.charAt(i) <= "z") || (text.charAt(i) >= "A" && text.charAt(i) <= "Z") || (text.charAt(i) >= "0" && text.charAt(i) <= "9")));
+  const c = text.charAt(i);
+  if (!isWordCharacter(c)) return false;
+  if (i === 0) return true;
+  const before = text.charAt(i - 1);
+  if (!isWordCharacter(before)) return true;
+  if (c < "A" || c > "Z") return false;
+  if (before < "A" || before > "Z") return true;
+  const next = text.charAt(i + 1);
+  return next >= "a" && next <= "z";
+};
+
+/** A letter or digit in lower case. */
+const lowerCharacter = (c: string): string => {
+  total();
+  requires(c.length === 1 && ((c >= "a" && c <= "z") || (c >= "A" && c <= "Z") || (c >= "0" && c <= "9")));
+  ensures((r) => r.length === 1 && ((r >= "a" && r <= "z") || (r >= "0" && r <= "9")) && (r < "A" || r > "Z"));
+  ensures((r) => r === c.toLowerCase());
+  if (c >= "a" && c <= "z") return c.toLowerCase();
+  if (c >= "A" && c <= "Z") return c.toLowerCase();
+  return c.toLowerCase();
+};
+
+/** A letter or digit in upper case. */
+const upperCharacter = (c: string): string => {
+  total();
+  requires(c.length === 1 && ((c >= "a" && c <= "z") || (c >= "A" && c <= "Z") || (c >= "0" && c <= "9")));
+  ensures((r) => r.length === 1 && ((r >= "A" && r <= "Z") || (r >= "0" && r <= "9")));
+  ensures((r) => r === c.toUpperCase());
+  if (c >= "a" && c <= "z") return c.toUpperCase();
+  if (c >= "A" && c <= "Z") return c.toUpperCase();
+  return c.toUpperCase();
+};
+
+/** `text` and one more character: every character passes `test` if it did in `text` and the new one does. */
+const addCharacter = (text: string, c: string, test: (c: string) => boolean): string => {
+  total();
+  requires(c.length === 1 && test(c) && forall(0, text.length, (i) => test(text.charAt(i))));
+  ensures((r) => r === text + c && r.length === text.length + 1 && r.charAt(0) === (text === "" ? c : text.charAt(0)));
+  ensures((r) => forall(0, r.length, (i) => test(r.charAt(i))));
+  const r = text + c;
+  assert(r.length === text.length + 1 && r.charAt(text.length) === c);
+  assert(forall(0, text.length, (i) => r.charAt(i) === text.charAt(i)));
+  return r;
+};
+
+/**
+ * The words of `text` in small letters with `separator` in between. Only ASCII letters and digits count as parts of words.
+ * @example joinWords("Hello big-World", " ")
+ */
+export const joinWords = (text: string, separator: string): string => {
+  total();
+  requires(separator.length === 1);
+  ensures((r) => forall(0, r.length, (i) => (r.charAt(i) >= "a" && r.charAt(i) <= "z") || (r.charAt(i) >= "0" && r.charAt(i) <= "9") || r.charAt(i) === separator));
+  let out = "";
+  for (let i = 0; i < text.length; i++) {
+    invariant(0 <= i && i <= text.length);
+    invariant(forall(0, out.length, (k) => (out.charAt(k) >= "a" && out.charAt(k) <= "z") || (out.charAt(k) >= "0" && out.charAt(k) <= "9") || out.charAt(k) === separator));
+    decreases(text.length - i);
+    const c = text.charAt(i);
+    if (isWordCharacter(c)) {
+      if (out !== "" && startsWord(text, i)) out = addCharacter(out, separator, (x) => (x >= "a" && x <= "z") || (x >= "0" && x <= "9") || x === separator);
+      out = addCharacter(out, lowerCharacter(c), (x) => (x >= "a" && x <= "z") || (x >= "0" && x <= "9") || x === separator);
+    }
+  }
+  return out;
+};
+
+/**
+ * The words of `text` in small letters, joined by "-".
+ * @example kebabCase("backgroundColor")
+ */
+export const kebabCase = (text: string): string => {
+  total();
+  ensures((r) => forall(0, r.length, (i) => (r.charAt(i) >= "a" && r.charAt(i) <= "z") || (r.charAt(i) >= "0" && r.charAt(i) <= "9") || r.charAt(i) === "-"));
+  return joinWords(text, "-");
+};
+
+/**
+ * The words of `text` in small letters, joined by "_".
+ * @example snakeCase("backgroundColor")
+ */
+export const snakeCase = (text: string): string => {
+  total();
+  ensures((r) => forall(0, r.length, (i) => (r.charAt(i) >= "a" && r.charAt(i) <= "z") || (r.charAt(i) >= "0" && r.charAt(i) <= "9") || r.charAt(i) === "_"));
+  return joinWords(text, "_");
+};
+
+/**
+ * The words of `text` written together, each but the first with a capital.
+ * @example camelCase("background-color")
+ */
+export const camelCase = (text: string): string => {
+  total();
+  ensures((r) => forall(0, r.length, (i) => (r.charAt(i) >= "a" && r.charAt(i) <= "z") || (r.charAt(i) >= "A" && r.charAt(i) <= "Z") || (r.charAt(i) >= "0" && r.charAt(i) <= "9")));
+  ensures((r) => implies(r !== "", r.charAt(0) < "A" || r.charAt(0) > "Z"));
+  let out = "";
+  for (let i = 0; i < text.length; i++) {
+    invariant(0 <= i && i <= text.length);
+    invariant(forall(0, out.length, (k) => (out.charAt(k) >= "a" && out.charAt(k) <= "z") || (out.charAt(k) >= "A" && out.charAt(k) <= "Z") || (out.charAt(k) >= "0" && out.charAt(k) <= "9")));
+    invariant(implies(out !== "", out.charAt(0) < "A" || out.charAt(0) > "Z"));
+    decreases(text.length - i);
+    const c = text.charAt(i);
+    if (isWordCharacter(c)) {
+      const next = out !== "" && startsWord(text, i) ? upperCharacter(c) : lowerCharacter(c);
+      out = addCharacter(out, next, (x) => (x >= "a" && x <= "z") || (x >= "A" && x <= "Z") || (x >= "0" && x <= "9"));
+    }
+  }
+  return out;
+};

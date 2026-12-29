@@ -82,7 +82,7 @@ const behind = (p: Project, n: ts.Node): Fn[] => {
   const s = ts.isIdentifier(n) ? resolveSymbol(p.checker, n) : undefined, out = s ? [p.fns.get(s), p.fns.get(p.setters.get(s)!)] : [];
   // Making an object also runs the constructors of the classes above it.
   let c: ts.Node | undefined = s?.declarations?.find(ts.isClassLike);
-  if (n.kind === K.SuperKeyword) for (c = n; c && !ts.isClassLike(c);) c = c.parent;
+  if (n.kind === K.SuperKeyword && ts.isCallExpression(n.parent)) for (c = n; c && !ts.isClassLike(c);) c = c.parent;
   for (let depth = 0; c && ts.isClassLike(c) && depth < 50; depth++) {
     c = baseClass(p.checker, c);
     const above = c && ts.isClassLike(c) && c.name && p.checker.getSymbolAtLocation(c.name);
@@ -90,6 +90,9 @@ const behind = (p: Project, n: ts.Node): Fn[] => {
   }
   return out.filter((f) => !!f);
 };
+
+/** The name in `super.name`, which always means the parent's own version. */
+const viaSuper = (n: ts.Node): boolean => ts.isPropertyAccessExpression(n.parent) && n.parent.name === n && n.parent.expression.kind === K.SuperKeyword;
 
 /** `Math.random()`, the real one. */
 export const isRandom = (p: Project, n: ts.Node): boolean => {
@@ -113,21 +116,25 @@ export class Generator {
     this.recursive = this.recursionGroups();
   }
 
+  /** The methods that may run when this one is called through its class. */
+  private replacements = new Map<Fn, Fn[]>();
+
   /** For each function, the functions that can call back into it. */
   private recursionGroups(): Map<Fn, Set<Fn>> {
     const calls = new Map<Fn, Set<Fn>>();
+    for (const fn of this.p.fns.values()) for (const base of fn.overrides) this.replacements.set(base, [...(this.replacements.get(base) ?? []), fn]);
     for (const fn of this.p.fns.values()) {
       const out = new Set<Fn>();
       const visit = (n: ts.Node): void => {
+        if (n === fn.node.name) return;
         // A function that is only named here may be passed on and called from there, so it counts as a call.
-        for (const target of behind(this.p, n)) out.add(target);
+        // A call to a method may reach any method that overrides it, except through super.
+        for (const target of behind(this.p, n)) for (const f of [target, ...(viaSuper(n) ? [] : this.replacements.get(target) ?? [])]) out.add(f);
         ts.forEachChild(n, visit);
       };
       visit(fn.node);
       calls.set(fn, out);
     }
-    // A call to a method may reach any method that overrides it.
-    for (const fn of this.p.fns.values()) for (const base of fn.overrides) calls.get(base)?.add(fn);
     const reach = (from: Fn): Set<Fn> => {
       const seen = new Set<Fn>();
       const todo = [...calls.get(from)!];
@@ -214,7 +221,11 @@ export class Generator {
     return bags.get(use)!;
   }
 
-  sameGroup(a: Fn, b: Fn): boolean { return this.recursive.get(a)!.has(b); }
+  /** Whether calling `b` from `a` may lead back to `a`. With `exact`, no other method can take the place of `b`. */
+  sameGroup(a: Fn, b: Fn, exact = false): boolean {
+    const group = this.recursive.get(a)!;
+    return group.has(b) || (!exact && !!this.replacements.get(b)?.some((f) => group.has(f)));
+  }
 
   fresh(base: string): string { return `${base.replace(/[^A-Za-z0-9_]/g, "_")}!${counter++}`; }
 
@@ -262,9 +273,11 @@ export class Generator {
     if (base.params.some((p, i) => i > 0 && !sameSort(p.sort, fn.params[i]!.sort)) || !sameSort(base.ret, fn.ret)) fail("has different types");
     if (base.total && !fn.total) fail("is not total()");
     if (base.fresh && !fn.fresh) fail("is not fresh()");
+    if (!!base.async !== !!fn.async) fail(fn.async ? "is async" : "is not async");
     if (fn.params.some((p, i) => fn.modifies.includes(p.symbol) && !base.modifies.includes(base.params[i]!.symbol))) fail("changes more than it does");
     const from = out.obligations.length;
-    substitutes(new Exec(this, base, out), base, new Exec(this, fn, out), fn);
+    // Callers prove that the measure of `base` falls, so this one must not start higher.
+    substitutes(new Exec(this, base, out), base, new Exec(this, fn, out), fn, this.recursive.get(fn)!.size > 0);
     for (const o of out.obligations.slice(from)) {
       o.kind = "override";
       o.message = o.kind && o.message.replace("asks more of callers: requires", `asks no more than ${base.name}:`).replace("no longer promises: ensures", `keeps the promise of ${base.name}:`).replace("throws in other cases than before:", `throws exactly when ${base.name} does:`);

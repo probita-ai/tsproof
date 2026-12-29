@@ -2,7 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 import ts from "typescript";
 import { type Report, verifiedSources } from "./api.ts";
-import { THIS, compilerOptions, contractName } from "./frontend.ts";
+import { type Project, THIS, compilerOptions, contractName } from "./frontend.ts";
 import { type Lit, type Sort, showSort } from "./values.ts";
 
 /** Emit JavaScript with every contract erased. Call only with a report that passed. */
@@ -23,6 +23,14 @@ export const emit = (outDir: string, report: Report, guard = false): string[] =>
     }
     let guarded = false;
     if (guard) {
+      // The facts of a class become a method of it, where the names in them mean the same.
+      for (const fn of project.fns.values()) {
+        const own = ts.isConstructorDeclaration(fn.node) && fn.file === file ? fn.facts.filter((f) => classOf(f) === fn.node.parent) : [];
+        if (!own.length) continue;
+        guarded = true;
+        const name = (fn.node.parent as ts.ClassDeclaration).name!.text, at = fn.node.getStart();
+        cuts.push({ from: at, to: at, text: `$tsproofFacts${name}(from: string): void {${own.map((f) => ` if (!(${asCode(project, f)})) throw new RangeError(from + ${JSON.stringify(`: not true of this ${name}: ${f.getText().replace(/\s+/g, " ")}`)});`).join("")} } ` });
+      }
       const moduleSymbol = project.checker.getSymbolAtLocation(file);
       const exported = new Set((moduleSymbol ? project.checker.getExportsOfModule(moduleSymbol) : [])
         .map((s) => (s.flags & ts.SymbolFlags.Alias ? project.checker.getAliasedSymbol(s) : s)));
@@ -39,12 +47,14 @@ export const emit = (outDir: string, report: Report, guard = false): string[] =>
           const others = fn.params.filter((q) => q !== p).flatMap((q) => parts(q.name, q.sort));
           if (others.length) shapes.push(` if (([${others.join(", ")}] as unknown[]).includes(${p.name})) throw new TypeError(${JSON.stringify(`${fn.name}: ${p.name} is changed, so no other argument may be the same object`)});`);
         }
-        cuts.push({ from: body.getStart() + 1, to: body.getStart() + 1, text: shapes.join("") });
+        // A constructor makes the facts of its class hold, and every method relies on them.
+        if (!ts.isConstructorDeclaration(fn.node)) for (const c of new Set(fn.facts.map((f) => classOf(f)))) shapes.push(` this.$tsproofFacts${c.name!.text}(${JSON.stringify(fn.name)});`);
         for (const r of fn.requires) {
           const st = r.parent.parent;
           cuts.push({ from: st.getStart(), to: r.getStart(), text: "if (!(" });
           cuts.push({ from: r.end, to: st.end, text: `)) throw new RangeError(${JSON.stringify(`${fn.name}: requires ${r.getText().replace(/\s+/g, " ")}`)});` });
         }
+        cuts.push({ from: body.getStart() + 1, to: body.getStart() + 1, text: shapes.join("") });
       }
     }
     const visit = (n: ts.Node): void => {
@@ -82,6 +92,30 @@ export const emit = (outDir: string, report: Report, guard = false): string[] =>
     written.push(target);
   }
   return written;
+};
+
+const classOf = (n: ts.Node): ts.ClassDeclaration => { while (!ts.isClassDeclaration(n)) n = n.parent; return n; };
+
+/** A condition as it is run, on one line. */
+const asCode = (project: Project, e: ts.Expression): string => {
+  const cuts: { from: number; to: number; text: string }[] = [], printer = ts.createPrinter({ removeComments: true });
+  const visit = (n: ts.Node): void => {
+    const helper = contractName(project.checker, n);
+    if (helper) cuts.push({ from: (n as ts.CallExpression).expression.getStart(), to: (n as ts.CallExpression).expression.end, text: `$tsproof.${helper}` });
+    // Written out, so that the second part only runs when the first holds.
+    if (helper === "implies") {
+      const [p, q] = (n as ts.CallExpression).arguments as unknown as [ts.Expression, ts.Expression];
+      cuts.pop();
+      cuts.push({ from: n.getStart(), to: p.getStart(), text: "(!(" }, { from: p.end, to: q.getStart(), text: ") || (" }, { from: q.end, to: n.end, text: "))" });
+    }
+    ts.forEachChild(n, visit);
+  };
+  visit(e);
+  const start = e.getStart();
+  let text = e.getText();
+  for (const c of cuts.sort((a, b) => b.from - a.from)) text = text.slice(0, c.from - start) + c.text + text.slice(c.to - start);
+  const parsed = ts.createSourceFile("fact.ts", `(${text})`, ts.ScriptTarget.ES2022, true);
+  return printer.printNode(ts.EmitHint.Unspecified, (parsed.statements[0] as ts.ExpressionStatement).expression, parsed).replace(/\n\s*/g, " ");
 };
 
 /** Run-time versions of the quantifiers, on one line so that line numbers stay put. */

@@ -134,8 +134,8 @@ export const checkFunction = async (pool: Pool, g: FnGoals, gen: Generator, time
     return r;
   }
   const specs = [...gen.specs.values()];
-  if (fn.requires.length && (await satisfiable(pool, g, g.pre!, specs, timeout)) === false) {
-    r.goals.push({ ...locate(fn.requires[0]!), kind: "vacuous", message: "the preconditions contradict each other, so no call is possible", status: "failed" });
+  if (fn.requires.length + fn.facts.length && (await satisfiable(pool, g, g.pre!, specs, timeout)) === false) {
+    r.goals.push({ ...locate(fn.requires[0] ?? fn.facts[0]!), kind: "vacuous", message: "the preconditions contradict each other, so no call is possible", status: "failed" });
     r.status = "failed";
     return r;
   }

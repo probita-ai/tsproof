@@ -1,5 +1,8 @@
 import assert from "node:assert/strict";
+import fs from "node:fs";
+import path from "node:path";
 import { after, test } from "node:test";
+import { emit, verify } from "../dist/api.js";
 import { check, fn, mismatches } from "./helpers.ts";
 after(() => setTimeout(() => process.exit(), 50));
 
@@ -210,3 +213,118 @@ export class ok_BoxKid extends Box { constructor() { super([1, 2]); total(); ens
 export const no_shared = (): int => { total(); ensures((r) => r === 1); const xs = [1]; const b = new BoxK2(xs); xs[0] = 5; return b.xs[0]!; };
 class BoxK2 extends Box { constructor(xs: int[]) { super(xs); total(); ensures(() => this.xs.length === xs.length); } }
 `), []));
+
+test("facts about every object of a class", async () => assert.deepEqual(await mismatches(`
+export class Account {
+  constructor(public balance: int, readonly limit: int) { total(); requires(0 <= balance && balance <= limit && limit < 1000); ensures(() => this.balance === balance && this.limit === limit); invariant(0 <= this.balance && this.balance <= this.limit); invariant(this.limit < 1000); }
+  ok_deposit(n: int): void { total(); modifies(this); requires(n >= 0 && n <= this.limit - this.balance); ensures(() => this.balance === old(this.balance) + n && this.limit === old(this.limit)); this.balance += n; }
+  bad_ensures_withdraw(n: int): void { total(); modifies(this); requires(n >= 0 && n < 1000); this.balance -= n; }
+  ok_room(): int { total(); ensures((r) => r === this.limit - this.balance); return this.limit - this.balance; }
+  get ok_half(): int { total(); ensures((r) => r >= 0); return Math.floor(this.balance / 2); }
+  static bad_overflow_plain(n: int): int { total(); return n + 1; }
+}
+export const ok_use = (): int => { total(); const a = new Account(1, 5); a.ok_deposit(4); return a.ok_room(); };
+export const bad_precondition_broken = (): int => { total(); const a = new Account(1, 5); a.balance = -1; return a.ok_room(); };
+export const ok_mended = (): int => { total(); const a = new Account(1, 5); a.balance = -1; a.balance = 0; return a.ok_room(); };
+export const bad_precondition_given = (a: Account): int => { total(); return a.ok_room(); };
+export class bad_ensures_Broken { constructor(public n: int) { total(); invariant(this.n > 0); } }
+export class no_Param { constructor(public n: int) { total(); invariant(n > 0); } }
+export class no_Old { constructor(public n: int) { total(); invariant(old(this.n) === this.n); } }
+export class bad_ensures_FalseFact { constructor(public n: int) { total(); invariant(1 > 2); } }
+export class Gold extends Account {
+  constructor(public bonus: int) { super(0, 10); total(); requires(bonus > 0); invariant(this.bonus > 0); }
+  ok_bonus(): int { total(); ensures((r) => r > 0); return this.bonus; }
+  bad_ensures_drop(): void { total(); modifies(this); this.bonus = 0; }
+  bad_ensures_limit(): void { total(); modifies(this); this.balance = 11; }
+}
+export const ok_gold = (): int => { total(); const g = new Gold(3); const n = g.ok_room(); return Math.min(g.ok_bonus(), 5) + 1; };
+`), []));
+
+test("facts that contradict each other prove nothing", async () => {
+  const r = await check(`export class C { constructor(public n: int) { total(); invariant(this.n > 0 && this.n < 0); } m(): int { total(); ensures((r) => r === 5); return 1; } }`);
+  assert.deepEqual(r.functions.map((f) => f.status), ["failed", "failed"]);
+  assert.equal(r.functions[1]!.goals[0]!.kind, "vacuous");
+});
+
+test("a replacement cannot rely on more facts than its parent", async () => assert.deepEqual(await mismatches(`
+class Base { constructor(public n: int) { total(); requires(n >= 0); invariant(this.n >= 0); } m(): int { total(); ensures((r) => r >= 0); return this.n; } run(): int { total(); return this.m(); } }
+export class bad_override_Kid extends Base { constructor(public k: int) { super(0); total(); requires(k > 0); invariant(this.k > 0); } m(): int { total(); ensures((r) => r >= 1); return this.k; } }
+export class ok_Same extends Base { constructor() { super(1); total(); } m(): int { total(); ensures((r) => r >= 0); return 3; } }
+`).then((out) => out.filter((x) => !x.startsWith("bad_override_Kid.constructor"))), []));
+
+test("super", async () => assert.deepEqual(await mismatches(`
+class A {
+  constructor(public x: int) { total(); ensures(() => this.x === x); }
+  add(n: int): void { total(); modifies(this); requires(0 <= n && n < 100 && 0 <= this.x && this.x < 100); ensures(() => this.x === old(this.x) + n); this.x += n; }
+  down(n: int): int { total(); requires(n >= 0 && n < 100); decreases(n); ensures((r) => r === 0); return n === 0 ? 0 : this.down(n - 1); }
+  get size(): int { total(); ensures((r) => r === this.x); return this.x; }
+  set level(v: int) { total(); modifies(this); requires(v >= 0); ensures(() => this.x === v); this.x = v; }
+  plain(): int { return 1; }
+}
+export class B extends A {
+  y: int = 0;
+  add(n: int): void { total(); modifies(this); requires(0 <= n && n < 100 && 0 <= this.x && this.x < 100); ensures(() => this.x === old(this.x) + n && this.y === n); super.add(n); this.y = n; }
+  down(n: int): int { total(); requires(n >= 0 && n < 100); decreases(n); ensures((r) => r === 0); return super.down(n); }
+  ok_size(): int { total(); ensures((r) => r === this.x); return super.size; }
+  ok_level(): void { total(); modifies(this); ensures(() => this.x === 4); super.level = 4; }
+  bad_ensures_y(): void { total(); modifies(this); requires(this.x === 1 && this.y === 2); ensures(() => this.y === 2); super.add(1); }
+  bad_precondition_add(): void { total(); modifies(this); super.add(-1); }
+  no_change(): void { total(); super.add(1); }
+  no_plain(): int { total(); return super.plain(); }
+}
+`).then((out) => out.filter((x) => !x.startsWith("B.down"))), []));
+
+test("a method that calls the parent's version still has to end", async () => {
+  const one = async (kid: string): Promise<string[]> => (await check(`
+class A { f(n: int): int { total(); requires(n >= 0 && n < 100); decreases(n); return 0; } g(n: int): int { total(); requires(n >= 0 && n < 100); decreases(n + 1); return this.f(n); } h(n: int): int { total(); return n; } }
+export class B extends A { ${kid} }`)).functions.filter((f) => f.status !== "verified").map((f) => f.name);
+  // g calls f, which is the f below, which calls g.
+  assert.deepEqual(await one("f(n: int): int { total(); requires(n >= 0 && n < 100); decreases(n + 2); return this.g(n); }"), ["B.f"]);
+  assert.deepEqual(await one("f(n: int): int { total(); requires(n >= 0 && n < 100); decreases(n); return super.g(n); }"), ["B.f"]);
+  assert.deepEqual(await one("f(n: int): int { total(); requires(n >= 0 && n < 100); decreases(n); return n > 0 ? this.g(n - 1) : 0; }"), ["B.f"]);
+  assert.deepEqual(await one("h(n: int): int { total(); return super.h(n); }"), []);
+});
+
+test("a build with guards checks the facts of a class", async () => {
+  const dir = path.join(import.meta.dirname, ".tmp", `guard-${process.pid}`);
+  fs.mkdirSync(dir, { recursive: true });
+  try {
+    fs.writeFileSync(path.join(dir, "base.ts"), `import { ensures, forall, implies, type int, invariant, requires, total } from "tsproof";
+const LIMIT = 100;
+export class Base {
+  constructor(public n: int, public xs: int[]) {
+    total(); requires(n >= 0 && n < LIMIT && xs.length === 0);
+    invariant(0 <= this.n && // in range
+      this.n < LIMIT);
+    invariant(implies(this.n > 0, forall(0, this.xs.length, (i) => this.xs[i]! > 0)));
+  }
+  get(): int { total(); ensures((r) => r >= 0); return this.n; }
+}`);
+    fs.writeFileSync(path.join(dir, "kid.ts"), `import { type int, ensures, invariant, requires, total } from "tsproof";
+import { Base } from "./base.ts";
+export class Kid extends Base {
+  constructor(public k: int) { super(1, []); total(); requires(k > 0); invariant(this.k > 0); }
+  own(): int { total(); ensures((r) => r > 0); return this.k; }
+}`);
+    const report = await verify([dir]);
+    assert.equal(report.ok, true, JSON.stringify(report.functions.filter((f) => f.status !== "verified")));
+    const out = path.join(dir, "out");
+    emit(out, report, true);
+    const { Kid } = await import(path.join(out, "kid.js"));
+    const kid = new Kid(2);
+    assert.deepEqual([kid.own(), kid.get(), Object.keys(kid)], [2, 1, ["n", "xs", "k"]]);
+    kid.xs = [0];
+    assert.throws(() => kid.get(), /Base\.get: not true of this Base: implies/);
+    kid.xs = [];
+    kid.n = 100;
+    assert.throws(() => kid.own(), /Kid\.own: not true of this Base: 0 <= this\.n/);
+    kid.n = 1;
+    kid.k = 0;
+    assert.equal(kid.get(), 1);
+    assert.throws(() => kid.own(), /not true of this Kid/);
+    emit(out, report);
+    assert.doesNotMatch(fs.readFileSync(path.join(out, "base.js"), "utf8"), /tsproof|invariant/);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});

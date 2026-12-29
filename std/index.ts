@@ -23,7 +23,7 @@ export {
   finiteOr, isBoolean, isNullish, isNumber, isObject, isString, stringOr,
 } from "./unknown.ts";
 export {
-  after, before, capitalize, lowerFirst, pad, padEnd, padStart, removePrefix, removeSuffix, repeat, repeatTo, trimEnd, trimStart, truncate,
+  after, before, camelCase, capitalize, escape, isDigits, joinWords, kebabCase, lowerFirst, pad, padEnd, padStart, parseIntOr, removePrefix, removeSuffix, repeat, repeatTo, snakeCase, trimEnd, trimStart, truncate,
 } from "./string.ts";
 export {
   addByTo, addTo, ceilTo, floorTo, mean, meanBy, roundTo,

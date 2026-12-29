@@ -22,7 +22,9 @@ export const max = (a: int, b: int): int => {
 const run = spawnSync(process.env.VSCODE ?? "code", [
   work, `--user-data-dir=${path.join(dir, "u")}`, `--extensions-dir=${path.join(dir, "e")}`, "--disable-workspace-trust", "--skip-welcome", "--skip-release-notes", "--disable-updates",
   `--extensionDevelopmentPath=${path.join(root, "editors/vscode")}`, `--extensionTestsPath=${path.join(root, "test/vscode/run.cjs")}`, "--wait",
-], { encoding: "utf8", timeout: 90_000 });
+  // Build servers have no display to share and do not allow the sandbox.
+  ...(process.env.CI ? ["--no-sandbox", "--disable-gpu"] : []),
+], { encoding: "utf8", timeout: process.env.CI ? 180_000 : 90_000 });
 const file = path.join(work, "result.txt");
 const result = fs.existsSync(file) ? fs.readFileSync(file, "utf8") : `the test did not run\n${run.stdout}${run.stderr}`;
 console.log(result);
