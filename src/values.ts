@@ -24,6 +24,7 @@ export interface FnSort { k: "fn"; params: Sort[]; ret: Sort }
 export interface OpaqueSort { k: "opaque"; name: string; id: number; as?: Sort }
 /** What an `unknown` value is when it is none of the simple types: an object, array, function, symbol or bigint. */
 export const OTHER = -1;
+export const UNKNOWN: Sort = { k: "union", name: "unknown", alts: [{ k: "number" }, { k: "string" }, { k: "bool" }, { k: "undefined" }, { k: "null" }, { k: "opaque", name: "object", id: OTHER }] };
 export const isUnknown = (s: Sort): boolean => s.k === "union" && s.alts.some((a) => a.k === "opaque" && a.id === OTHER);
 
 /** `cols` has one solver array for each simple part of an item, in the order of `leaves`. */
