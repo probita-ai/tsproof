@@ -216,7 +216,7 @@ In a contract, `===` on a `T` means "the same value", with the same contents. Co
 
 ## Proved utilities
 
-`tsproof/std` has 150 small functions for integers, numbers, arrays, strings, objects used as dictionaries and values of unknown type. Those that only move items around, or that take a function to compare them, work on arrays of any type. Most others work on `int[]`. Each one is proved to do what its contract says, for every allowed input.
+`tsproof/std` has 160 small functions for integers, numbers, arrays, strings, objects used as dictionaries and values of unknown type. Those that only move items around, or that take a function to compare them, work on arrays of any type. Most others work on `int[]`. Each one is proved to do what its contract says, for every allowed input.
 
 ```ts
 // Load everything.
@@ -306,6 +306,7 @@ Not supported, and reported as an error if used in a verified function: changing
 - Z3, the TypeScript compiler and your JavaScript engine.
 - Your contracts. A proof shows that code meets its contract, not that the contract says what you meant. Inside a contract, an item outside the array, `x!` where `x` is `undefined` or `null`, and a division by zero stand for some value of that type, and nothing says which, not for `undefined` or `NaN`. Check first, as in `xs.length > 0 && xs[0] === 5` or `r !== undefined && r > 0`.
 - Everything listed as `assume` or `trusted`. A trusted function must list everything it changes in `modifies`.
+- Different arrays and objects for different parameters, if the function changes one of them. For `(xs: int[], ys: int[])` with `modifies(xs)`, a call `f(a, a)` also changes `ys`, and the proof doesn't cover that. tsproof refuses such calls in verified code, but can't see other callers. Pass a copy.
 - Functions passed to verified code. tsproof checks the ones that verified code passes. Any other caller must pass a function that has no side effects, does not throw, and gives the same result for the same input.
 - Ordinary conditions at run time: enough stack and memory, no replaced built-ins such as `Math.max`, no getters or proxies posing as plain data, no arrays with holes (`every` skips them), and arguments of the declared types (or `--guard`). An object that is copied with `{ ...x }` or `structuredClone(x)` must have its declared fields itself, not from its class, and no others. Type guards and `--guard` do not check that.
 
@@ -313,7 +314,7 @@ If Z3 can't decide a goal in time, the result is "not proved" with exit code 1, 
 
 tsproof depends on one exact version of Z3, and each run shows the version it used, in case an override in your project changed it.
 
-To rely less on Z3, `tsproof check src --second "cvc5 --arrays-exp"` asks another solver to confirm each proof. You install that solver yourself, and any program that reads an SMT-LIB file and prints `sat`, `unsat` or `unknown` works. The run fails if the two disagree. Goals that the second one can't decide still count as proved, and the summary says how many there were. With cvc5 1.5.0 and a limit of 5 seconds, 583 of the 1,019 goals in `tsproof/std` are confirmed and none are disputed.
+To rely less on Z3, `tsproof check src --second "cvc5 --arrays-exp"` asks another solver to confirm each proof. You install that solver yourself, and any program that reads an SMT-LIB file and prints `sat`, `unsat` or `unknown` works. The run fails if the two disagree. Goals that the second one can't decide still count as proved, and the summary says how many there were. With cvc5 1.5.0 and a limit of 5 seconds, 583 of the 1,019 goals that `tsproof/std` had in 0.3.0 were confirmed and none were disputed.
 
 ## Development
 
