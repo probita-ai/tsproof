@@ -24,7 +24,7 @@ const CONTRACTS: [string, string][] = [
   ["ensures((r) => p)", "`p` holds for the returned value `r`."],
   ["throws(p)", "The function throws exactly when `p` holds of its arguments."],
   ["total()", "The function always terminates."],
-  ["invariant(p)", "Holds every time a loop condition is evaluated."],
+  ["invariant(p)", "In a loop, holds every time the condition is evaluated. In a constructor, holds for every object of the class, before and after each method."],
   ["decreases(n)", "An integer that falls on each pass or recursive call and never goes below 0."],
   ["modifies(x)", "The function may change this array, object, `Map` or `Set`."],
   ["old(x)", "The value of `x` when the function was called."],

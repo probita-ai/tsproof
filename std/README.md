@@ -1645,6 +1645,89 @@ Requires:
 Proved about the result `r`:
 - `r === text.charAt(0).toLowerCase() + text.slice(1)`
 
+### `isDigits(text: string): boolean`
+
+Whether `text` is one or more of the digits 0 to 9, and nothing else.
+
+```ts
+isDigits("042"); // true
+```
+
+Proved about the result `r`:
+- `r === (text !== "" && forall(0, text.length, (i) => text.charAt(i) >= "0" && text.charAt(i) <= "9"))`
+
+### `parseIntOr(text: string, other: int): int`
+
+The whole number written in `text`, or `other` if it is anything else than 1 to 15 digits.
+Unlike `parseInt`, it does not accept text that only begins with a number, such as "12px".
+
+```ts
+parseIntOr("12px", 0); // 0
+```
+
+Proved about the result `r`:
+- `r === (text !== "" && text.length <= 15 && forall(0, text.length, (i) => text.charAt(i) >= "0" && text.charAt(i) <= "9") ? parseInt(text, 10) : other)`
+
+### `escape(text: string): string`
+
+`text` with `&`, `<`, `>` and both kinds of quotes written as HTML entities, so that it is shown as it is.
+
+```ts
+escape("<b>"); // "&lt;b&gt;"
+```
+
+Proved about the result `r`:
+- `!r.includes("<") && !r.includes(">") && !r.includes('"') && !r.includes("'")`
+- `implies(forall(0, text.length, (i) => text.charAt(i) !== "&" && text.charAt(i) !== "<" && text.charAt(i) !== ">" && text.charAt(i) !== '"' && text.charAt(i) !== "'"), r === text)`
+
+### `joinWords(text: string, separator: string): string`
+
+The words of `text` in small letters with `separator` in between. Only ASCII letters and digits count as parts of words.
+
+```ts
+joinWords("Hello big-World", " "); // "hello big world"
+```
+
+Requires:
+- `separator.length === 1`
+
+Proved about the result `r`:
+- `forall(0, r.length, (i) => (r.charAt(i) >= "a" && r.charAt(i) <= "z") || (r.charAt(i) >= "0" && r.charAt(i) <= "9") || r.charAt(i) === separator)`
+
+### `kebabCase(text: string): string`
+
+The words of `text` in small letters, joined by "-".
+
+```ts
+kebabCase("backgroundColor"); // "background-color"
+```
+
+Proved about the result `r`:
+- `forall(0, r.length, (i) => (r.charAt(i) >= "a" && r.charAt(i) <= "z") || (r.charAt(i) >= "0" && r.charAt(i) <= "9") || r.charAt(i) === "-")`
+
+### `snakeCase(text: string): string`
+
+The words of `text` in small letters, joined by "_".
+
+```ts
+snakeCase("backgroundColor"); // "background_color"
+```
+
+Proved about the result `r`:
+- `forall(0, r.length, (i) => (r.charAt(i) >= "a" && r.charAt(i) <= "z") || (r.charAt(i) >= "0" && r.charAt(i) <= "9") || r.charAt(i) === "_")`
+
+### `camelCase(text: string): string`
+
+The words of `text` written together, each but the first with a capital.
+
+```ts
+camelCase("background-color"); // "backgroundColor"
+```
+
+Proved about the result `r`:
+- `forall(0, r.length, (i) => (r.charAt(i) >= "a" && r.charAt(i) <= "z") || (r.charAt(i) >= "A" && r.charAt(i) <= "Z") || (r.charAt(i) >= "0" && r.charAt(i) <= "9"))`
+- `implies(r !== "", r.charAt(0) < "A" || r.charAt(0) > "Z")`
+
 ## Objects used as dictionaries
 
 `import { … } from "tsproof/std/object"`

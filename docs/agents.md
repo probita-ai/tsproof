@@ -144,7 +144,7 @@ To say that contents did not change, or that a result is a copy, write `equal(re
 
 To say that a function only changes the order, write `sameItems(result, xs)`. Use it for sorting and shuffling, and repeat it in the loop invariant. For a sort, `xs.slice().sort((a, b) => a - b)` is already understood, and so is `split`: joining the parts with the same separator gives the text back.
 
-In an `async` function, parameters must be simple values such as `int` and `string`, because other code could change an array during an `await`. Write `await load(id)` directly where the result is needed, and give each async function its own contract, or mark one that calls the outside world as `trusted()`.
+In an `async` function, other code can change an array or object that was passed in, or `this`, during every `await`. Nothing is known about it afterwards, so check it again after the last `await` and before you use or change it. Copy what must stay the same into a `const` of a simple type first. Write `const x = await load(id)` as a statement of its own, and give each async function its own contract, or mark one that calls the outside world as `trusted()`.
 
 ## When a proof fails
 
@@ -153,7 +153,7 @@ Each failed goal has a `kind`, often a `counterexample`, and a `hint`.
 | `kind` | What it means | Usual fix |
 | --- | --- | --- |
 | `ensures` | The promise does not hold | Fix the code, or add the missing invariant if a loop is involved |
-| `invariant` | False on entry, or not kept by a pass | Correct it, or add another invariant it depends on |
+| `invariant` | False on entry to a loop, or not kept by a pass | Correct it, or add another invariant it depends on |
 | `precondition` | A call does not meet `requires` | Check the condition before the call |
 | `overflow` | A result may leave the safe integer range | Bound the inputs or the running value |
 | `bounds` | An index may be outside the array | Check it, or bound it with an invariant |
@@ -166,7 +166,7 @@ Each failed goal has a `kind`, often a `counterexample`, and a `hint`.
 | `throw` | A `throw`, or a call to a function that has `throws(…)`, can be reached | Rule the case out, catch it, or add `throws(…)` |
 | `key` | A key could be a name that every object has, such as `toString` | Check `Object.hasOwn(object, key)` first, or use a `Map` |
 | `throws` | The function throws in other cases than its `throws(…)` says | Make the check and the condition agree |
-| `override` | A method breaks the contract of the one it replaces | Accept as much and promise as much |
+| `override` | A method breaks the contract of the one it replaces | Accept as much and promise as much. If the message is about `decreases`, start no higher than the original does |
 | `trivial` | The postconditions hold whatever is returned | Say what the result is |
 | `vacuous` | No input meets `requires` | Fix the contradiction |
 
@@ -199,6 +199,10 @@ export const clear = (xs: int[]): void => {
 ```
 
 In a contract, test that a value is there before using it: `r !== undefined && r > 0`, not `r! > 0`, which cannot be proved when `r` may be `undefined`. Say what stays the same as well as what changes: callers know nothing about a changed array beyond the `ensures`. Mark a function `fresh()` when it returns a new array or object, so that callers may change the result.
+
+## Facts about every object of a class
+
+If several methods need the same `requires(this.…)` and `ensures(() => this.…)`, write it once as `invariant(…)` in the constructor. It may only speak of `this`, not of the parameters. If a method then fails with `ensures` at that line, the method breaks the fact: fix the method. If a call fails with `precondition`, the object was changed from outside, or was passed in without the fact in `requires`.
 
 ## Arrays of objects and arrays
 

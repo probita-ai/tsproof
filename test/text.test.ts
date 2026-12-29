@@ -51,3 +51,32 @@ export const no_regex = (s: string): string => { total(); return s.replace(/a/, 
 export const no_mixed = (s: string): boolean => { total(); return (s as unknown as int) < 3; };
 export const no_quantTrim = (xs: string[]): boolean => { total(); ensures((r) => forall(0, xs.length, (i) => xs[i]!.trim() === "")); return true; };
 `), []));
+
+test("parseInt", async () => assert.deepEqual(await mismatches(`
+export const ok_literal = (): int => { total(); ensures((r) => r === 42); return parseInt("0042", 10); };
+export const ok_checked = (s: string): int => { total(); requires(s.length > 0 && s.length < 9 && forall(0, s.length, (i) => s.charAt(i) >= "0" && s.charAt(i) <= "9")); ensures((r) => r >= 0); return Number.parseInt(s, 10); };
+export const bad_argument_any = (s: string): int => { total(); return parseInt(s, 10); };
+export const bad_argument_empty = (): int => { total(); return parseInt("", 10); };
+export const bad_argument_space = (): int => { total(); return parseInt(" 1", 10); };
+export const bad_argument_long = (): int => { total(); return parseInt("12345678901234567", 10); };
+export const bad_argument_wide = (): int => { total(); return parseInt("\u0661", 10); };
+export const bad_ensures_contract = (s: string): int => { total(); ensures((r) => r === parseInt(s, 10)); return 0; };
+export const bad_ensures_contractNaN = (): boolean => { total(); ensures((r) => r === (parseInt("x", 10) === -1)); return true; };
+export const ok_contract = (): int => { total(); ensures((r) => r === parseInt("17", 10)); return 17; };
+export const no_base = (): int => { total(); return parseInt("1", 16); };
+export const no_noBase = (): int => { total(); return parseInt("1"); };
+`), []));
+
+test("the case of one character", async () => {
+  // The facts given to the solver, for every ASCII character.
+  for (let n = 0; n < 128; n++) {
+    const s = String.fromCharCode(n);
+    for (const [t, a, z, b, y] of [[s.toUpperCase(), "a", "z", "A", "Z"], [s.toLowerCase(), "A", "Z", "a", "z"]] as const) assert.ok(t.length === 1 && (t < a || t > z) && (a <= s && s <= z ? b <= t && t <= y : t === s), s);
+  }
+  assert.deepEqual(await mismatches(`
+export const ok_lower = (c: string): string => { total(); requires(c.length === 1 && c >= "A" && c <= "Z"); ensures((r) => r.length === 1 && r >= "a" && r <= "z"); return c.toLowerCase(); };
+export const ok_same = (c: string): string => { total(); requires(c.length === 1 && c >= "0" && c <= "9"); ensures((r) => r === c); return c.toUpperCase(); };
+export const bad_ensures_lower = (c: string): string => { total(); requires(c.length === 1 && c >= "A" && c <= "Z"); ensures((r) => r === c); return c.toLowerCase(); };
+export const bad_argument_wide = (c: string): string => { total(); requires(c.length === 1); return c.toLowerCase(); };
+`), []);
+});

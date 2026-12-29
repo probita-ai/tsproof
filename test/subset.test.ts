@@ -15,7 +15,7 @@ const outside: Record<string, string> = {
   "int / int": `export function f(a: int): int { total(); return a / 2; }`,
   "record identity": `interface A { b: int } export function f(a: A, c: A): boolean { total(); return a === c; }`,
   "closure": `export function f(a: int): int { total(); const g = () => 1; return a; }`,
-  "async with a shared array": `export async function f(xs: int[]): Promise<int> { total(); return xs.length; }`,
+  "await while reading a shared array": `async function g(): Promise<int> { total(); ensures((r) => r === 1); return 1; } export async function f(xs: int[]): Promise<int> { total(); requires(xs.length < 9); return xs.length + (await g()); }`,
   "shadowed Math": `const Math = { abs: (n: number) => -1 }; export function f(a: int): int { ensures((r) => r >= 0); return Math.abs(a); }`,
   "shared mutable global": `let g = 0; export function f(): int { ensures((r) => r === 0); return g; } export function h(): void { g = 1; }`,
   "total calling non-total": `function g(): int { ensures((r) => true); return 1; } export function f(): int { total(); return g(); }`,

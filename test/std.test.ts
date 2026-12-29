@@ -224,3 +224,19 @@ test("random picks reach every value and stay in range", () => {
   assert.deepEqual([...seen].sort((a, b) => a - b), [-1, 0, 1, 2]);
   assert.deepEqual([...new Set(Array.from({ length: 300 }, () => std.sample(["a", "b"])))].sort(), ["a", "b"]);
 });
+
+test("text helpers agree with plain JavaScript", () => {
+  const parts = ["a", "b", "Z", "Q", "7", "0", " ", "-", "_", "<", "&", '"', "'", ">", "\u00e9", "\u0661"], entities: Record<string, string> = { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" };
+  for (let k = 0; k < 20000; k++) {
+    const some = k % 3 ? parts : parts.slice(4, 6), s = Array.from({ length: random(0, k % 5 ? 7 : 17) }, () => some[random(0, some.length - 1)]).join("");
+    const words = (s.match(/[A-Z]+(?![a-z])[0-9]*|[A-Z]?[a-z0-9]+|[0-9]+/g) ?? []).map((w) => w.toLowerCase()), same = (a: unknown, b: unknown, what: string): void => assert.equal(a, b, `${what} ${JSON.stringify(s)}`);
+    same(std.isDigits(s), /^[0-9]+$/.test(s), "isDigits");
+    same(std.parseIntOr(s, -1), /^[0-9]{1,15}$/.test(s) ? Number(s) : -1, "parseIntOr");
+    same(std.escape(s), s.replace(/[&<>"']/g, (c) => entities[c]!), "escape");
+    same(std.joinWords(s, " ").replaceAll(" ", ""), s.replace(/[^A-Za-z0-9]/g, "").toLowerCase(), "joinWords letters");
+    same(std.kebabCase(s), std.joinWords(s, "-"), "kebabCase");
+    same(std.camelCase(s).toLowerCase(), words.join(""), "camelCase letters");
+  }
+  const cases: [string, string, string][] = [["backgroundColor", "background-color", "backgroundColor"], ["Hello big-World", "hello-big-world", "helloBigWorld"], ["HTMLPage", "html-page", "htmlPage"], ["__a1B2__", "a1-b2", "a1B2"], ["", "", ""], ["--", "", ""], ["ABC", "abc", "abc"], ["aB", "a-b", "aB"]];
+  for (const [text, kebab, camel] of cases) assert.deepEqual([std.kebabCase(text), std.snakeCase(text), std.camelCase(text)], [kebab, kebab.replaceAll("-", "_"), camel], text);
+});

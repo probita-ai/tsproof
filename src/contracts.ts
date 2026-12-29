@@ -19,7 +19,10 @@ export const ensures = (_predicate: (result: any) => boolean): void => {};
  */
 export const throws = (_condition: boolean): void => {};
 
-/** Fact that holds each time the loop condition is about to be evaluated. Goes at the top of a loop body. */
+/**
+ * Fact that holds each time the loop condition is about to be evaluated. Goes at the top of a loop body.
+ * In a constructor, a fact about `this` that holds for every object of the class, before and after each method.
+ */
 export const invariant = (_condition: boolean): void => {};
 
 /** Integer measure that stays non-negative and strictly falls on each iteration or recursive call. */

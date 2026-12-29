@@ -73,3 +73,18 @@ export const no_double = (n: number): string => { total(); return String(n); };
 export const no_radix = (n: int): string => { total(); return n.toString(2); };
 export const no_array = (xs: readonly int[]): string => { total(); return xs.toString(); };
 `), []));
+
+test("structuredClone", async () => assert.deepEqual(await mismatches(`
+interface Part { a: int; b: string } interface Doc { id: int; part: Part; tags: string[]; note?: string }
+interface Two { x: Part; y: Part } interface Deep { first: Part; all: Part[] }
+class K { constructor(public n: int) {} }
+export const ok_copy = (d: Doc): Doc => { total(); fresh(); ensures((r) => equal(r, d)); return structuredClone(d); };
+export const ok_apart = (d: Doc): Doc => { total(); requires(d.tags.length < 9); modifies(d); fresh(); ensures((r) => r.part.a === 5 && d.part.a === old(d.part.a) && d.id === old(d.id) && d.tags.length === old(d.tags).length); const c = structuredClone(d); c.part.a = 5; c.id = 1; c.tags.push("x"); return c; };
+export const bad_ensures_apart = (d: Doc): int => { total(); ensures((r) => r === 5); const c = structuredClone(d); c.part.a = 5; return d.part.a; };
+export const ok_list = (xs: readonly Part[]): Part[] => { total(); fresh(); ensures((r) => equal(r, xs)); return structuredClone(xs) as Part[]; };
+export const no_two = (t: Two): Two => { total(); fresh(); return structuredClone(t); };
+export const no_deep = (t: Deep): Deep => { total(); fresh(); return structuredClone(t); };
+export const no_class = (k: K): int => { total(); const c = structuredClone(k); return c.n; };
+export const no_any = <T>(x: T): T => { total(); return structuredClone(x); };
+export const no_contract = (d: Doc): int => { total(); ensures((r) => structuredClone(d).id === r); return d.id; };
+`.replaceAll("equal(", "T.equal(").replace("structuredClone(xs) as Part[]", "structuredClone([...xs])")), []));

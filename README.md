@@ -121,7 +121,29 @@ export class Wallet {
 }
 ```
 
-After `new Wallet(10)`, callers know what the constructor promises. A constructor that does nothing but store its parameters needs no contract. In a class that extends another, `super(…)` comes first, right before or after the contract, and what the parent's constructor promises is then known. A class without a constructor uses its parent's. `super.method()` is not supported.
+After `new Wallet(10)`, callers know what the constructor promises. A constructor that does nothing but store its parameters needs no contract. In a class that extends another, `super(…)` comes first, right before or after the contract, and what the parent's constructor promises is then known. A class without a constructor uses its parent's. `super.method()` runs the parent's version, and what that promises is known.
+
+To say something about every object of a class, write `invariant` in its constructor. The constructor must make it true, every method with a contract can rely on it, and every method that changes the object must keep it, so none of them has to repeat it:
+
+```ts
+export class Account {
+  constructor(public balance: int) {
+    total();
+    requires(0 <= balance && balance <= 1000);
+    invariant(0 <= this.balance && this.balance <= 1000);
+  }
+
+  withdraw(n: int): void {
+    total();
+    modifies(this);
+    requires(0 <= n && n <= this.balance);
+    ensures(() => this.balance === old(this.balance) - n);
+    this.balance -= n;
+  }
+}
+```
+
+Fields can also be changed from outside, so callers prove the facts before each call. A function that is given an `Account` therefore needs them in its own `requires`. A child class has the facts of its parent and can add more, but then it can't replace a method of the parent that has a contract, because callers of the parent don't know the new facts. After catching an error from a method that changes its object, the facts are no longer known. An async method has to make them true again by the time it ends, but other code may see the object while they are not, during an `await`.
 
 ### Functions that throw
 
@@ -163,7 +185,7 @@ In a contract, `===` on a `T` means "the same value", with the same contents. Co
 
 ## Proved utilities
 
-`tsproof/std` has 140 small functions for integers, numbers, arrays, strings, objects used as dictionaries and values of unknown type. Those that only move items around, or that take a function to compare them, work on arrays of any type. Most others work on `int[]`. Each one is proved to do what its contract says, for every allowed input.
+`tsproof/std` has 147 small functions for integers, numbers, arrays, strings, objects used as dictionaries and values of unknown type. Those that only move items around, or that take a function to compare them, work on arrays of any type. Most others work on `int[]`. Each one is proved to do what its contract says, for every allowed input.
 
 ```ts
 // Load everything.
@@ -232,16 +254,16 @@ The [VS Code extension](editors/vscode) shows which functions are proved, and wh
 - **Values:** `int`, `number`, `boolean`, `string`, plain records, arrays of any of these (also nested), optional fields, `null` and `undefined`, `Map` and `Set` with `int`, `string` or `boolean` keys, literal types, unions, and class instances.
 - **Operators:** arithmetic, comparison, `&&`, `||`, `!`, `??`, `?.`, `? :`, `typeof`, and `&`, `|`, `^`, `~`, `<<`, `>>` and `>>>` on `int`.
 - **Statements:** `let` and `const`, `if`, `switch`, `while`, `for`, `for...of` over arrays, `array.entries()`, a `Map` or a `Set`, `break`, `continue`, `throw` with a built-in error, `try` with `catch` but not `finally`, destructuring with defaults, and assignment to variables, array items and fields.
-- **Objects:** `new` for your own classes (see [class methods](#class-methods)), and copying and merging with `{ ...a, ...b }`.
+- **Objects:** `new` for your own classes (see [class methods](#class-methods)), copying and merging with `{ ...a, ...b }`, and deep copies with `structuredClone(x)`. That is refused for class instances and functions, which it does not keep, and where two parts could be the same object, because they would be in the copy too.
 - **`Map` and `Set`:** `get`, `has`, `set`, `add`, `delete`, `clear` and `size`. `new Map(other)`, `new Set(items)`, `[...set]`, `[...map.keys()]` and `[...map.values()]` make copies and lists. Nothing is known about the order of the keys. The size of `new Set(items)` is known to be `items.length` if nothing is repeated, and otherwise only to be less. See [maps.ts](examples/verified/maps.ts).
 - **Objects as dictionaries:** `Record<string, T>` and `{ [key: string]: T }`, with `o[key]`, `o.name`, `delete`, `in`, `Object.hasOwn`, `Object.keys`, `Object.values`, and `for...of` over `Object.entries(o)`. Every object already has names such as `toString`, so check `Object.hasOwn(o, key)` before reading a key that could be one of them. `for...in` is not supported.
 - **Random values:** `Math.random()`, known only to be at least 0 and below 1, and `Math.floor(Math.random() * n)` as an `int`. What is proved holds for every outcome.
 - **Calls:** recursion, functions and methods with contracts, some `Math` and `Number` functions, `slice`, `push` and `pop` on arrays, `sort` (below), `join` on `string[]`, `every`, `some`, `find`, `findIndex`, `map`, `filter` and `reduce` with an arrow function written in place, and most string methods (below).
-- **Strings:** `<`, `<=`, `>`, `>=`, `includes`, `startsWith`, `endsWith`, `indexOf`, `lastIndexOf`, `charAt`, `charCodeAt`, `slice`, `replace` and `replaceAll` with two strings, `repeat`, `padStart`, `padEnd`, `split` by text that is not empty, `trim`, `trimStart`, `trimEnd`, and `toUpperCase` and `toLowerCase` on text that is proved to be ASCII. New text given to `replace` must be proved to have no `$`, which JavaScript treats specially. `String(x)`, `x.toString()` and `${x}` work for `int` and `boolean`.
+- **Strings:** `<`, `<=`, `>`, `>=`, `includes`, `startsWith`, `endsWith`, `indexOf`, `lastIndexOf`, `charAt`, `charCodeAt`, `slice`, `replace` and `replaceAll` with two strings, `repeat`, `padStart`, `padEnd`, `split` by text that is not empty, `trim`, `trimStart`, `trimEnd`, and `toUpperCase` and `toLowerCase` on text that is proved to be ASCII. New text given to `replace` must be proved to have no `$`, which JavaScript treats specially. `String(x)`, `x.toString()` and `${x}` work for `int` and `boolean`. `parseInt(text, 10)` works on text that is proved to be 1 to 15 digits; `parseIntOr` from the library checks that for you.
 - **Sorting:** `xs.sort((a, b) => a.key - b.key)`, or `b.key - a.key` to go down, where the key is an `int`, and `texts.sort()` for strings. Items that may be `undefined` are refused, because JavaScript puts those last without asking the function.
 - **Whole numbers and fractions:** `int` and `number` are not mixed, except that a length can be used among numbers, as in `total / xs.length`. `Math.round`, `Math.floor`, `Math.ceil` and `Math.trunc` work on both, and `Object.is` compares two values of type `number`.
 - **Values of unknown type:** a parameter can be `unknown`. `typeof`, `Array.isArray` and `===` against a simple value tell what it is, and a function can be a type guard (`x is string`). A guard is never trusted: using the value as a string is proved from the guard's contract. Callers can pass simple values, but not objects or an `int` that isn't written out. Items and fields of an unknown array or object can't be read.
-- **Async functions:** with a contract about the value they resolve to, and `await` on a direct call of another async function that has one. `throws` covers rejection. Other code runs during an `await` and could change anything it shares, so parameters must be simple values, and a result that is an array or object must be `fresh()`. Async methods, `Promise.all` and calls without `await` are refused.
+- **Async functions:** with a contract about the value they resolve to, and `await` on a direct call of another async function that has one. `const [a, b] = await Promise.all([load(1), load(2)])` works for calls that only take simple values. `throws` covers rejection. Other code runs during an `await` and could change any array or object that was passed in, or `this`, so after it nothing is known about their contents: check again before relying on them. In such a function, give each awaited value a name of its own, and loop with an index instead of `for...of`. A result that is an array or object must be `fresh()`. Calls without `await` are refused.
 - **Generic functions:** proved once for every type (see [above](#generic-functions)). Generic interfaces and type aliases work too, but not generic classes.
 - **Functions as parameters:** a parameter can be a function that takes and returns any of these values. Contracts can call it. Callers pass an arrow function, or the name of a `total()` function that has a contract.
 
