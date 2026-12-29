@@ -2060,6 +2060,39 @@ finiteOr(1 / 0, 7); // 7
 Proved about the result `r`:
 - `Object.is(r, typeof x === "number" && Number.isFinite(x) ? x : other)`
 
+### `intOr(x: unknown, other: int): int`
+
+`x` if it is a whole number in the safe range, or else `other`. Text such as "5" is not converted.
+
+```ts
+intOr("5", 0); // 0
+```
+
+Proved about the result `r`:
+- `(typeof x === "number" && Number.isSafeInteger(x) ? r === x : r === other)`
+
+### `isStrings(x: unknown): x is string[]`
+
+Whether `x` is an array with only strings in it. An array with holes is not.
+
+```ts
+isStrings(["a", 1]); // false
+```
+
+Proved about the result `r`:
+- `r === (Array.isArray(x) && forall(0, x.length, (i) => typeof x[i] === "string"))`
+
+### `isNumbers(x: unknown): x is number[]`
+
+Whether `x` is an array with only numbers in it. An array with holes is not.
+
+```ts
+isNumbers([1, 2.5]); // true
+```
+
+Proved about the result `r`:
+- `r === (Array.isArray(x) && forall(0, x.length, (i) => typeof x[i] === "number"))`
+
 ## For contracts only
 
 These define what totals and counts mean. Calling them in running code throws an error.

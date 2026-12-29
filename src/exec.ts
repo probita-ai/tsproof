@@ -2,7 +2,7 @@ import ts from "typescript";
 import { CLASSES, type Fn, THIS, classSort, baseClass, collectionSort, contractName, isSuperCall, resolveSymbol, simple, sortOf } from "./frontend.ts";
 import {
   OTHER, ASCII, SHARED, TooNarrow, ambiguous, and, type ArrayVal, type FnSort, type Lit, MAX_SAFE, type MapSort, type MapVal, SPACE, type RecordVal, type Scalar, type Sort, Unsupported, type Val, assemble, blank, couldBe, covers, exactly, fill, holdsAggregate, inRange, isGeneric, isScalar,
-  itemAt, leaves, loosen, sameSort, seal, shapeOf, showSort, smtDouble, smtInt, smtScalar, smtString, takes, unionOf, valueAt, widen,
+  itemAt, leaves, loosen, sameSort, seal, shapeOf, showSort, smtDouble, smtInt, smtScalar, smtString, takes, UNKNOWN, isUnknown, unionOf, valueAt, widen,
 } from "./values.ts";
 import { type FnGoals, type Generator, type Obligation, isRandom } from "./vcgen.ts";
 
@@ -111,6 +111,9 @@ export class Exec {
   private loopVars = new Set<ts.Symbol>();
   /** Names for the arbitrary item in `each`. They are always bound again, so they never leak out of it. */
   private positions = new Set<string>();
+  /** This body uses an unknown value as an object with known fields, or copies such an object as a whole. */
+  private guarded = false;
+  private copied = false;
   /** Whether a contract here speaks of `sameItems`. Counting items costs time, so it is only done then. */
   private counts = false;
   /** Whether a contract or the code here uses `join` or `split`. */
@@ -709,7 +712,114 @@ export class Exec {
     return sure ?? fit[0] ?? -1;
   }
 
+  // ---- values of unknown type ----
+
+  /** A solver array over all values that are not simple. What it holds for one of them is fixed, but not known. */
+  private about(what: string, type: string): string {
+    const sort = `(Array TsAny ${type})`, name = this.g.bagName(sort, `unknown ${what}`);
+    this.out.decls.set(name, sort);
+    // One name for everything, so it means the same for each item of an array.
+    this.positions.add(name);
+    return name;
+  }
+  /** What `typeof` gives for a value that is not simple: always one of these four. */
+  private kindOf(x: string): string {
+    const k = `(select ${this.about("kind", "String")} ${x})`;
+    return `(ite (= ${k} "function") ${k} (ite (= ${k} "symbol") ${k} (ite (= ${k} "bigint") ${k} "object")))`;
+  }
+  /** An unknown value as the simple type that the compiler has worked out for it here. That is then proved. */
+  private typed(v: Val, e: ts.Expression, st: State, m: Mode): Val {
+    if (!this.inner(v, st)) return v;
+    const f = this.checker.getTypeAtLocation(e).flags, k = f & ts.TypeFlags.StringLike ? "string" : f & ts.TypeFlags.NumberLike ? "number" : f & ts.TypeFlags.BooleanLike ? "bool" : undefined;
+    return k ? this.coerce(v, { k }, e, st, m) : v;
+  }
+  private inner(v0: Val, st: State): { tag: string; at: number; x: string } | undefined {
+    const v = this.view(v0, st.heap), at = v.k === "union" ? v.alts.findIndex((a) => (a.k === "opaque" || (a.k === "absent" && a.sort.k === "opaque")) && (a.k === "absent" ? (a.sort as { id: number }).id : a.id) === OTHER) : -1;
+    if (v.k !== "union" || at < 0) return undefined;
+    const a = v.alts[at]!;
+    return { tag: v.tag, at, x: a.k === "opaque" ? a.parts[0]! : "ts_any" };
+  }
+  /** The solver's name for an unknown object or array, once that is what it is proved to be. */
+  private opened(v: Val, array: boolean, at: ts.Node, st: State, m: Mode): string | undefined {
+    const u = this.inner(v, st);
+    if (!u) return undefined;
+    if (m.specBody) throw new Unsupported(at, "a spec function cannot look inside a value of unknown type");
+    const is = array ? this.isArray(v, at, st, m) as { t: string } : { t: `(and (= ${u.tag} ${u.at}) (or (= ${this.kindOf(u.x)} "object") (= ${this.kindOf(u.x)} "function")))` };
+    if (!m.contract) this.prove("type", `is an ${array ? "array" : "object"}: ${at.getText()}`, at, is.t, st);
+    return u.x;
+  }
+  private listOf(x: string, st: State, m: Mode): ArrayVal {
+    const len = `(select ${this.about("length", "Int")} ${x})`;
+    if (!m.quant) st.facts.push(`(<= 0 ${len} ${MAX_LENGTH})`);
+    const list: ArrayVal = { k: "array", elem: UNKNOWN, cols: leaves(UNKNOWN).map((l, i) => `(select ${this.about(`item ${i}`, `(Array Int ${l})`)} ${x})`), len };
+    if (!m.quant) st.facts.push(this.sane(list));
+    return list;
+  }
+  /** `key in x`, which also finds what an object has from its class. */
+  private present(x: string, key: string): string { return `(select (select ${this.about("in", "(Array String Bool)")} ${x}) ${key})`; }
+  /** `x[key]`, which is undefined exactly when that is what is there or nothing is. */
+  private part(x: string, key: string, at: ts.Node, st: State, m: Mode): Val {
+    const v = assemble(UNKNOWN, leaves(UNKNOWN).map((l, i) => `(select (select ${this.about(`field ${i}`, `(Array String ${l})`)} ${x}) ${key})`));
+    if (!m.quant) st.facts.push(...this.known(v));
+    return this.ite(this.present(x, key), v, { k: "undefined" }, at, st, m);
+  }
+  /** Whether the compiler knows this expression as an array. That decides which of its members are meant, and is proved. */
+  private listed0(e: ts.Node): boolean { const t = this.checker.getNonNullableType(this.checker.getTypeAtLocation(e)); return this.checker.isArrayType(t) || this.checker.isTupleType(t); }
+  private asList(v: Val, e: ts.Node, st: State, m: Mode, items = false): Val {
+    if (!this.inner(v, st) || !this.listed0(e)) return v;
+    const f = items ? this.checker.getIndexTypeOfType(this.checker.getNonNullableType(this.checker.getTypeAtLocation(e)), ts.IndexKind.Number)?.flags ?? 0 : 0;
+    const k = f & ts.TypeFlags.String ? "string" : f & ts.TypeFlags.Number ? "number" : f & ts.TypeFlags.Boolean ? "bool" : undefined;
+    if (k) return this.coerce(v, { k: "array", elem: { k } }, e, st, m);
+    return this.listOf(this.opened(v, true, e, st, m)!, st, m);
+  }
+  /**
+   * A guard shows what reading a field gives. It says nothing about other fields, or about where a field comes from, and
+   * both matter for a copy: `{ n: 1, ...x }` can replace n, and what x has from its class is left out. So one body cannot do
+   * both, in any order, because a loop can turn the order around.
+   */
+  private whole(at: ts.Node, use: "guarded" | "copied"): void {
+    this[use] = true;
+    if (this.guarded && this.copied) throw new Unsupported(at, "an object that came from an unknown value may have more fields than its type says, so it cannot be copied with '...' or structuredClone in the same function; write out the fields, as in { name: x.name }");
+  }
+  /** The whole number that a double stands for, which is only known when the double is a safe integer. */
+  private wholeOf(t: string): { n: string; safe: string; link: string } {
+    const ints = this.g.bagName("(Array Float64 Int)", "whole"), n = `(select ${ints} ${t})`;
+    this.out.decls.set(ints, "(Array Float64 Int)");
+    this.positions.add(ints);
+    const safe = `(and (fp.leq (fp.abs ${t}) ${smtDouble(Number(MAX_SAFE))}) (fp.eq ${t} (fp.roundToIntegral RTZ ${t})))`;
+    return { n, safe, link: `(=> ${safe} (and ${inRange(n)} (fp.eq ((_ to_fp 11 53) RNE (to_real ${n})) ${t})))` };
+  }
+  /** Use an unknown value as a type that has parts or is a whole number. Each part must be proved to fit. */
+  private shaped(v: Extract<Val, { k: "union" }>, to: Sort, at: ts.Node, st: State, m: Mode): Val {
+    const wants = to.k === "union" ? to.alts : [to];
+    const deep = wants.filter((s) => s.k === "array" || s.k === "map" || s.k === "record"), alts = [...v.alts], u = this.inner(v, st)!;
+    const whole = wants.some((s) => s.k === "int") ? v.alts.findIndex((a) => a.k === "number") : -1;
+    if (whole >= 0) alts[whole] = this.under(`(= ${v.tag} ${whole})`, st, (s) => {
+      const t = (v.alts[whole] as { t: string }).t, { n, safe, link } = this.wholeOf(t);
+      if (!m.contract) this.prove("type", `is a safe integer: ${at.getText()}`, at, safe, s);
+      if (!m.quant && !m.specBody) s.facts.push(link);
+      return { k: "int", t: n };
+    });
+    if (deep.length > 1) throw new Unsupported(at, `an unknown value cannot be used as ${showSort(to)} here, because it has more than one kind of object; test which one it is and use that type`);
+    const s = deep[0];
+    if (s && alts[u.at]!.k !== "absent") alts[u.at] = this.under(`(= ${v.tag} ${u.at})`, st, (inside) => {
+      if (s.k === "map" || (s.k === "record" && s.cls !== undefined)) throw new Unsupported(at, `an unknown value cannot be used as ${showSort(s)} here, only as an array or an object with known fields`);
+      const x = this.opened(v, s.k === "array", at, inside, m)!;
+      if (s.k === "record") this.whole(at, "guarded");
+      if (s.k === "record") return { k: "record", name: s.name, fields: Object.fromEntries(Object.entries(s.fields).map(([f, t]) => [f, this.coerce(this.part(x, smtString(f), at, inside, m), t, at, inside, m)])) };
+      const xs = this.listOf(x, inside, m);
+      if (isUnknown(s.elem)) return xs;
+      const n = (UNKNOWN as Extract<Sort, { k: "union" }>).alts.findIndex((a) => a.k === s.elem.k);
+      if (n < 0 || !isScalar(s.elem) || s.elem.of) throw new Unsupported(at, `an unknown value cannot be used as ${showSort(s)} here, only as an array of number, string, boolean or unknown; go through the items instead`);
+      const i = this.g.fresh("i");
+      if (!m.contract) this.prove("type", `every item is a ${showSort(s.elem)}: ${at.getText()}`, at, `(forall ((${i} Int)) (=> (and (<= 0 ${i}) (< ${i} ${xs.len})) (= (select ${xs.cols[0]} ${i}) ${n})))`, inside);
+      return { k: "array", elem: s.elem, cols: [xs.cols[n + 1]!], len: xs.len };
+    });
+    return { ...v, alts };
+  }
+
   coerce(v: Val, to: Sort, at: ts.Node, st: State, m: Mode): Val {
+    if (v.k === "union" && this.inner(v, st) && !isUnknown(to) && to.k !== "opaque") v = this.shaped(v, to, at, st, m);
     const fail = (): never => {
       const from = this.view(v, st.heap);
       const hint = from.k === "int" && to.k === "number" ? " (int and number are modelled differently and are not mixed; use one of them throughout)"
@@ -1196,7 +1306,7 @@ export class Exec {
     if (ts.isStringLiteral(e) || ts.isNoSubstitutionTemplateLiteral(e)) return { k: "string", t: smtString(e.text), lit: e.text };
     if (ts.isTemplateExpression(e)) {
       const parts = [smtString(e.head.text), ...e.templateSpans.flatMap((s) => {
-        return [(this.asText(this.eval(s.expression, st, m), s, st, m) as { t: string }).t, smtString(s.literal.text)];
+        return [(this.asText(this.typed(this.eval(s.expression, st, m), s.expression, st, m), s, st, m) as { t: string }).t, smtString(s.literal.text)];
       })];
       return { k: "string", t: `(str.++ ${parts.join(" ")})` };
     }
@@ -1277,6 +1387,10 @@ export class Exec {
   }
 
   private element(o: Val, e: ts.ElementAccessExpression, st: State, m: Mode): Val {
+    if (this.inner(o, st)) {
+      if (!this.listed0(e.expression)) return this.part(this.opened(o, false, e.expression, st, m)!, this.str(e.argumentExpression, st, m), e, st, m);
+      o = this.asList(o, e.expression, st, m);
+    }
     const a = this.as(o, (x) => x.k === "array" || (x.k === "map" && !!x.dict), e.expression, st, m);
     if (a.k === "map") return this.lookup(a, this.str(e.argumentExpression, st, m), e, st, m);
     if (a.k !== "array") throw new Unsupported(e, "only arrays and dictionaries can be indexed");
@@ -1301,10 +1415,8 @@ export class Exec {
     const kind = (x: Val): Val => {
       const y = x.k === "absent" ? this.shell(x.sort) : x;
       if (y.k !== "opaque" || y.id !== OTHER) return str(name(x));
-      if (m.quant || m.specBody) throw new Unsupported(at, "typeof an unknown value is not supported inside forall, exists or a spec function");
-      const sort = "(Array TsAny String)", kinds = this.g.bagName(sort), t = `(select ${kinds} ${y.parts[0] ?? "ts_any"})`;
-      this.out.decls.set(kinds, sort);
-      st.facts.push(`(or ${["object", "function", "symbol", "bigint"].map((n) => `(= ${t} "${n}")`).join(" ")})`);
+      if (m.specBody) throw new Unsupported(at, "typeof an unknown value is not supported inside a spec function");
+      const t = this.kindOf(y.parts[0] ?? "ts_any");
       return { k: "string", t };
     };
     if (v.k !== "union") return kind(v);
@@ -1315,9 +1427,11 @@ export class Exec {
     const v = this.view(v0, st.heap), test = (x: Val): string => {
       const y = x.k === "absent" ? this.shell(x.sort) : this.view(x, st.heap);
       if (y.k !== "opaque") return String(y.k === "array");
-      if (y.id !== OTHER || m.quant || m.specBody) throw new Unsupported(at, "Array.isArray is not supported here");
+      if (y.id !== OTHER || m.specBody) throw new Unsupported(at, "Array.isArray is not supported here");
       const sort = "(Array TsAny Bool)", arrays = this.g.bagName(sort);
       this.out.decls.set(arrays, sort);
+      this.positions.add(arrays);
+      if (!m.quant && y.parts[0]) st.facts.push(`(=> (select ${arrays} ${y.parts[0]}) (= ${this.kindOf(y.parts[0])} "object"))`);
       return `(select ${arrays} ${y.parts[0] ?? "ts_any"})`;
     };
     return { k: "bool", t: v.k === "union" ? v.alts.slice(0, -1).reduceRight((rest, a, i) => `(ite (= ${v.tag} ${i}) ${test(a)} ${rest})`, test(v.alts.at(-1)!)) : test(v) };
@@ -1351,6 +1465,11 @@ export class Exec {
       if (!m.quant && !m.specBody) st.facts.push(`(<= ${t} ${MAX_SAFE})`);
       return { k: "int", t };
     };
+    if (this.inner(o0, st)) {
+      const type = this.checker.getTypeAtLocation(owner);
+      if (this.listed0(owner)) o0 = this.asList(o0, owner, st, m);
+      else if (!(type.flags & ts.TypeFlags.StringLike)) return this.part(this.opened(o0, false, owner, st, m)!, smtString(name), e, st, m);
+    }
     const o = this.view(o0, st.heap);
     if (o0.k === "ref" && o0.id === this.self && o.k === "record" && o.fields[name]?.k === "absent") throw new Unsupported(e, `'${name}' is read before it is set`);
     if (o.k !== "union") return read(o);
@@ -1407,14 +1526,17 @@ export class Exec {
       return this.ite(c, b, kept, e, st, m);
     }
     if (op === K.InKeyword) {
-      const o = this.as(this.eval(e.right, st, m), (x) => x.k === "map" && !!x.dict, e.right, st, m);
+      const right = this.eval(e.right, st, m);
+      if (this.inner(right, st)) return { k: "bool", t: this.present(this.opened(right, false, e.right, st, m)!, this.str(e.left, st, m)) };
+      const o = this.as(right, (x) => x.k === "map" && !!x.dict, e.right, st, m);
       if (o.k !== "map" || !o.dict) throw new Unsupported(e, "'in' works on dictionaries, such as Record<string, int>");
       const k = this.str(e.left, st, m);
       this.ownName(o, k, e, st, m);
       return { k: "bool", t: `(select ${o.has} ${k})` };
     }
     if (op === K.EqualsToken || COMPOUND.has(op)) throw new Unsupported(e, "assignment is only supported as a statement");
-    const [left, right] = [this.eval(e.left, st, m), this.eval(e.right, st, m)];
+    const same = op === K.EqualsEqualsEqualsToken || op === K.ExclamationEqualsEqualsToken, side = (x: ts.Expression): Val => { const v = this.eval(x, st, m); return same ? v : this.typed(v, x, st, m); };
+    const [left, right] = [side(e.left), side(e.right)];
     return this.arith(op, right.k === "number" ? this.lengthAsNumber(e.left, left) : left, left.k === "number" ? this.lengthAsNumber(e.right, right) : right, e, st, m);
   }
 
@@ -1424,10 +1546,20 @@ export class Exec {
       const v = this.view(v0, st.heap);
       return v.k === "union" ? v.alts.flatMap((x, i) => (x.k === "absent" ? [] : [[`(= ${v.tag} ${i})`, this.view(x, st.heap)] as [string, Val]])) : [[undefined, v]];
     };
-    const cases: string[] = [];
+    const cases: string[] = [], loose = this.inner(a0, st) !== undefined || this.inner(b0, st) !== undefined;
     for (const [ca, x] of alts(a0)) for (const [cb, y] of alts(b0)) {
       const conds = [ca, cb].filter((c): c is string => c !== undefined);
       if (isScalar(x) && isScalar(y)) {
+        // Every whole number in the safe range is a double exactly, so the two are equal when the double is safe and
+        // stands for that number. Outside the range, which only a contract can reach, the number is rounded first.
+        const [n, d] = x.k === "int" ? [x, y] : [y, x];
+        if (loose && n.k === "int" && n.lit === undefined && d.k === "number") {
+          const w = this.wholeOf(d.t);
+          if (!m.quant && !m.specBody) st.facts.push(w.link);
+          conds.push(`(ite ${inRange(n.t)} (and ${w.safe} (= ${w.n} ${n.t})) (fp.eq ((_ to_fp 11 53) RNE (to_real ${n.t})) ${d.t}))`);
+          cases.push(`(and ${conds.join(" ")})`);
+          continue;
+        }
         const [p, q] = this.unify(x, y, at, st, m) as [typeof x, typeof y];
         if (p.k !== q.k) continue;
         conds.push(`(${p.k === "number" ? "fp.eq" : "="} ${p.t} ${q.t})`);
@@ -1550,6 +1682,7 @@ export class Exec {
       if (ts.isSpreadAssignment(p)) {
         const v = this.view(this.eval(p.expression, st, m), st.heap);
         if (v.k !== "record" || v.cls !== undefined) throw new Unsupported(p, "only a plain object can be spread here");
+        if (!v.literal) this.whole(p, "copied");
         for (const [f, x] of Object.entries(v.fields)) {
           // A field that is missing leaves the earlier one alone, and one set to undefined replaces it. The two look the same here.
           if (fields.has(f) && this.accepts(this.sortOfVal(x, st.heap), "undefined")) throw new Unsupported(p, `'${f}' may be missing or undefined here, and only one of those would replace the earlier '${f}'; write it out`);
@@ -2367,6 +2500,7 @@ export class Exec {
       if (name === "isNaN") return { k: "bool", t: isNum ? `(fp.isNaN ${v.t})` : "false" };
       const finite = isNum ? `(not (or (fp.isNaN ${v.t}) (fp.isInfinite ${v.t})))` : "true";
       if (name === "isFinite") return { k: "bool", t: finite };
+      if (name === "isSafeInteger") return { k: "bool", t: isNum ? `(and (fp.leq (fp.abs ${v.t}) ${smtDouble(Number(MAX_SAFE))}) (fp.eq ${v.t} (fp.roundToIntegral RTZ ${v.t})))` : inRange(v.t) };
       if (name === "isInteger") return { k: "bool", t: isNum ? `(and ${finite} (fp.eq ${v.t} (fp.roundToIntegral RTZ ${v.t})))` : "true" };
     }
     return no();
@@ -2426,6 +2560,7 @@ export class Exec {
       if (s.k === "fn" || s.k === "opaque" || (s.k === "record" && s.cls !== undefined)) throw new Unsupported(e, `structuredClone does not keep a ${s.k === "record" ? `${s.name} object of its class` : showSort(s)}, so copy it another way`);
       if (s.k === "union") { s.alts.forEach((a) => visit(a, own)); return; }
       if (s.k !== "array" && s.k !== "map" && s.k !== "record") return;
+      if (s.k === "record") this.whole(e, "copied");
       parts.push(s);
       if (own) deep.add(s);
       if (s.k === "array") visit(s.elem, false);
@@ -2464,7 +2599,7 @@ export class Exec {
       return this.made(out, st, m);
     }
     if (name === "toString" && args.length === 0) return this.asText(this.eval(f.expression, st, m), e, st, m);
-    const target = this.eval(f.expression, st, m);
+    const target = this.typed(this.asList(this.eval(f.expression, st, m), f.expression, st, m, true), f.expression, st, m);
     const o = this.as(target, (x) => x.k === "string" || x.k === "array" || x.k === "map", f.expression, st, m);
     if (o.k === "map") return this.mapMethod(e, name, target, o, st, m, alone) ?? no();
     if (o.k === "string") {
@@ -3005,7 +3140,7 @@ export class Exec {
       name = parts[1];
     }
     if (!ts.isIdentifier(name)) throw new Unsupported(name, "write for (const item of array)");
-    const source = this.eval(entries ?? s.expression, st, CODE);
+    const source = this.asList(this.eval(entries ?? s.expression, st, CODE), entries ?? s.expression, st, CODE, true);
     const xs = this.as(source, (x) => x.k === "array", s.expression, st, CODE);
     if (xs.k !== "array") throw new Unsupported(s.expression, `for...of works on arrays, not ${showSort(xs)}`);
     const outer = st.index;

@@ -1,7 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import ts from "typescript";
-import { type Lit, OTHER, type Sort, Unsupported, fill, isScalar, leaves, showSort, unionOf } from "./values.ts";
+import { type Lit, type Sort, UNKNOWN, Unsupported, fill, isScalar, leaves, showSort, unionOf } from "./values.ts";
 
 export interface Fn {
   id: number;
@@ -209,7 +209,7 @@ export const sortOf = (checker: ts.TypeChecker, t: ts.TypeNode, depth = 0): Sort
     case ts.SyntaxKind.StringKeyword: return { k: "string" };
     case ts.SyntaxKind.VoidKeyword: return { k: "void" };
     case ts.SyntaxKind.UndefinedKeyword: return { k: "undefined" };
-    case ts.SyntaxKind.UnknownKeyword: return { k: "union", name: "unknown", alts: [{ k: "number" }, { k: "string" }, { k: "bool" }, { k: "undefined" }, { k: "null" }, { k: "opaque", name: "object", id: OTHER }] };
+    case ts.SyntaxKind.UnknownKeyword: return UNKNOWN;
   }
   // A type guard gives a boolean. What it says about the type is checked again wherever that is relied on.
   if (ts.isTypePredicateNode(t) && !t.assertsModifier) return { k: "bool" };

@@ -225,6 +225,14 @@ test("random picks reach every value and stay in range", () => {
   assert.deepEqual([...new Set(Array.from({ length: 300 }, () => std.sample(["a", "b"])))].sort(), ["a", "b"]);
 });
 
+test("checks of unknown values agree with plain JavaScript", () => {
+  const hole: unknown[] = [];
+  hole[1] = "a";
+  for (const x of [1, -0, 1.5, 2 ** 53, NaN, Infinity, "5", null, undefined, {}, [], ["a"], ["a", 1], [1, NaN], hole, { length: 0 }, () => 1]) {
+    assert.deepEqual([std.intOr(x, 7), std.isStrings(x), std.isNumbers(x)], [Number.isSafeInteger(x) ? x : 7, Array.isArray(x) && Array.from(x).every((y) => typeof y === "string"), Array.isArray(x) && Array.from(x).every((y) => typeof y === "number")]);
+  }
+});
+
 test("text helpers agree with plain JavaScript", () => {
   const parts = ["a", "b", "Z", "Q", "7", "0", " ", "-", "_", "<", "&", '"', "'", ">", "\u00e9", "\u0661"], entities: Record<string, string> = { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" };
   for (let k = 0; k < 20000; k++) {

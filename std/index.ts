@@ -20,7 +20,7 @@ export {
   isSorted, sort, sortBy, sortByDescending, sortText, sortedIndex, sortedIndexOf, sortedLastIndex, sortedLastIndexOf, sortedUnique,
 } from "./sorted.ts";
 export {
-  finiteOr, isBoolean, isNullish, isNumber, isObject, isString, stringOr,
+  finiteOr, intOr, isBoolean, isNullish, isNumber, isNumbers, isObject, isString, isStrings, stringOr,
 } from "./unknown.ts";
 export {
   after, before, camelCase, capitalize, escape, isDigits, joinWords, kebabCase, lowerFirst, pad, padEnd, padStart, parseIntOr, removePrefix, removeSuffix, repeat, repeatTo, snakeCase, trimEnd, trimStart, truncate,

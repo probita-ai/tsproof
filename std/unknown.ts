@@ -1,4 +1,4 @@
-import { ensures, total } from "tsproof";
+import { ensures, forall, index, type int, invariant, total } from "tsproof";
 
 /**
  * Whether `x` is a string.
@@ -68,4 +68,45 @@ export const finiteOr = (x: unknown, other: number): number => {
   total();
   ensures((r) => Object.is(r, typeof x === "number" && Number.isFinite(x) ? x : other));
   return typeof x === "number" && Number.isFinite(x) ? x : other;
+};
+
+/**
+ * `x` if it is a whole number in the safe range, or else `other`. Text such as "5" is not converted.
+ * @example intOr("5", 0)
+ */
+export const intOr = (x: unknown, other: int): int => {
+  total();
+  ensures((r) => (typeof x === "number" && Number.isSafeInteger(x) ? r === x : r === other));
+  if (typeof x === "number" && Number.isSafeInteger(x)) return x;
+  return other;
+};
+
+/**
+ * Whether `x` is an array with only strings in it. An array with holes is not.
+ * @example isStrings(["a", 1])
+ */
+export const isStrings = (x: unknown): x is string[] => {
+  total();
+  ensures((r) => r === (Array.isArray(x) && forall(0, x.length, (i) => typeof x[i] === "string")));
+  if (!Array.isArray(x)) return false;
+  for (const item of x) {
+    invariant(forall(0, index(), (i) => typeof x[i] === "string"));
+    if (typeof item !== "string") return false;
+  }
+  return true;
+};
+
+/**
+ * Whether `x` is an array with only numbers in it. An array with holes is not.
+ * @example isNumbers([1, 2.5])
+ */
+export const isNumbers = (x: unknown): x is number[] => {
+  total();
+  ensures((r) => r === (Array.isArray(x) && forall(0, x.length, (i) => typeof x[i] === "number")));
+  if (!Array.isArray(x)) return false;
+  for (const item of x) {
+    invariant(forall(0, index(), (i) => typeof x[i] === "number"));
+    if (typeof item !== "number") return false;
+  }
+  return true;
 };

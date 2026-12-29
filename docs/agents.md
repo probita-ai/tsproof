@@ -204,6 +204,10 @@ In a contract, test that a value is there before using it: `r !== undefined && r
 
 If several methods need the same `requires(this.…)` and `ensures(() => this.…)`, write it once as `invariant(…)` in the constructor. It may only speak of `this`, not of the parameters. If a method then fails with `ensures` at that line, the method breaks the fact: fix the method. If a call fails with `precondition`, the object was changed from outside, or was passed in without the fact in `requires`.
 
+## Values of unknown type
+
+Test before each step: `typeof x === "object" && x !== null && "name" in x && typeof x.name === "string"`. Put the same tests in the `ensures` of a type guard. If using the guarded value fails with `type`, the guard does not promise that field: add the test to the guard and to its contract. Do not write `as`. To copy the guarded object, write out its fields; `{ ...x }` and `structuredClone(x)` are refused in that function. For an array of text or numbers, use `isStrings` or `isNumbers` from `tsproof/std`.
+
 ## Arrays of objects and arrays
 
 Items that are objects or arrays can be read, added and replaced, but not changed in place:
