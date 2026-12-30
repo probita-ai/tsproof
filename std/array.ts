@@ -21,7 +21,7 @@ export const countTo = (xs: readonly int[], target: int, n: int): int => {
 export const first = <T>(xs: readonly T[]): T => {
   total();
   requires(xs.length > 0);
-  ensures((r) => r === xs[0]!);
+  ensures((r: T) => r === xs[0]!);
   return xs[0]!;
 };
 
@@ -32,7 +32,7 @@ export const first = <T>(xs: readonly T[]): T => {
 export const last = <T>(xs: readonly T[]): T => {
   total();
   requires(xs.length > 0);
-  ensures((r) => r === xs[xs.length - 1]!);
+  ensures((r: T) => r === xs[xs.length - 1]!);
   return xs[xs.length - 1]!;
 };
 
@@ -43,7 +43,7 @@ export const last = <T>(xs: readonly T[]): T => {
 export const nth = <T>(xs: readonly T[], i: int): T => {
   total();
   requires(-xs.length <= i && i < xs.length);
-  ensures((r) => r === (i >= 0 ? xs[i]! : xs[xs.length + i]!));
+  ensures((r: T) => r === (i >= 0 ? xs[i]! : xs[xs.length + i]!));
   return i >= 0 ? xs[i]! : xs[xs.length + i]!;
 };
 
@@ -55,7 +55,7 @@ export const sum = (xs: readonly int[]): int => {
   total();
   requires(xs.length <= 1_000_000);
   requires(forall(0, xs.length, (i) => -1_000_000_000 <= xs[i]! && xs[i]! <= 1_000_000_000));
-  ensures((r) => r === sumTo(xs, xs.length));
+  ensures((r: int) => r === sumTo(xs, xs.length));
   let acc = 0;
   for (const x of xs) {
     invariant(acc === sumTo(xs, index()));
@@ -72,8 +72,8 @@ export const sum = (xs: readonly int[]): int => {
 export const min = (xs: readonly int[]): int => {
   total();
   requires(xs.length > 0);
-  ensures((r) => forall(0, xs.length, (i) => r <= xs[i]!));
-  ensures((r) => exists(0, xs.length, (i) => r === xs[i]!));
+  ensures((r: int) => forall(0, xs.length, (i) => r <= xs[i]!));
+  ensures((r: int) => exists(0, xs.length, (i) => r === xs[i]!));
   return xs[indexOfMin(xs)]!;
 };
 
@@ -84,8 +84,8 @@ export const min = (xs: readonly int[]): int => {
 export const max = (xs: readonly int[]): int => {
   total();
   requires(xs.length > 0);
-  ensures((r) => forall(0, xs.length, (i) => r >= xs[i]!));
-  ensures((r) => exists(0, xs.length, (i) => r === xs[i]!));
+  ensures((r: int) => forall(0, xs.length, (i) => r >= xs[i]!));
+  ensures((r: int) => exists(0, xs.length, (i) => r === xs[i]!));
   return xs[indexOfMax(xs)]!;
 };
 
@@ -96,9 +96,9 @@ export const max = (xs: readonly int[]): int => {
 export const indexOfMin = (xs: readonly int[]): int => {
   total();
   requires(xs.length > 0);
-  ensures((r) => 0 <= r && r < xs.length);
-  ensures((r) => forall(0, xs.length, (i) => xs[r]! <= xs[i]!));
-  ensures((r) => forall(0, r, (i) => xs[r]! < xs[i]!));
+  ensures((r: int) => 0 <= r && r < xs.length);
+  ensures((r: int) => forall(0, xs.length, (i) => xs[r]! <= xs[i]!));
+  ensures((r: int) => forall(0, r, (i) => xs[r]! < xs[i]!));
   let best = 0;
   for (let i = 1; i < xs.length; i++) {
     invariant(0 <= best && best < i && i <= xs.length);
@@ -117,9 +117,9 @@ export const indexOfMin = (xs: readonly int[]): int => {
 export const indexOfMax = (xs: readonly int[]): int => {
   total();
   requires(xs.length > 0);
-  ensures((r) => 0 <= r && r < xs.length);
-  ensures((r) => forall(0, xs.length, (i) => xs[r]! >= xs[i]!));
-  ensures((r) => forall(0, r, (i) => xs[r]! > xs[i]!));
+  ensures((r: int) => 0 <= r && r < xs.length);
+  ensures((r: int) => forall(0, xs.length, (i) => xs[r]! >= xs[i]!));
+  ensures((r: int) => forall(0, r, (i) => xs[r]! > xs[i]!));
   let best = 0;
   for (let i = 1; i < xs.length; i++) {
     invariant(0 <= best && best < i && i <= xs.length);
@@ -137,9 +137,9 @@ export const indexOfMax = (xs: readonly int[]): int => {
  */
 export const indexOf = (xs: readonly int[], target: int): int => {
   total();
-  ensures((r) => -1 <= r && r < xs.length);
-  ensures((r) => implies(r >= 0, xs[r]! === target && forall(0, r, (i) => xs[i]! !== target)));
-  ensures((r) => implies(r === -1, forall(0, xs.length, (i) => xs[i]! !== target)));
+  ensures((r: int) => -1 <= r && r < xs.length);
+  ensures((r: int) => implies(r >= 0, xs[r]! === target && forall(0, r, (i) => xs[i]! !== target)));
+  ensures((r: int) => implies(r === -1, forall(0, xs.length, (i) => xs[i]! !== target)));
   for (let i = 0; i < xs.length; i++) {
     invariant(0 <= i && i <= xs.length);
     invariant(forall(0, i, (k) => xs[k]! !== target));
@@ -155,9 +155,9 @@ export const indexOf = (xs: readonly int[], target: int): int => {
  */
 export const lastIndexOf = (xs: readonly int[], target: int): int => {
   total();
-  ensures((r) => -1 <= r && r < xs.length);
-  ensures((r) => implies(r >= 0, xs[r]! === target && forall(r + 1, xs.length, (i) => xs[i]! !== target)));
-  ensures((r) => implies(r === -1, forall(0, xs.length, (i) => xs[i]! !== target)));
+  ensures((r: int) => -1 <= r && r < xs.length);
+  ensures((r: int) => implies(r >= 0, xs[r]! === target && forall(r + 1, xs.length, (i) => xs[i]! !== target)));
+  ensures((r: int) => implies(r === -1, forall(0, xs.length, (i) => xs[i]! !== target)));
   for (let i = xs.length - 1; i >= 0; i--) {
     invariant(-1 <= i && i < xs.length);
     invariant(forall(i + 1, xs.length, (k) => xs[k]! !== target));
@@ -173,7 +173,7 @@ export const lastIndexOf = (xs: readonly int[], target: int): int => {
  */
 export const includes = (xs: readonly int[], target: int): boolean => {
   total();
-  ensures((r) => r === exists(0, xs.length, (i) => xs[i]! === target));
+  ensures((r: boolean) => r === exists(0, xs.length, (i) => xs[i]! === target));
   for (const x of xs) {
     invariant(forall(0, index(), (i) => xs[i]! !== target));
     if (x === target) return true;
@@ -187,8 +187,8 @@ export const includes = (xs: readonly int[], target: int): boolean => {
  */
 export const count = (xs: readonly int[], target: int): int => {
   total();
-  ensures((r) => r === countTo(xs, target, xs.length));
-  ensures((r) => 0 <= r && r <= xs.length);
+  ensures((r: int) => r === countTo(xs, target, xs.length));
+  ensures((r: int) => 0 <= r && r <= xs.length);
   let n = 0;
   for (const x of xs) {
     invariant(n === countTo(xs, target, index()));
@@ -204,7 +204,7 @@ export const count = (xs: readonly int[], target: int): int => {
  */
 export const equals = (xs: readonly int[], ys: readonly int[]): boolean => {
   total();
-  ensures((r) => r === (xs.length === ys.length && forall(0, xs.length, (i) => xs[i]! === ys[i]!)));
+  ensures((r: boolean) => r === (xs.length === ys.length && forall(0, xs.length, (i) => xs[i]! === ys[i]!)));
   return xs.length === ys.length && startsWith(xs, ys);
 };
 
@@ -214,7 +214,7 @@ export const equals = (xs: readonly int[], ys: readonly int[]): boolean => {
  */
 export const startsWith = (xs: readonly int[], prefix: readonly int[]): boolean => {
   total();
-  ensures((r) => r === (prefix.length <= xs.length && forall(0, prefix.length, (i) => xs[i]! === prefix[i]!)));
+  ensures((r: boolean) => r === (prefix.length <= xs.length && forall(0, prefix.length, (i) => xs[i]! === prefix[i]!)));
   if (prefix.length > xs.length) return false;
   for (let i = 0; i < prefix.length; i++) {
     invariant(0 <= i && i <= prefix.length);
@@ -231,7 +231,7 @@ export const startsWith = (xs: readonly int[], prefix: readonly int[]): boolean 
  */
 export const isUnique = (xs: readonly int[]): boolean => {
   total();
-  ensures((r) => r === forall(0, xs.length, (j) => forall(0, j, (i) => xs[i]! !== xs[j]!)));
+  ensures((r: boolean) => r === forall(0, xs.length, (j) => forall(0, j, (i) => xs[i]! !== xs[j]!)));
   for (let j = 0; j < xs.length; j++) {
     invariant(0 <= j && j <= xs.length);
     invariant(forall(0, j, (b) => forall(0, b, (a) => xs[a]! !== xs[b]!)));
@@ -254,8 +254,8 @@ export const take = <T>(xs: readonly T[], n: int): T[] => {
   total();
   fresh();
   requires(n >= 0);
-  ensures((r) => r.length === Math.min(n, xs.length));
-  ensures((r) => forall(0, r.length, (i) => r[i]! === xs[i]!));
+  ensures((r: T[]) => r.length === Math.min(n, xs.length));
+  ensures((r: T[]) => forall(0, r.length, (i) => r[i]! === xs[i]!));
   return xs.slice(0, n);
 };
 
@@ -267,8 +267,8 @@ export const drop = <T>(xs: readonly T[], n: int): T[] => {
   total();
   fresh();
   requires(n >= 0);
-  ensures((r) => r.length === Math.max(xs.length - n, 0));
-  ensures((r) => forall(0, r.length, (i) => r[i]! === xs[n + i]!));
+  ensures((r: T[]) => r.length === Math.max(xs.length - n, 0));
+  ensures((r: T[]) => forall(0, r.length, (i) => r[i]! === xs[n + i]!));
   return xs.slice(n);
 };
 
@@ -280,9 +280,9 @@ export const concat = <T>(xs: readonly T[], ys: readonly T[]): T[] => {
   total();
   fresh();
   requires(xs.length + ys.length <= 4_294_967_295);
-  ensures((r) => r.length === xs.length + ys.length);
-  ensures((r) => forall(0, xs.length, (i) => r[i]! === xs[i]!));
-  ensures((r) => forall(0, ys.length, (i) => r[xs.length + i]! === ys[i]!));
+  ensures((r: T[]) => r.length === xs.length + ys.length);
+  ensures((r: T[]) => forall(0, xs.length, (i) => r[i]! === xs[i]!));
+  ensures((r: T[]) => forall(0, ys.length, (i) => r[xs.length + i]! === ys[i]!));
   const out = xs.slice();
   for (const y of ys) {
     invariant(out.length === xs.length + index());
@@ -300,10 +300,10 @@ export const concat = <T>(xs: readonly T[], ys: readonly T[]): T[] => {
 export const unique = (xs: readonly int[]): int[] => {
   total();
   fresh();
-  ensures((r) => r.length <= xs.length);
-  ensures((r) => forall(0, r.length, (j) => forall(0, j, (i) => r[i]! !== r[j]!)));
-  ensures((r) => forall(0, r.length, (i) => exists(0, xs.length, (k) => xs[k]! === r[i]!)));
-  ensures((r) => forall(0, xs.length, (k) => exists(0, r.length, (i) => r[i]! === xs[k]!)));
+  ensures((r: int[]) => r.length <= xs.length);
+  ensures((r: int[]) => forall(0, r.length, (j) => forall(0, j, (i) => r[i]! !== r[j]!)));
+  ensures((r: int[]) => forall(0, r.length, (i) => exists(0, xs.length, (k) => xs[k]! === r[i]!)));
+  ensures((r: int[]) => forall(0, xs.length, (k) => exists(0, r.length, (i) => r[i]! === xs[k]!)));
   const out: int[] = [];
   for (const x of xs) {
     invariant(out.length <= index());
@@ -355,8 +355,8 @@ export const swap = <T>(xs: T[], i: int, j: int): void => {
 export const tail = <T>(xs: readonly T[]): T[] => {
   total();
   fresh();
-  ensures((r) => r.length === Math.max(xs.length - 1, 0));
-  ensures((r) => forall(0, r.length, (i) => r[i]! === xs[i + 1]!));
+  ensures((r: T[]) => r.length === Math.max(xs.length - 1, 0));
+  ensures((r: T[]) => forall(0, r.length, (i) => r[i]! === xs[i + 1]!));
   return xs.slice(1);
 };
 
@@ -367,8 +367,8 @@ export const tail = <T>(xs: readonly T[]): T[] => {
 export const initial = <T>(xs: readonly T[]): T[] => {
   total();
   fresh();
-  ensures((r) => r.length === Math.max(xs.length - 1, 0));
-  ensures((r) => forall(0, r.length, (i) => r[i]! === xs[i]!));
+  ensures((r: T[]) => r.length === Math.max(xs.length - 1, 0));
+  ensures((r: T[]) => forall(0, r.length, (i) => r[i]! === xs[i]!));
   return dropRight(xs, 1);
 };
 
@@ -380,8 +380,8 @@ export const takeRight = <T>(xs: readonly T[], n: int): T[] => {
   total();
   fresh();
   requires(n >= 0);
-  ensures((r) => r.length === Math.min(n, xs.length));
-  ensures((r) => forall(0, r.length, (i) => r[i]! === xs[xs.length - r.length + i]!));
+  ensures((r: T[]) => r.length === Math.min(n, xs.length));
+  ensures((r: T[]) => forall(0, r.length, (i) => r[i]! === xs[xs.length - r.length + i]!));
   return xs.slice(Math.max(xs.length - n, 0));
 };
 
@@ -393,8 +393,8 @@ export const dropRight = <T>(xs: readonly T[], n: int): T[] => {
   total();
   fresh();
   requires(n >= 0);
-  ensures((r) => r.length === Math.max(xs.length - n, 0));
-  ensures((r) => forall(0, r.length, (i) => r[i]! === xs[i]!));
+  ensures((r: T[]) => r.length === Math.max(xs.length - n, 0));
+  ensures((r: T[]) => forall(0, r.length, (i) => r[i]! === xs[i]!));
   return xs.slice(0, Math.max(xs.length - n, 0));
 };
 
@@ -405,9 +405,9 @@ export const dropRight = <T>(xs: readonly T[], n: int): T[] => {
 export const without = (xs: readonly int[], value: int): int[] => {
   total();
   fresh();
-  ensures((r) => r.length === xs.length - countTo(xs, value, xs.length));
-  ensures((r) => forall(0, r.length, (i) => r[i]! !== value && exists(0, xs.length, (k) => xs[k]! === r[i]!)));
-  ensures((r) => forall(0, xs.length, (k) => xs[k]! === value || exists(0, r.length, (i) => r[i]! === xs[k]!)));
+  ensures((r: int[]) => r.length === xs.length - countTo(xs, value, xs.length));
+  ensures((r: int[]) => forall(0, r.length, (i) => r[i]! !== value && exists(0, xs.length, (k) => xs[k]! === r[i]!)));
+  ensures((r: int[]) => forall(0, xs.length, (k) => xs[k]! === value || exists(0, r.length, (i) => r[i]! === xs[k]!)));
   const out: int[] = [];
   for (const x of xs) {
     invariant(out.length === index() - countTo(xs, value, index()) && out.length <= index());
@@ -430,9 +430,9 @@ export const without = (xs: readonly int[], value: int): int[] => {
 export const compact = (xs: readonly int[]): int[] => {
   total();
   fresh();
-  ensures((r) => r.length === xs.length - countTo(xs, 0, xs.length));
-  ensures((r) => forall(0, r.length, (i) => r[i]! !== 0 && exists(0, xs.length, (k) => xs[k]! === r[i]!)));
-  ensures((r) => forall(0, xs.length, (k) => xs[k]! === 0 || exists(0, r.length, (i) => r[i]! === xs[k]!)));
+  ensures((r: int[]) => r.length === xs.length - countTo(xs, 0, xs.length));
+  ensures((r: int[]) => forall(0, r.length, (i) => r[i]! !== 0 && exists(0, xs.length, (k) => xs[k]! === r[i]!)));
+  ensures((r: int[]) => forall(0, xs.length, (k) => xs[k]! === 0 || exists(0, r.length, (i) => r[i]! === xs[k]!)));
   return without(xs, 0);
 };
 
@@ -443,10 +443,10 @@ export const compact = (xs: readonly int[]): int[] => {
 export const difference = (xs: readonly int[], ys: readonly int[]): int[] => {
   total();
   fresh();
-  ensures((r) => r.length <= xs.length);
-  ensures((r) => forall(0, r.length, (i) => exists(0, xs.length, (k) => xs[k]! === r[i]!)));
-  ensures((r) => forall(0, r.length, (i) => forall(0, ys.length, (k) => ys[k]! !== r[i]!)));
-  ensures((r) => forall(0, xs.length, (k) => exists(0, ys.length, (j) => ys[j]! === xs[k]!) || exists(0, r.length, (i) => r[i]! === xs[k]!)));
+  ensures((r: int[]) => r.length <= xs.length);
+  ensures((r: int[]) => forall(0, r.length, (i) => exists(0, xs.length, (k) => xs[k]! === r[i]!)));
+  ensures((r: int[]) => forall(0, r.length, (i) => forall(0, ys.length, (k) => ys[k]! !== r[i]!)));
+  ensures((r: int[]) => forall(0, xs.length, (k) => exists(0, ys.length, (j) => ys[j]! === xs[k]!) || exists(0, r.length, (i) => r[i]! === xs[k]!)));
   const out: int[] = [];
   for (const x of xs) {
     invariant(out.length <= index());
@@ -465,10 +465,10 @@ export const difference = (xs: readonly int[], ys: readonly int[]): int[] => {
 export const intersection = (xs: readonly int[], ys: readonly int[]): int[] => {
   total();
   fresh();
-  ensures((r) => forall(0, r.length, (j) => forall(0, j, (i) => r[i]! !== r[j]!)));
-  ensures((r) => forall(0, r.length, (i) => exists(0, xs.length, (k) => xs[k]! === r[i]!)));
-  ensures((r) => forall(0, r.length, (i) => exists(0, ys.length, (k) => ys[k]! === r[i]!)));
-  ensures((r) => forall(0, xs.length, (k) => forall(0, ys.length, (j) => implies(xs[k]! === ys[j]!, exists(0, r.length, (i) => r[i]! === xs[k]!)))));
+  ensures((r: int[]) => forall(0, r.length, (j) => forall(0, j, (i) => r[i]! !== r[j]!)));
+  ensures((r: int[]) => forall(0, r.length, (i) => exists(0, xs.length, (k) => xs[k]! === r[i]!)));
+  ensures((r: int[]) => forall(0, r.length, (i) => exists(0, ys.length, (k) => ys[k]! === r[i]!)));
+  ensures((r: int[]) => forall(0, xs.length, (k) => forall(0, ys.length, (j) => implies(xs[k]! === ys[j]!, exists(0, r.length, (i) => r[i]! === xs[k]!)))));
   const out: int[] = [];
   for (const x of xs) {
     invariant(out.length <= index());
@@ -489,10 +489,10 @@ export const union = (xs: readonly int[], ys: readonly int[]): int[] => {
   total();
   fresh();
   requires(xs.length + ys.length <= 4_294_967_295);
-  ensures((r) => forall(0, r.length, (j) => forall(0, j, (i) => r[i]! !== r[j]!)));
-  ensures((r) => forall(0, r.length, (i) => exists(0, xs.length, (k) => xs[k]! === r[i]!) || exists(0, ys.length, (k) => ys[k]! === r[i]!)));
-  ensures((r) => forall(0, xs.length, (k) => exists(0, r.length, (i) => r[i]! === xs[k]!)));
-  ensures((r) => forall(0, ys.length, (k) => exists(0, r.length, (i) => r[i]! === ys[k]!)));
+  ensures((r: int[]) => forall(0, r.length, (j) => forall(0, j, (i) => r[i]! !== r[j]!)));
+  ensures((r: int[]) => forall(0, r.length, (i) => exists(0, xs.length, (k) => xs[k]! === r[i]!) || exists(0, ys.length, (k) => ys[k]! === r[i]!)));
+  ensures((r: int[]) => forall(0, xs.length, (k) => exists(0, r.length, (i) => r[i]! === xs[k]!)));
+  ensures((r: int[]) => forall(0, ys.length, (k) => exists(0, r.length, (i) => r[i]! === ys[k]!)));
   const all = concat(xs, ys);
   assert(forall(0, xs.length, (k) => all[k]! === xs[k]!));
   assert(forall(0, ys.length, (k) => all[xs.length + k]! === ys[k]!));
@@ -509,10 +509,10 @@ export const xor = (xs: readonly int[], ys: readonly int[]): int[] => {
   total();
   fresh();
   requires(xs.length + ys.length <= 4_294_967_295);
-  ensures((r) => forall(0, r.length, (j) => forall(0, j, (i) => r[i]! !== r[j]!)));
-  ensures((r) => forall(0, r.length, (i) => exists(0, xs.length, (k) => xs[k]! === r[i]!) !== exists(0, ys.length, (k) => ys[k]! === r[i]!)));
-  ensures((r) => forall(0, xs.length, (k) => exists(0, ys.length, (j) => ys[j]! === xs[k]!) || exists(0, r.length, (i) => r[i]! === xs[k]!)));
-  ensures((r) => forall(0, ys.length, (k) => exists(0, xs.length, (j) => xs[j]! === ys[k]!) || exists(0, r.length, (i) => r[i]! === ys[k]!)));
+  ensures((r: int[]) => forall(0, r.length, (j) => forall(0, j, (i) => r[i]! !== r[j]!)));
+  ensures((r: int[]) => forall(0, r.length, (i) => exists(0, xs.length, (k) => xs[k]! === r[i]!) !== exists(0, ys.length, (k) => ys[k]! === r[i]!)));
+  ensures((r: int[]) => forall(0, xs.length, (k) => exists(0, ys.length, (j) => ys[j]! === xs[k]!) || exists(0, r.length, (i) => r[i]! === xs[k]!)));
+  ensures((r: int[]) => forall(0, ys.length, (k) => exists(0, xs.length, (j) => xs[j]! === ys[k]!) || exists(0, r.length, (i) => r[i]! === ys[k]!)));
   return union(difference(xs, ys), difference(ys, xs));
 };
 
@@ -524,8 +524,8 @@ export const range = (start: int, end: int): int[] => {
   total();
   fresh();
   requires(end - start <= 4_294_967_295);
-  ensures((r) => r.length === Math.max(end - start, 0));
-  ensures((r) => forall(0, r.length, (i) => r[i]! === start + i));
+  ensures((r: int[]) => r.length === Math.max(end - start, 0));
+  ensures((r: int[]) => forall(0, r.length, (i) => r[i]! === start + i));
   const out: int[] = [];
   for (let x = start; x < end; x++) {
     invariant(x >= start && (x <= end || x === start));
@@ -568,8 +568,8 @@ export const rangeRight = (start: int, end: int): int[] => {
   total();
   fresh();
   requires(end - start <= 4_294_967_295);
-  ensures((r) => r.length === Math.max(end - start, 0));
-  ensures((r) => forall(0, r.length, (i) => r[i]! === end - 1 - i));
+  ensures((r: int[]) => r.length === Math.max(end - start, 0));
+  ensures((r: int[]) => forall(0, r.length, (i) => r[i]! === end - 1 - i));
   const out = range(start, end);
   reverse(out);
   return out;
@@ -583,8 +583,8 @@ export const at = <T>(xs: readonly T[], positions: readonly int[]): T[] => {
   total();
   fresh();
   requires(forall(0, positions.length, (i) => 0 <= positions[i]! && positions[i]! < xs.length));
-  ensures((r) => r.length === positions.length);
-  ensures((r) => forall(0, r.length, (i) => r[i]! === xs[positions[i]!]!));
+  ensures((r: T[]) => r.length === positions.length);
+  ensures((r: T[]) => forall(0, r.length, (i) => r[i]! === xs[positions[i]!]!));
   return positions.map((p) => xs[p]!);
 };
 
@@ -650,7 +650,7 @@ export const removeAt = <T>(xs: T[], position: int): T => {
   total();
   modifies(xs);
   requires(0 <= position && position < xs.length);
-  ensures((r) => r === old(xs)[position]!);
+  ensures((r: T) => r === old(xs)[position]!);
   ensures(() => xs.length === old(xs).length - 1);
   ensures(() => forall(0, position, (i) => xs[i]! === old(xs)[i]!));
   ensures(() => forall(position, xs.length, (i) => xs[i]! === old(xs)[i + 1]!));
@@ -674,7 +674,7 @@ export const removeAt = <T>(xs: T[], position: int): T => {
 export const sample = <T>(xs: readonly T[]): T => {
   total();
   requires(xs.length > 0);
-  ensures((r) => exists(0, xs.length, (i) => r === xs[i]!));
+  ensures((r: T) => exists(0, xs.length, (i) => r === xs[i]!));
   return xs[Math.floor(Math.random() * xs.length)]!;
 };
 
@@ -685,7 +685,7 @@ export const sample = <T>(xs: readonly T[]): T => {
 export const shuffle = <T>(xs: readonly T[]): T[] => {
   total();
   fresh();
-  ensures((r) => sameItems(r, xs));
+  ensures((r: T[]) => sameItems(r, xs));
   const out = xs.slice();
   for (let i = out.length - 1; i > 0; i--) {
     invariant(i < out.length && sameItems(out, xs));
@@ -705,8 +705,8 @@ export const sampleSize = <T>(xs: readonly T[], n: int): T[] => {
   total();
   fresh();
   requires(n >= 0);
-  ensures((r) => r.length === (n < xs.length ? n : xs.length));
-  ensures((r) => forall(0, r.length, (i) => exists(0, xs.length, (j) => r[i]! === xs[j]!)));
+  ensures((r: T[]) => r.length === (n < xs.length ? n : xs.length));
+  ensures((r: T[]) => forall(0, r.length, (i) => exists(0, xs.length, (j) => r[i]! === xs[j]!)));
   const mixed = shuffle(xs);
   return mixed.slice(0, n);
 };

@@ -21,7 +21,7 @@ ${list("Requires", e.requires)}${list(e.signature.endsWith(": void") ? "Proved a
 
 const CONTRACTS: [string, string][] = [
   ["requires(p)", "Callers must prove `p`. The body may rely on it."],
-  ["ensures((r) => p)", "`p` holds for the returned value `r`."],
+  ["ensures((r: T) => p)", "`p` holds for the returned value `r`. `T` is the return type of the function."],
   ["throws(p)", "The function throws exactly when `p` holds of its arguments."],
   ["total()", "The function always terminates."],
   ["invariant(p)", "In a loop, holds every time the condition is evaluated. In a constructor, holds for every object of the class, before and after each method."],
@@ -115,8 +115,8 @@ dd{margin:0}
 </div>
 <pre>export const max = (a: int, b: int): int =&gt; {
   total();
-  ensures((r) =&gt; r &gt;= a &amp;&amp; r &gt;= b);
-  ensures((r) =&gt; r === a || r === b);
+  ensures((r: int) =&gt; r &gt;= a &amp;&amp; r &gt;= b);
+  ensures((r: int) =&gt; r === a || r === b);
   return a &lt; b ? a : b;
 };
 

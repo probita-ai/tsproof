@@ -1,7 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import ts from "typescript";
-import { type Lit, type Sort, UNKNOWN, Unsupported, fill, isScalar, leaves, showSort, unionOf } from "./values.ts";
+import { type Lit, type Sort, UNKNOWN, Unsupported, fill, isScalar, leaves, sameSort, showSort, unionOf } from "./values.ts";
 
 export interface Fn {
   id: number;
@@ -464,9 +464,16 @@ export const loadProject = (paths: string[], sources?: Sources): Project => {
           }
           if (h === "ensures") {
             if (!arg || !ts.isArrowFunction(arg) || ts.isBlock(arg.body) || arg.parameters.length > 1) {
-              throw new Unsupported(call, "write ensures((result) => condition)");
+              throw new Unsupported(call, "write ensures((r: int) => condition), with the return type of the function");
             }
+            const r = arg.parameters[0];
+            if (r && (!ts.isIdentifier(r.name) || r.questionToken || r.initializer || r.dotDotDotToken)) throw new Unsupported(r, "write the result in ensures as a plain name, as in ensures((r: int) => condition)");
             if (ts.isConstructorDeclaration(node) && arg.parameters.length) throw new Unsupported(call, "write ensures(() => condition) in a constructor, and use this");
+            // The contract is about what the function really returns, so another type here would only mislead the reader and the editor.
+            if (r?.type && r.type.kind !== ts.SyntaxKind.AnyKeyword && !sameSort(sortOf(checker, r.type), fn.ret)) {
+              const ret = node.type && !setter ? (fn.async ? promised(checker, node.type) : node.type) : undefined;
+              throw new Unsupported(r.type, `the function returns ${!ret ? "nothing" : ts.isTypePredicateNode(ret) ? "boolean" : ret.getText()}, so the result cannot be declared as ${r.type.getText()} here`);
+            }
             fn.ensures.push(arg);
           }
         }

@@ -29,7 +29,7 @@ export const sort = (xs: int[]): void => {
 export const reversed = (xs: readonly int[]): int[] => {
   total();
   fresh();
-  ensures((r) => r.length === xs.length && forall(0, xs.length, (i) => r[i]! === xs[xs.length - 1 - i]!));
+  ensures((r: int[]) => r.length === xs.length && forall(0, xs.length, (i) => r[i]! === xs[xs.length - 1 - i]!));
   const out: int[] = [];
   for (let i = xs.length; i > 0; i--) {
     invariant(0 <= i && i <= xs.length && out.length === xs.length - i);

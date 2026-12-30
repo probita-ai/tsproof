@@ -15,9 +15,9 @@ export const chunk = <T>(xs: readonly T[], size: int): T[][] => {
   total();
   fresh();
   requires(size > 0);
-  ensures((r) => xs.length <= r.length * size && (r.length === 0 || (r.length - 1) * size < xs.length));
-  ensures((r) => forall(0, r.length, (i) => r[i]!.length === Math.min(size, xs.length - i * size)));
-  ensures((r) => forall(0, r.length, (i) => forall(0, r[i]!.length, (j) => r[i]![j]! === xs[i * size + j]!)));
+  ensures((r: T[][]) => xs.length <= r.length * size && (r.length === 0 || (r.length - 1) * size < xs.length));
+  ensures((r: T[][]) => forall(0, r.length, (i) => r[i]!.length === Math.min(size, xs.length - i * size)));
+  ensures((r: T[][]) => forall(0, r.length, (i) => forall(0, r[i]!.length, (j) => r[i]![j]! === xs[i * size + j]!)));
   const out: T[][] = [];
   let at = 0;
   while (at < xs.length) {
@@ -41,8 +41,8 @@ export const chunk = <T>(xs: readonly T[], size: int): T[][] => {
 export const zip = <T>(xs: readonly T[], ys: readonly T[]): T[][] => {
   total();
   fresh();
-  ensures((r) => r.length === Math.min(xs.length, ys.length));
-  ensures((r) => forall(0, r.length, (i) => r[i]!.length === 2 && r[i]![0]! === xs[i]! && r[i]![1]! === ys[i]!));
+  ensures((r: T[][]) => r.length === Math.min(xs.length, ys.length));
+  ensures((r: T[][]) => forall(0, r.length, (i) => r[i]!.length === 2 && r[i]![0]! === xs[i]! && r[i]![1]! === ys[i]!));
   const out: T[][] = [];
   for (let i = 0; i < xs.length && i < ys.length; i++) {
     invariant(0 <= i && i <= xs.length && i <= ys.length && out.length === i);
@@ -60,8 +60,8 @@ export const zip = <T>(xs: readonly T[], ys: readonly T[]): T[][] => {
 export const zipWith = <A, B, C>(xs: readonly A[], ys: readonly B[], join: (x: A, y: B) => C): C[] => {
   total();
   fresh();
-  ensures((r) => r.length === Math.min(xs.length, ys.length));
-  ensures((r) => forall(0, r.length, (i) => r[i]! === join(xs[i]!, ys[i]!)));
+  ensures((r: C[]) => r.length === Math.min(xs.length, ys.length));
+  ensures((r: C[]) => forall(0, r.length, (i) => r[i]! === join(xs[i]!, ys[i]!)));
   const out: C[] = [];
   for (let i = 0; i < xs.length && i < ys.length; i++) {
     invariant(0 <= i && i <= xs.length && i <= ys.length && out.length === i);
@@ -80,8 +80,8 @@ export const column = <T>(rows: readonly (readonly T[])[], position: int): T[] =
   total();
   fresh();
   requires(position >= 0 && forall(0, rows.length, (i) => position < rows[i]!.length));
-  ensures((r) => r.length === rows.length);
-  ensures((r) => forall(0, r.length, (i) => r[i]! === rows[i]![position]!));
+  ensures((r: T[]) => r.length === rows.length);
+  ensures((r: T[]) => forall(0, r.length, (i) => r[i]! === rows[i]![position]!));
   return rows.map((row) => row[position]!);
 };
 
@@ -93,8 +93,8 @@ export const unzip = <T>(rows: readonly (readonly T[])[], width: int): T[][] => 
   total();
   fresh();
   requires(0 <= width && width <= 4_294_967_295 && forall(0, rows.length, (i) => rows[i]!.length === width));
-  ensures((r) => r.length === width);
-  ensures((r) => forall(0, r.length, (j) => r[j]!.length === rows.length && forall(0, rows.length, (i) => r[j]![i]! === rows[i]![j]!)));
+  ensures((r: T[][]) => r.length === width);
+  ensures((r: T[][]) => forall(0, r.length, (j) => r[j]!.length === rows.length && forall(0, rows.length, (i) => r[j]![i]! === rows[i]![j]!)));
   const out: T[][] = [];
   for (let j = 0; j < width; j++) {
     invariant(0 <= j && j <= width && out.length === j);
@@ -113,8 +113,8 @@ export const flatten = <T>(xss: readonly (readonly T[])[]): T[] => {
   total();
   fresh();
   requires(forall(0, xss.length + 1, (n) => sizeTo(xss, n) <= 4_294_967_295));
-  ensures((r) => r.length === sizeTo(xss, xss.length));
-  ensures((r) => forall(0, xss.length, (i) => forall(0, xss[i]!.length, (j) => r[sizeTo(xss, i) + j]! === xss[i]![j]!)));
+  ensures((r: T[]) => r.length === sizeTo(xss, xss.length));
+  ensures((r: T[]) => forall(0, xss.length, (i) => forall(0, xss[i]!.length, (j) => r[sizeTo(xss, i) + j]! === xss[i]![j]!)));
   const out: T[] = [];
   for (let n = 0; n < xss.length; n++) {
     invariant(0 <= n && n <= xss.length && out.length === sizeTo(xss, n));
@@ -149,8 +149,8 @@ export const flatMap = <T, U>(xs: readonly T[], make: (x: T) => U[]): U[] => {
   total();
   fresh();
   requires(forall(0, xs.length + 1, (n) => sizeByTo(xs, make, n) <= 4_294_967_295));
-  ensures((r) => r.length === sizeByTo(xs, make, xs.length));
-  ensures((r) => forall(0, xs.length, (i) => forall(0, make(xs[i]!).length, (j) => r[sizeByTo(xs, make, i) + j]! === make(xs[i]!)[j]!)));
+  ensures((r: U[]) => r.length === sizeByTo(xs, make, xs.length));
+  ensures((r: U[]) => forall(0, xs.length, (i) => forall(0, make(xs[i]!).length, (j) => r[sizeByTo(xs, make, i) + j]! === make(xs[i]!)[j]!)));
   const out: U[] = [];
   for (let n = 0; n < xs.length; n++) {
     invariant(0 <= n && n <= xs.length && out.length === sizeByTo(xs, make, n));

@@ -6,7 +6,7 @@ import { assert, decreases, ensures, exists, forall, fresh, implies, index, type
  */
 export const has = <V>(object: Readonly<Record<string, V>>, key: string): boolean => {
   total();
-  ensures((r) => r === (key in object));
+  ensures((r: boolean) => r === (key in object));
   return Object.hasOwn(object, key);
 };
 
@@ -16,7 +16,7 @@ export const has = <V>(object: Readonly<Record<string, V>>, key: string): boolea
  */
 export const get = <V>(object: Readonly<Record<string, V>>, key: string, other: V): V => {
   total();
-  ensures((r) => r === (key in object ? object[key]! : other));
+  ensures((r: V) => r === (key in object ? object[key]! : other));
   return Object.hasOwn(object, key) ? object[key]! : other;
 };
 
@@ -27,9 +27,9 @@ export const get = <V>(object: Readonly<Record<string, V>>, key: string, other: 
 export const keys = <V>(object: Readonly<Record<string, V>>): string[] => {
   total();
   fresh();
-  ensures((r) => forall(0, r.length, (i) => r[i]! in object));
-  ensures((r) => forall(object, (k) => exists(0, r.length, (i) => r[i]! === k)));
-  ensures((r) => forall(0, r.length, (j) => forall(0, j, (i) => r[i]! !== r[j]!)));
+  ensures((r: string[]) => forall(0, r.length, (i) => r[i]! in object));
+  ensures((r: string[]) => forall(object, (k) => exists(0, r.length, (i) => r[i]! === k)));
+  ensures((r: string[]) => forall(0, r.length, (j) => forall(0, j, (i) => r[i]! !== r[j]!)));
   return Object.keys(object);
 };
 
@@ -40,8 +40,8 @@ export const keys = <V>(object: Readonly<Record<string, V>>): string[] => {
 export const values = <V>(object: Readonly<Record<string, V>>): V[] => {
   total();
   fresh();
-  ensures((r) => forall(0, r.length, (i) => exists(object, (k) => object[k]! === r[i]!)));
-  ensures((r) => forall(object, (k) => exists(0, r.length, (i) => r[i]! === object[k]!)));
+  ensures((r: V[]) => forall(0, r.length, (i) => exists(object, (k) => object[k]! === r[i]!)));
+  ensures((r: V[]) => forall(object, (k) => exists(0, r.length, (i) => r[i]! === object[k]!)));
   return Object.values(object);
 };
 
@@ -51,7 +51,7 @@ export const values = <V>(object: Readonly<Record<string, V>>): V[] => {
  */
 export const isEmpty = <V>(object: Readonly<Record<string, V>>): boolean => {
   total();
-  ensures((r) => r === forall(object, (_k) => false));
+  ensures((r: boolean) => r === forall(object, (_k) => false));
   return Object.keys(object).length === 0;
 };
 
@@ -63,9 +63,9 @@ export const assign = <V>(a: Readonly<Record<string, V>>, b: Readonly<Record<str
   total();
   fresh();
   requires(!("__proto__" in b));
-  ensures((r) => forall(r, (k) => k in a || k in b));
-  ensures((r) => forall(b, (k) => k in r && r[k] === b[k]));
-  ensures((r) => forall(a, (k) => k in r && (k in b || r[k] === a[k])));
+  ensures((r: Record<string, V>) => forall(r, (k) => k in a || k in b));
+  ensures((r: Record<string, V>) => forall(b, (k) => k in r && r[k] === b[k]));
+  ensures((r: Record<string, V>) => forall(a, (k) => k in r && (k in b || r[k] === a[k])));
   const out: Record<string, V> = { ...a }, names = Object.keys(b);
   for (const name of names) {
     invariant(forall(out, (k) => k in a || k in b) && forall(a, (k) => k in out && (k in b || out[k] === a[k])));
@@ -83,9 +83,9 @@ export const defaults = <V>(object: Readonly<Record<string, V>>, other: Readonly
   total();
   fresh();
   requires(!("__proto__" in object));
-  ensures((r) => forall(r, (k) => k in object || k in other));
-  ensures((r) => forall(object, (k) => k in r && r[k] === object[k]));
-  ensures((r) => forall(other, (k) => k in r && (k in object || r[k] === other[k])));
+  ensures((r: Record<string, V>) => forall(r, (k) => k in object || k in other));
+  ensures((r: Record<string, V>) => forall(object, (k) => k in r && r[k] === object[k]));
+  ensures((r: Record<string, V>) => forall(other, (k) => k in r && (k in object || r[k] === other[k])));
   return assign(other, object);
 };
 
@@ -97,8 +97,8 @@ export const pick = <V>(object: Readonly<Record<string, V>>, names: readonly str
   total();
   fresh();
   requires(forall(0, names.length, (i) => names[i]! !== "__proto__"));
-  ensures((r) => forall(r, (k) => k in object && r[k] === object[k] && exists(0, names.length, (i) => names[i]! === k)));
-  ensures((r) => forall(0, names.length, (i) => implies(names[i]! in object, names[i]! in r)));
+  ensures((r: Record<string, V>) => forall(r, (k) => k in object && r[k] === object[k] && exists(0, names.length, (i) => names[i]! === k)));
+  ensures((r: Record<string, V>) => forall(0, names.length, (i) => implies(names[i]! in object, names[i]! in r)));
   const out: Record<string, V> = {};
   for (const name of names) {
     invariant(forall(out, (k) => k in object && out[k] === object[k] && exists(0, index(), (i) => names[i]! === k)));
@@ -115,8 +115,8 @@ export const pick = <V>(object: Readonly<Record<string, V>>, names: readonly str
 export const omit = <V>(object: Readonly<Record<string, V>>, names: readonly string[]): Record<string, V> => {
   total();
   fresh();
-  ensures((r) => forall(r, (k) => k in object && r[k] === object[k]) && forall(0, names.length, (i) => !(names[i]! in r)));
-  ensures((r) => forall(object, (k) => k in r || exists(0, names.length, (i) => names[i]! === k)));
+  ensures((r: Record<string, V>) => forall(r, (k) => k in object && r[k] === object[k]) && forall(0, names.length, (i) => !(names[i]! in r)));
+  ensures((r: Record<string, V>) => forall(object, (k) => k in r || exists(0, names.length, (i) => names[i]! === k)));
   const out: Record<string, V> = { ...object };
   for (const name of names) {
     invariant(forall(out, (k) => k in object && out[k] === object[k]) && forall(0, index(), (i) => !(names[i]! in out)));
@@ -134,8 +134,8 @@ export const pickBy = <V>(object: Readonly<Record<string, V>>, test: (value: V) 
   total();
   fresh();
   requires(!("__proto__" in object));
-  ensures((r) => forall(r, (k) => k in object && r[k] === object[k] && test(object[k]!)));
-  ensures((r) => forall(object, (k) => implies(test(object[k]!), k in r)));
+  ensures((r: Record<string, V>) => forall(r, (k) => k in object && r[k] === object[k] && test(object[k]!)));
+  ensures((r: Record<string, V>) => forall(object, (k) => implies(test(object[k]!), k in r)));
   const out: Record<string, V> = {}, names = Object.keys(object);
   for (const name of names) {
     invariant(forall(out, (k) => k in object && out[k] === object[k] && test(object[k]!)));
@@ -153,8 +153,8 @@ export const omitBy = <V>(object: Readonly<Record<string, V>>, test: (value: V) 
   total();
   fresh();
   requires(!("__proto__" in object));
-  ensures((r) => forall(r, (k) => k in object && r[k] === object[k] && !test(object[k]!)));
-  ensures((r) => forall(object, (k) => test(object[k]!) || k in r));
+  ensures((r: Record<string, V>) => forall(r, (k) => k in object && r[k] === object[k] && !test(object[k]!)));
+  ensures((r: Record<string, V>) => forall(object, (k) => test(object[k]!) || k in r));
   const out: Record<string, V> = {}, names = Object.keys(object);
   for (const name of names) {
     invariant(forall(out, (k) => k in object && out[k] === object[k] && !test(object[k]!)));
@@ -172,7 +172,7 @@ export const mapValues = <V, R>(object: Readonly<Record<string, V>>, change: (va
   total();
   fresh();
   requires(!("__proto__" in object));
-  ensures((r) => forall(r, (k) => k in object && r[k] === change(object[k]!)) && forall(object, (k) => k in r));
+  ensures((r: Record<string, R>) => forall(r, (k) => k in object && r[k] === change(object[k]!)) && forall(object, (k) => k in r));
   const out: Record<string, R> = {}, names = Object.keys(object);
   for (const name of names) {
     invariant(forall(out, (k) => k in object && out[k] === change(object[k]!)));
@@ -190,7 +190,7 @@ export const invert = (object: Readonly<Record<string, string>>): Record<string,
   total();
   fresh();
   requires(forall(object, (k) => object[k]! !== "__proto__"));
-  ensures((r) => forall(r, (k) => r[k]! in object && object[r[k]!] === k) && forall(object, (k) => object[k]! in r));
+  ensures((r: Record<string, string>) => forall(r, (k) => r[k]! in object && object[r[k]!] === k) && forall(object, (k) => object[k]! in r));
   const out: Record<string, string> = {}, names = Object.keys(object);
   for (const name of names) {
     invariant(forall(out, (k) => out[k]! in object && object[out[k]!] === k));
@@ -206,7 +206,7 @@ export const invert = (object: Readonly<Record<string, string>>): Record<string,
  */
 export const findKey = <V>(object: Readonly<Record<string, V>>, test: (value: V) => boolean): string | undefined => {
   total();
-  ensures((r) => (r === undefined ? forall(object, (k) => !test(object[k]!)) : r in object && test(object[r]!)));
+  ensures((r: string | undefined) => (r === undefined ? forall(object, (k) => !test(object[k]!)) : r in object && test(object[r]!)));
   const names = Object.keys(object);
   for (const name of names) {
     invariant(forall(0, index(), (i) => !test(object[names[i]!]!)));
@@ -223,8 +223,8 @@ export const zipObject = <V>(names: readonly string[], values: readonly V[]): Re
   total();
   fresh();
   requires(names.length <= values.length && forall(0, names.length, (i) => names[i]! !== "__proto__"));
-  ensures((r) => forall(0, names.length, (i) => names[i]! in r));
-  ensures((r) => forall(r, (k) => exists(0, names.length, (i) => names[i]! === k && r[k] === values[i]!)));
+  ensures((r: Record<string, V>) => forall(0, names.length, (i) => names[i]! in r));
+  ensures((r: Record<string, V>) => forall(r, (k) => exists(0, names.length, (i) => names[i]! === k && r[k] === values[i]!)));
   const out: Record<string, V> = {};
   for (let n = 0; n < names.length; n++) {
     invariant(0 <= n && n <= names.length && forall(0, n, (i) => names[i]! in out));
@@ -250,8 +250,8 @@ export const countBy = <T>(xs: readonly T[], name: (x: T) => string): Record<str
   total();
   fresh();
   requires(forall(0, xs.length, (i) => name(xs[i]!) !== "__proto__"));
-  ensures((r) => forall(0, xs.length, (i) => name(xs[i]!) in r && r[name(xs[i]!)] === countNameTo(xs, name, name(xs[i]!), xs.length)));
-  ensures((r) => forall(r, (k) => r[k]! > 0 && exists(0, xs.length, (i) => name(xs[i]!) === k)));
+  ensures((r: Record<string, int>) => forall(0, xs.length, (i) => name(xs[i]!) in r && r[name(xs[i]!)] === countNameTo(xs, name, name(xs[i]!), xs.length)));
+  ensures((r: Record<string, int>) => forall(r, (k) => r[k]! > 0 && exists(0, xs.length, (i) => name(xs[i]!) === k)));
   const out: Record<string, int> = {};
   for (const x of xs) {
     invariant(forall(0, index(), (i) => name(xs[i]!) in out));
@@ -271,8 +271,8 @@ export const keyBy = <T>(xs: readonly T[], name: (x: T) => string): Record<strin
   total();
   fresh();
   requires(forall(0, xs.length, (i) => name(xs[i]!) !== "__proto__"));
-  ensures((r) => forall(0, xs.length, (i) => name(xs[i]!) in r));
-  ensures((r) => forall(r, (k) => name(r[k]!) === k && exists(0, xs.length, (i) => xs[i]! === r[k]!)));
+  ensures((r: Record<string, T>) => forall(0, xs.length, (i) => name(xs[i]!) in r));
+  ensures((r: Record<string, T>) => forall(r, (k) => name(r[k]!) === k && exists(0, xs.length, (i) => xs[i]! === r[k]!)));
   const out: Record<string, T> = {};
   for (const x of xs) {
     invariant(forall(0, index(), (i) => name(xs[i]!) in out));
@@ -290,9 +290,9 @@ export const groupBy = <T>(xs: readonly T[], name: (x: T) => string): Record<str
   total();
   fresh();
   requires(forall(0, xs.length, (i) => name(xs[i]!) !== "__proto__"));
-  ensures((r) => forall(0, xs.length, (i) => name(xs[i]!) in r));
-  ensures((r) => forall(r, (k) => forall(0, r[k]!.length, (j) => name(r[k]![j]!) === k)));
-  ensures((r) => forall(0, xs.length, (i) => exists(0, r[name(xs[i]!)]!.length, (j) => r[name(xs[i]!)]![j]! === xs[i]!)));
+  ensures((r: Record<string, T[]>) => forall(0, xs.length, (i) => name(xs[i]!) in r));
+  ensures((r: Record<string, T[]>) => forall(r, (k) => forall(0, r[k]!.length, (j) => name(r[k]![j]!) === k)));
+  ensures((r: Record<string, T[]>) => forall(0, xs.length, (i) => exists(0, r[name(xs[i]!)]!.length, (j) => r[name(xs[i]!)]![j]! === xs[i]!)));
   const out: Record<string, T[]> = {};
   for (const x of xs) {
     invariant(forall(0, index(), (i) => name(xs[i]!) in out));

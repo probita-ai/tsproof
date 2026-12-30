@@ -22,8 +22,8 @@ import { ensures, type int, total } from "tsproof";
 
 export const max = (a: int, b: int): int => {
   total();
-  ensures((r) => r >= a && r >= b);
-  ensures((r) => r === a || r === b);
+  ensures((r: int) => r >= a && r >= b);
+  ensures((r: int) => r === a || r === b);
   return a < b ? a : b; // wrong way round
 };
 ```
@@ -32,7 +32,7 @@ export const max = (a: int, b: int): int => {
 $ npx tsproof check max.ts
 ✗ not proved  max  1/2 goals, total  max.ts:4:20
     ✗ ensures: r >= a && r >= b
-      max.ts:6:18, for the return on line 8
+      max.ts:6:23, for the return on line 8
       counterexample: a = -1, b = 0, result = -1
 ```
 
@@ -60,7 +60,7 @@ Contracts are ordinary function calls at the top of a function or class method, 
 | Contract | Meaning |
 | --- | --- |
 | `requires(p)` | Callers must prove `p`. The body may rely on it. |
-| `ensures((r) => p)` | `p` holds for the returned value `r`. |
+| `ensures((r: T) => p)` | `p` holds for the returned value `r`. `T` is the return type of the function, or the `T` in `Promise<T>`. See [the result](#the-type-of-the-result). |
 | `throws(p)` | The function throws exactly when `p` holds of its arguments. See [below](#functions-that-throw). |
 | `total()` | The function always terminates. |
 | `decreases(n)` | An integer that never goes below 0 and falls on each loop pass or recursive call. Not needed for `for...of`. |
@@ -154,7 +154,7 @@ export const withdraw = (balance: int, amount: int): int => {
   total();
   requires(balance >= 0);
   throws(amount <= 0 || amount > balance);
-  ensures((r) => r === balance - amount && r >= 0);
+  ensures((r: int) => r === balance - amount && r >= 0);
   if (amount <= 0 || amount > balance) throw new RangeError("cannot withdraw this much");
   return balance - amount;
 };
@@ -162,12 +162,18 @@ export const withdraw = (balance: int, amount: int): int => {
 export const tryWithdraw = (balance: int, amount: int): int => {
   total();
   requires(balance >= 0);
-  ensures((r) => r === (0 < amount && amount <= balance ? balance - amount : balance));
+  ensures((r: int) => r === (0 < amount && amount <= balance ? balance - amount : balance));
   try { return withdraw(balance, amount); } catch { return balance; }
 };
 ```
 
 A caller has to rule the condition out, catch the error, or have a `throws` of its own. After a `catch`, tsproof knows what was changed before the error, but not what the error was.
+
+### The type of the result
+
+Write the return type of the function in `ensures((r: int) => …)`. TypeScript can't work it out there, so without it `r` is `any`: your editor can't complete its fields, and doesn't notice that `r === "a"` can never hold for an `int`. tsproof refuses a type that isn't the return type. For a type guard, the type is `boolean`.
+
+Contracts without the type still work, and are proved for the real return type either way.
 
 ### Data from outside
 
@@ -181,8 +187,8 @@ interface User {
 
 export const isUser = (x: unknown): x is User => {
   total();
-  ensures((r) => implies(r, typeof x === "object" && x !== null && "name" in x && typeof x.name === "string"));
-  ensures((r) => implies(r, typeof x === "object" && x !== null && "age" in x && typeof x.age === "number" && Number.isSafeInteger(x.age)));
+  ensures((r: boolean) => implies(r, typeof x === "object" && x !== null && "name" in x && typeof x.name === "string"));
+  ensures((r: boolean) => implies(r, typeof x === "object" && x !== null && "age" in x && typeof x.age === "number" && Number.isSafeInteger(x.age)));
   return typeof x === "object" && x !== null && "name" in x && typeof x.name === "string"
     && "age" in x && typeof x.age === "number" && Number.isSafeInteger(x.age);
 };
@@ -207,7 +213,7 @@ A generic function is proved once, for every type. Each caller gets the contract
 ```ts
 export const last = <T>(xs: readonly T[], otherwise: T): T => {
   total();
-  ensures((r) => r === (xs.length === 0 ? otherwise : xs[xs.length - 1]!));
+  ensures((r: T) => r === (xs.length === 0 ? otherwise : xs[xs.length - 1]!));
   return xs.length === 0 ? otherwise : xs[xs.length - 1]!;
 };
 ```

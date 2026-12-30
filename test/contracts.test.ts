@@ -21,3 +21,36 @@ export const ok_changed = (b: Box): void => { total(); modifies(b); requires(b.n
 export const ok_unchanged = (b: Box): void => { total(); modifies(b); ensures(() => b.n === old(b.n)); };
 export const ok_order = (xs: int[]): void => { total(); modifies(xs); requires(xs.length === 1); ensures(() => forall(0, xs.length, (i) => xs[i]! === 7)); xs[0] = 7; };`), []);
 });
+
+test("the result in a contract can have its type, which must be the return type", async () => {
+  assert.deepEqual(await mismatches(`
+interface Box { n: int; tags: string[] }
+class Counter { n: int; constructor(n: int) { total(); ensures(() => this.n === n); this.n = n; } get(): int { total(); ensures((r: int) => r === this.n); return this.n; } no_wrong(): int { total(); ensures((r: string) => r === "a"); return this.n; } }
+export const ok_int = (a: int): int => { total(); ensures((r: int) => r === a); return a; };
+export const ok_any = (a: int): int => { total(); ensures((r: any) => r === a); return a; };
+export const ok_inner = (xs: int[]): int[] => { total(); fresh(); ensures((r: int[]) => r.length === xs.length && r.every((y, i) => y === xs[i]!)); return xs.slice(); };
+export const ok_readonly = (xs: readonly int[]): readonly int[] => { total(); ensures((r: readonly int[]) => r.length === xs.length); return xs; };
+export const ok_record = (b: Box): Box => { total(); ensures((r: Box) => r.n === b.n && r.tags.length === b.tags.length); return b; };
+export const ok_maybe = (xs: int[]): int | undefined => { total(); ensures((r: int | undefined) => r === (xs.length === 0 ? undefined : xs[0]!)); return xs.length === 0 ? undefined : xs[0]!; };
+export const ok_map = (k: string): Map<string, int> => { total(); fresh(); ensures((r: Map<string, int>) => r.get(k) === 1 && forall(r, (x) => x === k)); const m = new Map<string, int>(); m.set(k, 1); return m; };
+export const ok_guard = (x: unknown): x is string => { total(); ensures((r: boolean) => r === (typeof x === "string")); return typeof x === "string"; };
+export const ok_generic = <T>(x: T, c: boolean): T => { total(); ensures((r: T) => r === x); return x; };
+export const ok_average = (xs: number[]): number => { total(); requires(xs.length > 0); ensures((r: number) => Object.is(r, xs[0]! / xs.length)); return xs[0]! / xs.length; };
+export const ok_later = async (a: int): Promise<int> => { total(); ensures((r: int) => r === a); return a; };
+export const bad_ensures_int = (a: int): int => { total(); ensures((r: int) => r > a); return a; };
+export const no_string = (a: int): int => { total(); ensures((r: string) => r === "a"); return a; };
+export const no_number = (a: int): int => { total(); ensures((r: number) => r === a); return a; };
+export const no_wider = (a: int): int => { total(); ensures((r: int | string) => r === a); return a; };
+export const no_unknown = (a: int): int => { total(); ensures((r: unknown) => r === a); return a; };
+export const no_narrower = (a: int): int | undefined => { total(); ensures((r: int) => r === a); return a; };
+export const no_generic = <T, U>(x: T, y: U): T => { total(); ensures((r: U) => r === y); return x; };
+export const no_promise = async (a: int): Promise<int> => { total(); ensures((r: Promise<int>) => true); return a; };
+export const no_void = (a: int): void => { total(); ensures((r: int) => r > a); };
+export const no_default = (a: int): int => { total(); ensures((r: int = 5) => r === a); return a; };
+export const no_parts = (b: Box): Box => { total(); ensures(({ n }: Box) => n === b.n); return b; };`), []);
+});
+
+test("the compiler finds a mistake in a contract whose result has its type", async () => {
+  const errors = await mismatches(`export const f = (a: int): int => { total(); ensures((r: int) => r === "a" || r >= a); return a; };`);
+  assert.match(errors.join(), /TS2367/);
+});

@@ -14,7 +14,7 @@ export const repeatTo = (s: string, n: int): string => {
 export const repeat = (s: string, n: int): string => {
   total();
   requires(n >= 0);
-  ensures((r) => r === repeatTo(s, n));
+  ensures((r: string) => r === repeatTo(s, n));
   let out = "";
   for (let i = 0; i < n; i++) {
     invariant(0 <= i && i <= n);
@@ -31,8 +31,8 @@ export const repeat = (s: string, n: int): string => {
  */
 export const removePrefix = (s: string, prefix: string): string => {
   total();
-  ensures((r) => implies(s.startsWith(prefix), prefix + r === s));
-  ensures((r) => implies(!s.startsWith(prefix), r === s));
+  ensures((r: string) => implies(s.startsWith(prefix), prefix + r === s));
+  ensures((r: string) => implies(!s.startsWith(prefix), r === s));
   return s.startsWith(prefix) ? s.slice(prefix.length) : s;
 };
 
@@ -42,8 +42,8 @@ export const removePrefix = (s: string, prefix: string): string => {
  */
 export const removeSuffix = (s: string, suffix: string): string => {
   total();
-  ensures((r) => implies(s.endsWith(suffix), r + suffix === s));
-  ensures((r) => implies(!s.endsWith(suffix), r === s));
+  ensures((r: string) => implies(s.endsWith(suffix), r + suffix === s));
+  ensures((r: string) => implies(!s.endsWith(suffix), r === s));
   return s.endsWith(suffix) ? s.slice(0, s.length - suffix.length) : s;
 };
 
@@ -53,8 +53,8 @@ export const removeSuffix = (s: string, suffix: string): string => {
  */
 export const before = (s: string, separator: string): string => {
   total();
-  ensures((r) => implies(s.includes(separator), s.startsWith(r) && r.length === s.indexOf(separator)));
-  ensures((r) => implies(!s.includes(separator), r === s));
+  ensures((r: string) => implies(s.includes(separator), s.startsWith(r) && r.length === s.indexOf(separator)));
+  ensures((r: string) => implies(!s.includes(separator), r === s));
   const at = s.indexOf(separator);
   return at < 0 ? s : s.slice(0, at);
 };
@@ -65,9 +65,9 @@ export const before = (s: string, separator: string): string => {
  */
 export const after = (s: string, separator: string): string => {
   total();
-  ensures((r) => implies(s.includes(separator), s.endsWith(r)));
-  ensures((r) => implies(s.includes(separator), r.length === s.length - s.indexOf(separator) - separator.length));
-  ensures((r) => implies(!s.includes(separator), r === ""));
+  ensures((r: string) => implies(s.includes(separator), s.endsWith(r)));
+  ensures((r: string) => implies(s.includes(separator), r.length === s.length - s.indexOf(separator) - separator.length));
+  ensures((r: string) => implies(!s.includes(separator), r === ""));
   const at = s.indexOf(separator);
   if (at < 0) return "";
   assert(separator.length <= s.length - at);
@@ -81,8 +81,8 @@ export const after = (s: string, separator: string): string => {
 export const truncate = (s: string, max: int): string => {
   total();
   requires(max >= 0);
-  ensures((r) => s.startsWith(r));
-  ensures((r) => r.length === Math.min(s.length, max));
+  ensures((r: string) => s.startsWith(r));
+  ensures((r: string) => r.length === Math.min(s.length, max));
   return s.slice(0, max);
 };
 
@@ -93,8 +93,8 @@ export const truncate = (s: string, max: int): string => {
 export const padStart = (s: string, length: int, fill: string): string => {
   total();
   requires(fill.length === 1);
-  ensures((r) => r.length === Math.max(s.length, length));
-  ensures((r) => r === repeatTo(fill, length - s.length) + s);
+  ensures((r: string) => r.length === Math.max(s.length, length));
+  ensures((r: string) => r === repeatTo(fill, length - s.length) + s);
   let pad = "";
   for (let n = s.length; n < length; n++) {
     invariant(n >= s.length && (n <= length || n === s.length));
@@ -113,8 +113,8 @@ export const padStart = (s: string, length: int, fill: string): string => {
 export const padEnd = (s: string, length: int, fill: string): string => {
   total();
   requires(fill.length === 1);
-  ensures((r) => r.length === Math.max(s.length, length));
-  ensures((r) => r === s + repeatTo(fill, length - s.length));
+  ensures((r: string) => r.length === Math.max(s.length, length));
+  ensures((r: string) => r === s + repeatTo(fill, length - s.length));
   let pad = "";
   for (let n = s.length; n < length; n++) {
     invariant(n >= s.length && (n <= length || n === s.length));
@@ -133,9 +133,9 @@ export const padEnd = (s: string, length: int, fill: string): string => {
 export const trimStart = (s: string, unit: string): string => {
   total();
   requires(unit.length === 1);
-  ensures((r) => s.endsWith(r));
-  ensures((r) => r.charAt(0) !== unit);
-  ensures((r) => forall(0, s.length - r.length, (i) => s.charAt(i) === unit));
+  ensures((r: string) => s.endsWith(r));
+  ensures((r: string) => r.charAt(0) !== unit);
+  ensures((r: string) => forall(0, s.length - r.length, (i) => s.charAt(i) === unit));
   let i = 0;
   while (i < s.length && s.charAt(i) === unit) {
     invariant(0 <= i && i <= s.length);
@@ -153,9 +153,9 @@ export const trimStart = (s: string, unit: string): string => {
 export const trimEnd = (s: string, unit: string): string => {
   total();
   requires(unit.length === 1);
-  ensures((r) => s.startsWith(r));
-  ensures((r) => r.charAt(r.length - 1) !== unit);
-  ensures((r) => forall(r.length, s.length, (i) => s.charAt(i) === unit));
+  ensures((r: string) => s.startsWith(r));
+  ensures((r: string) => r.charAt(r.length - 1) !== unit);
+  ensures((r: string) => forall(r.length, s.length, (i) => s.charAt(i) === unit));
   let n = s.length;
   while (n > 0 && s.charAt(n - 1) === unit) {
     invariant(0 <= n && n <= s.length);
@@ -173,8 +173,8 @@ export const trimEnd = (s: string, unit: string): string => {
 export const pad = (s: string, length: int, fill: string): string => {
   total();
   requires(fill.length === 1);
-  ensures((r) => r.length === Math.max(s.length, length));
-  ensures((r) => r === (length <= s.length ? s : repeatTo(fill, Math.floor((length - s.length) / 2)) + s + repeatTo(fill, length - s.length - Math.floor((length - s.length) / 2))));
+  ensures((r: string) => r.length === Math.max(s.length, length));
+  ensures((r: string) => r === (length <= s.length ? s : repeatTo(fill, Math.floor((length - s.length) / 2)) + s + repeatTo(fill, length - s.length - Math.floor((length - s.length) / 2))));
   if (length <= s.length) return s;
   const missing = length - s.length;
   const left = Math.floor(missing / 2);
@@ -189,7 +189,7 @@ export const pad = (s: string, length: int, fill: string): string => {
 export const capitalize = (text: string): string => {
   total();
   requires(text.charAt(0) <= "\u007f");
-  ensures((r) => r === text.charAt(0).toUpperCase() + text.slice(1));
+  ensures((r: string) => r === text.charAt(0).toUpperCase() + text.slice(1));
   return text.charAt(0).toUpperCase() + text.slice(1);
 };
 
@@ -200,7 +200,7 @@ export const capitalize = (text: string): string => {
 export const lowerFirst = (text: string): string => {
   total();
   requires(text.charAt(0) <= "\u007f");
-  ensures((r) => r === text.charAt(0).toLowerCase() + text.slice(1));
+  ensures((r: string) => r === text.charAt(0).toLowerCase() + text.slice(1));
   return text.charAt(0).toLowerCase() + text.slice(1);
 };
 
@@ -210,7 +210,7 @@ export const lowerFirst = (text: string): string => {
  */
 export const isDigits = (text: string): boolean => {
   total();
-  ensures((r) => r === (text !== "" && forall(0, text.length, (i) => text.charAt(i) >= "0" && text.charAt(i) <= "9")));
+  ensures((r: boolean) => r === (text !== "" && forall(0, text.length, (i) => text.charAt(i) >= "0" && text.charAt(i) <= "9")));
   for (let i = 0; i < text.length; i++) {
     invariant(0 <= i && i <= text.length);
     invariant(forall(0, i, (k) => text.charAt(k) >= "0" && text.charAt(k) <= "9"));
@@ -228,7 +228,7 @@ export const isDigits = (text: string): boolean => {
  */
 export const parseIntOr = (text: string, other: int): int => {
   total();
-  ensures((r) => r === (text !== "" && text.length <= 15 && forall(0, text.length, (i) => text.charAt(i) >= "0" && text.charAt(i) <= "9") ? parseInt(text, 10) : other));
+  ensures((r: int) => r === (text !== "" && text.length <= 15 && forall(0, text.length, (i) => text.charAt(i) >= "0" && text.charAt(i) <= "9") ? parseInt(text, 10) : other));
   return text.length <= 15 && isDigits(text) ? parseInt(text, 10) : other;
 };
 
@@ -238,8 +238,8 @@ export const parseIntOr = (text: string, other: int): int => {
  */
 export const escape = (text: string): string => {
   total();
-  ensures((r) => !r.includes("<") && !r.includes(">") && !r.includes('"') && !r.includes("'"));
-  ensures((r) => implies(forall(0, text.length, (i) => text.charAt(i) !== "&" && text.charAt(i) !== "<" && text.charAt(i) !== ">" && text.charAt(i) !== '"' && text.charAt(i) !== "'"), r === text));
+  ensures((r: string) => !r.includes("<") && !r.includes(">") && !r.includes('"') && !r.includes("'"));
+  ensures((r: string) => implies(forall(0, text.length, (i) => text.charAt(i) !== "&" && text.charAt(i) !== "<" && text.charAt(i) !== ">" && text.charAt(i) !== '"' && text.charAt(i) !== "'"), r === text));
   let out = "";
   for (let i = 0; i < text.length; i++) {
     invariant(0 <= i && i <= text.length);
@@ -256,7 +256,7 @@ export const escape = (text: string): string => {
 const isWordCharacter = (c: string): boolean => {
   total();
   requires(c.length === 1);
-  ensures((r) => r === ((c >= "a" && c <= "z") || (c >= "A" && c <= "Z") || (c >= "0" && c <= "9")));
+  ensures((r: boolean) => r === ((c >= "a" && c <= "z") || (c >= "A" && c <= "Z") || (c >= "0" && c <= "9")));
   return (c >= "a" && c <= "z") || (c >= "A" && c <= "Z") || (c >= "0" && c <= "9");
 };
 
@@ -267,7 +267,7 @@ const isWordCharacter = (c: string): boolean => {
 const startsWord = (text: string, i: int): boolean => {
   total();
   requires(0 <= i && i < text.length);
-  ensures((r) => implies(r, (text.charAt(i) >= "a" && text.charAt(i) <= "z") || (text.charAt(i) >= "A" && text.charAt(i) <= "Z") || (text.charAt(i) >= "0" && text.charAt(i) <= "9")));
+  ensures((r: boolean) => implies(r, (text.charAt(i) >= "a" && text.charAt(i) <= "z") || (text.charAt(i) >= "A" && text.charAt(i) <= "Z") || (text.charAt(i) >= "0" && text.charAt(i) <= "9")));
   const c = text.charAt(i);
   if (!isWordCharacter(c)) return false;
   if (i === 0) return true;
@@ -283,8 +283,8 @@ const startsWord = (text: string, i: int): boolean => {
 const lowerCharacter = (c: string): string => {
   total();
   requires(c.length === 1 && ((c >= "a" && c <= "z") || (c >= "A" && c <= "Z") || (c >= "0" && c <= "9")));
-  ensures((r) => r.length === 1 && ((r >= "a" && r <= "z") || (r >= "0" && r <= "9")) && (r < "A" || r > "Z"));
-  ensures((r) => r === c.toLowerCase());
+  ensures((r: string) => r.length === 1 && ((r >= "a" && r <= "z") || (r >= "0" && r <= "9")) && (r < "A" || r > "Z"));
+  ensures((r: string) => r === c.toLowerCase());
   if (c >= "a" && c <= "z") return c.toLowerCase();
   if (c >= "A" && c <= "Z") return c.toLowerCase();
   return c.toLowerCase();
@@ -294,8 +294,8 @@ const lowerCharacter = (c: string): string => {
 const upperCharacter = (c: string): string => {
   total();
   requires(c.length === 1 && ((c >= "a" && c <= "z") || (c >= "A" && c <= "Z") || (c >= "0" && c <= "9")));
-  ensures((r) => r.length === 1 && ((r >= "A" && r <= "Z") || (r >= "0" && r <= "9")));
-  ensures((r) => r === c.toUpperCase());
+  ensures((r: string) => r.length === 1 && ((r >= "A" && r <= "Z") || (r >= "0" && r <= "9")));
+  ensures((r: string) => r === c.toUpperCase());
   if (c >= "a" && c <= "z") return c.toUpperCase();
   if (c >= "A" && c <= "Z") return c.toUpperCase();
   return c.toUpperCase();
@@ -305,8 +305,8 @@ const upperCharacter = (c: string): string => {
 const addCharacter = (text: string, c: string, test: (c: string) => boolean): string => {
   total();
   requires(c.length === 1 && test(c) && forall(0, text.length, (i) => test(text.charAt(i))));
-  ensures((r) => r === text + c && r.length === text.length + 1 && r.charAt(0) === (text === "" ? c : text.charAt(0)));
-  ensures((r) => forall(0, r.length, (i) => test(r.charAt(i))));
+  ensures((r: string) => r === text + c && r.length === text.length + 1 && r.charAt(0) === (text === "" ? c : text.charAt(0)));
+  ensures((r: string) => forall(0, r.length, (i) => test(r.charAt(i))));
   const r = text + c;
   assert(r.length === text.length + 1 && r.charAt(text.length) === c);
   assert(forall(0, text.length, (i) => r.charAt(i) === text.charAt(i)));
@@ -320,7 +320,7 @@ const addCharacter = (text: string, c: string, test: (c: string) => boolean): st
 export const joinWords = (text: string, separator: string): string => {
   total();
   requires(separator.length === 1);
-  ensures((r) => forall(0, r.length, (i) => (r.charAt(i) >= "a" && r.charAt(i) <= "z") || (r.charAt(i) >= "0" && r.charAt(i) <= "9") || r.charAt(i) === separator));
+  ensures((r: string) => forall(0, r.length, (i) => (r.charAt(i) >= "a" && r.charAt(i) <= "z") || (r.charAt(i) >= "0" && r.charAt(i) <= "9") || r.charAt(i) === separator));
   let out = "";
   for (let i = 0; i < text.length; i++) {
     invariant(0 <= i && i <= text.length);
@@ -341,7 +341,7 @@ export const joinWords = (text: string, separator: string): string => {
  */
 export const kebabCase = (text: string): string => {
   total();
-  ensures((r) => forall(0, r.length, (i) => (r.charAt(i) >= "a" && r.charAt(i) <= "z") || (r.charAt(i) >= "0" && r.charAt(i) <= "9") || r.charAt(i) === "-"));
+  ensures((r: string) => forall(0, r.length, (i) => (r.charAt(i) >= "a" && r.charAt(i) <= "z") || (r.charAt(i) >= "0" && r.charAt(i) <= "9") || r.charAt(i) === "-"));
   return joinWords(text, "-");
 };
 
@@ -351,7 +351,7 @@ export const kebabCase = (text: string): string => {
  */
 export const snakeCase = (text: string): string => {
   total();
-  ensures((r) => forall(0, r.length, (i) => (r.charAt(i) >= "a" && r.charAt(i) <= "z") || (r.charAt(i) >= "0" && r.charAt(i) <= "9") || r.charAt(i) === "_"));
+  ensures((r: string) => forall(0, r.length, (i) => (r.charAt(i) >= "a" && r.charAt(i) <= "z") || (r.charAt(i) >= "0" && r.charAt(i) <= "9") || r.charAt(i) === "_"));
   return joinWords(text, "_");
 };
 
@@ -361,8 +361,8 @@ export const snakeCase = (text: string): string => {
  */
 export const camelCase = (text: string): string => {
   total();
-  ensures((r) => forall(0, r.length, (i) => (r.charAt(i) >= "a" && r.charAt(i) <= "z") || (r.charAt(i) >= "A" && r.charAt(i) <= "Z") || (r.charAt(i) >= "0" && r.charAt(i) <= "9")));
-  ensures((r) => implies(r !== "", r.charAt(0) < "A" || r.charAt(0) > "Z"));
+  ensures((r: string) => forall(0, r.length, (i) => (r.charAt(i) >= "a" && r.charAt(i) <= "z") || (r.charAt(i) >= "A" && r.charAt(i) <= "Z") || (r.charAt(i) >= "0" && r.charAt(i) <= "9")));
+  ensures((r: string) => implies(r !== "", r.charAt(0) < "A" || r.charAt(0) > "Z"));
   let out = "";
   for (let i = 0; i < text.length; i++) {
     invariant(0 <= i && i <= text.length);

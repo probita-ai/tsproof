@@ -6,7 +6,7 @@ import { ensures, forall, index, type int, invariant, total } from "tsproof";
  */
 export const isString = (x: unknown): x is string => {
   total();
-  ensures((r) => r === (typeof x === "string"));
+  ensures((r: boolean) => r === (typeof x === "string"));
   return typeof x === "string";
 };
 
@@ -16,7 +16,7 @@ export const isString = (x: unknown): x is string => {
  */
 export const isNumber = (x: unknown): x is number => {
   total();
-  ensures((r) => r === (typeof x === "number"));
+  ensures((r: boolean) => r === (typeof x === "number"));
   return typeof x === "number";
 };
 
@@ -26,7 +26,7 @@ export const isNumber = (x: unknown): x is number => {
  */
 export const isBoolean = (x: unknown): x is boolean => {
   total();
-  ensures((r) => r === (typeof x === "boolean"));
+  ensures((r: boolean) => r === (typeof x === "boolean"));
   return typeof x === "boolean";
 };
 
@@ -36,7 +36,7 @@ export const isBoolean = (x: unknown): x is boolean => {
  */
 export const isNullish = (x: unknown): x is null | undefined => {
   total();
-  ensures((r) => r === (x === null || x === undefined));
+  ensures((r: boolean) => r === (x === null || x === undefined));
   return x === null || x === undefined;
 };
 
@@ -46,7 +46,7 @@ export const isNullish = (x: unknown): x is null | undefined => {
  */
 export const isObject = (x: unknown): x is object => {
   total();
-  ensures((r) => r === (typeof x === "object" && x !== null));
+  ensures((r: boolean) => r === (typeof x === "object" && x !== null));
   return typeof x === "object" && x !== null;
 };
 
@@ -56,7 +56,7 @@ export const isObject = (x: unknown): x is object => {
  */
 export const stringOr = (x: unknown, other: string): string => {
   total();
-  ensures((r) => r === (typeof x === "string" ? x : other));
+  ensures((r: string) => r === (typeof x === "string" ? x : other));
   return typeof x === "string" ? x : other;
 };
 
@@ -66,7 +66,7 @@ export const stringOr = (x: unknown, other: string): string => {
  */
 export const finiteOr = (x: unknown, other: number): number => {
   total();
-  ensures((r) => Object.is(r, typeof x === "number" && Number.isFinite(x) ? x : other));
+  ensures((r: number) => Object.is(r, typeof x === "number" && Number.isFinite(x) ? x : other));
   return typeof x === "number" && Number.isFinite(x) ? x : other;
 };
 
@@ -76,7 +76,7 @@ export const finiteOr = (x: unknown, other: number): number => {
  */
 export const intOr = (x: unknown, other: int): int => {
   total();
-  ensures((r) => (typeof x === "number" && Number.isSafeInteger(x) ? r === x : r === other));
+  ensures((r: int) => (typeof x === "number" && Number.isSafeInteger(x) ? r === x : r === other));
   if (typeof x === "number" && Number.isSafeInteger(x)) return x;
   return other;
 };
@@ -87,7 +87,7 @@ export const intOr = (x: unknown, other: int): int => {
  */
 export const isStrings = (x: unknown): x is string[] => {
   total();
-  ensures((r) => r === (Array.isArray(x) && forall(0, x.length, (i) => typeof x[i] === "string")));
+  ensures((r: boolean) => r === (Array.isArray(x) && forall(0, x.length, (i) => typeof x[i] === "string")));
   if (!Array.isArray(x)) return false;
   for (const item of x) {
     invariant(forall(0, index(), (i) => typeof x[i] === "string"));
@@ -102,7 +102,7 @@ export const isStrings = (x: unknown): x is string[] => {
  */
 export const isNumbers = (x: unknown): x is number[] => {
   total();
-  ensures((r) => r === (Array.isArray(x) && forall(0, x.length, (i) => typeof x[i] === "number")));
+  ensures((r: boolean) => r === (Array.isArray(x) && forall(0, x.length, (i) => typeof x[i] === "number")));
   if (!Array.isArray(x)) return false;
   for (const item of x) {
     invariant(forall(0, index(), (i) => typeof x[i] === "number"));

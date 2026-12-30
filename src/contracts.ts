@@ -10,7 +10,10 @@ export type int = number;
 /** Precondition. Every verified caller must prove it; the body may rely on it. */
 export const requires = (_condition: boolean): void => {};
 
-/** Postcondition over the return value: `ensures((r) => r >= 0)`. */
+/**
+ * Postcondition over the return value: `ensures((r: int) => r >= 0)`. Write the return type of the function, which
+ * `tsproof check` compares. TypeScript cannot work it out from here, so without it the result is `any`.
+ */
 export const ensures = (_predicate: (result: any) => boolean): void => {};
 
 /**
@@ -57,7 +60,7 @@ export interface Quantifier {
   (lo: int, hi: int, p: (i: int) => boolean): boolean;
   <M extends ReadonlyMap<any, unknown> | ReadonlySet<any> | Readonly<Record<string, unknown>>>(map: M, p: (key: KeyOf<M>) => boolean): boolean;
 }
-/** The type of the keys. The result in `ensures((r) => …)` is any, and so are its keys. */
+/** The type of the keys. A result without a type in `ensures((r) => …)` is any, and so are its keys. */
 export type KeyOf<M> = 0 extends 1 & M ? any : M extends ReadonlyMap<infer K, unknown> ? K : M extends ReadonlySet<infer K> ? K : string;
 
 /** True when `p` holds for every integer i with lo <= i < hi, or for every key of a `Map` or `Set`. Contracts only. */

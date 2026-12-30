@@ -22,8 +22,8 @@ interface Variable { name: string; kind: Kind; param?: boolean; writable?: boole
 const TYPES: Record<Kind, string> = { int: "int", bool: "boolean", number: "number", string: "string", ints: "int[]", point: "Point", maybe: "Point | undefined", points: "Point[]", map: "Map<int, int>", set: "Set<int>" };
 const HEAD = `import { ensures, forall, fresh, type int, index, invariant, decreases, modifies, old, requires, total } from "tsproof";
 interface Point { x: int; y: int }
-const choose = <T>(c: boolean, x: T, y: T): T => { total(); ensures((r) => r === (c ? x : y)); return c ? x : y; };
-const lastOf = <T>(xs: readonly T[], or: T): T => { total(); ensures((r) => r === (xs.length === 0 ? or : xs[xs.length - 1]!)); return xs.length === 0 ? or : xs[xs.length - 1]!; };
+const choose = <T>(c: boolean, x: T, y: T): T => { total(); ensures((r: T) => r === (c ? x : y)); return c ? x : y; };
+const lastOf = <T>(xs: readonly T[], or: T): T => { total(); ensures((r: T) => r === (xs.length === 0 ? or : xs[xs.length - 1]!)); return xs.length === 0 ? or : xs[xs.length - 1]!; };
 const swapEnds = <T>(xs: T[]): void => {
   total(); modifies(xs); requires(xs.length > 0);
   ensures(() => xs.length === old(xs).length && xs[0]! === old(xs)[xs.length - 1]! && xs[xs.length - 1]! === old(xs)[0]! && forall(1, xs.length - 1, (i) => xs[i]! === old(xs)[i]!));

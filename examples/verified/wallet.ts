@@ -22,7 +22,7 @@ export class Wallet {
 
 export const saved = (): int => {
   total();
-  ensures((r) => r === 30);
+  ensures((r: int) => r === 30);
   const wallet = new Wallet(10);
   wallet.add(20);
   return wallet.coins;

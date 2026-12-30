@@ -5,8 +5,8 @@ import { ensures, exists, forall, fresh, implies, index, type int, invariant, mo
 export const countWords = (words: readonly string[]): Map<string, int> => {
   total();
   fresh();
-  ensures((r) => forall(0, words.length, (i) => r.has(words[i]!)));
-  ensures((r) => forall(r, (word) => 1 <= r.get(word)! && r.get(word)! <= words.length));
+  ensures((r: Map<string, int>) => forall(0, words.length, (i) => r.has(words[i]!)));
+  ensures((r: Map<string, int>) => forall(r, (word) => 1 <= r.get(word)! && r.get(word)! <= words.length));
   const counts = new Map<string, int>();
   for (const word of words) {
     invariant(forall(0, index(), (i) => counts.has(words[i]!)));
@@ -20,9 +20,9 @@ export const countWords = (words: readonly string[]): Map<string, int> => {
 export const distinct = (xs: readonly int[]): int[] => {
   total();
   fresh();
-  ensures((r) => forall(0, r.length, (i) => forall(0, i, (j) => r[i]! !== r[j]!)));
-  ensures((r) => forall(0, xs.length, (i) => exists(0, r.length, (j) => r[j]! === xs[i]!)));
-  ensures((r) => forall(0, r.length, (j) => exists(0, xs.length, (i) => r[j]! === xs[i]!)));
+  ensures((r: int[]) => forall(0, r.length, (i) => forall(0, i, (j) => r[i]! !== r[j]!)));
+  ensures((r: int[]) => forall(0, xs.length, (i) => exists(0, r.length, (j) => r[j]! === xs[i]!)));
+  ensures((r: int[]) => forall(0, r.length, (j) => exists(0, xs.length, (i) => r[j]! === xs[i]!)));
   return [...new Set(xs)];
 };
 
