@@ -4,9 +4,9 @@ import { decreases, ensures, exists, forall, type int, implies, invariant, requi
 export const binarySearch = (xs: readonly int[], target: int): int => {
   total();
   requires(forall(0, xs.length, (i) => forall(i, xs.length, (j) => xs[i]! <= xs[j]!)));
-  ensures((r) => -1 <= r && r < xs.length);
-  ensures((r) => implies(r >= 0, xs[r]! === target));
-  ensures((r) => implies(r === -1, forall(0, xs.length, (i) => xs[i]! !== target)));
+  ensures((r: int) => -1 <= r && r < xs.length);
+  ensures((r: int) => implies(r >= 0, xs[r]! === target));
+  ensures((r: int) => implies(r === -1, forall(0, xs.length, (i) => xs[i]! !== target)));
   let lo = 0;
   let hi = xs.length;
   while (lo < hi) {
@@ -26,8 +26,8 @@ export const binarySearch = (xs: readonly int[], target: int): int => {
 export const largest = (xs: readonly int[]): int => {
   total();
   requires(xs.length > 0);
-  ensures((r) => forall(0, xs.length, (i) => xs[i]! <= r));
-  ensures((r) => exists(0, xs.length, (i) => xs[i]! === r));
+  ensures((r: int) => forall(0, xs.length, (i) => xs[i]! <= r));
+  ensures((r: int) => exists(0, xs.length, (i) => xs[i]! === r));
   let best = xs[0]!;
   for (let i = 1; i < xs.length; i++) {
     invariant(1 <= i && i <= xs.length);

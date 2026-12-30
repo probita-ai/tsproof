@@ -21,7 +21,7 @@ export const addByTo = <T>(xs: readonly T[], value: (x: T) => number, n: int): n
 export const mean = (xs: readonly number[]): number => {
   total();
   requires(xs.length > 0);
-  ensures((r) => Object.is(r, addTo(xs, xs.length) / xs.length));
+  ensures((r: number) => Object.is(r, addTo(xs, xs.length) / xs.length));
   let sum: number = 0;
   for (const x of xs) {
     invariant(Object.is(sum, addTo(xs, index())));
@@ -37,7 +37,7 @@ export const mean = (xs: readonly number[]): number => {
 export const meanBy = <T>(xs: readonly T[], value: (x: T) => number): number => {
   total();
   requires(xs.length > 0);
-  ensures((r) => Object.is(r, addByTo(xs, value, xs.length) / xs.length));
+  ensures((r: number) => Object.is(r, addByTo(xs, value, xs.length) / xs.length));
   let sum: number = 0;
   for (const x of xs) {
     invariant(Object.is(sum, addByTo(xs, value, index())));
@@ -54,7 +54,7 @@ export const meanBy = <T>(xs: readonly T[], value: (x: T) => number): number => 
 export const roundTo = (x: number, parts: number): number => {
   total();
   requires(parts >= 1);
-  ensures((r) => Object.is(r, Math.round(x * parts) / parts));
+  ensures((r: number) => Object.is(r, Math.round(x * parts) / parts));
   return Math.round(x * parts) / parts;
 };
 
@@ -65,7 +65,7 @@ export const roundTo = (x: number, parts: number): number => {
 export const floorTo = (x: number, parts: number): number => {
   total();
   requires(parts >= 1);
-  ensures((r) => Object.is(r, Math.floor(x * parts) / parts));
+  ensures((r: number) => Object.is(r, Math.floor(x * parts) / parts));
   return Math.floor(x * parts) / parts;
 };
 
@@ -76,6 +76,6 @@ export const floorTo = (x: number, parts: number): number => {
 export const ceilTo = (x: number, parts: number): number => {
   total();
   requires(parts >= 1);
-  ensures((r) => Object.is(r, Math.ceil(x * parts) / parts));
+  ensures((r: number) => Object.is(r, Math.ceil(x * parts) / parts));
   return Math.ceil(x * parts) / parts;
 };

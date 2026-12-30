@@ -7,7 +7,7 @@ import { midpoint } from "./int.ts";
  */
 export const isSorted = (xs: readonly int[]): boolean => {
   total();
-  ensures((r) => r === forall(1, xs.length, (i) => xs[i - 1]! <= xs[i]!));
+  ensures((r: boolean) => r === forall(1, xs.length, (i) => xs[i - 1]! <= xs[i]!));
   for (let i = 1; i < xs.length; i++) {
     invariant(1 <= i);
     invariant(forall(1, i, (k) => k >= xs.length || xs[k - 1]! <= xs[k]!));
@@ -24,9 +24,9 @@ export const isSorted = (xs: readonly int[]): boolean => {
 export const sortedIndex = (xs: readonly int[], value: int): int => {
   total();
   requires(forall(0, xs.length, (j) => forall(0, j, (i) => xs[i]! <= xs[j]!)));
-  ensures((r) => 0 <= r && r <= xs.length);
-  ensures((r) => forall(0, r, (i) => xs[i]! < value));
-  ensures((r) => forall(r, xs.length, (i) => xs[i]! >= value));
+  ensures((r: int) => 0 <= r && r <= xs.length);
+  ensures((r: int) => forall(0, r, (i) => xs[i]! < value));
+  ensures((r: int) => forall(r, xs.length, (i) => xs[i]! >= value));
   let lo = 0;
   let hi = xs.length;
   while (lo < hi) {
@@ -48,9 +48,9 @@ export const sortedIndex = (xs: readonly int[], value: int): int => {
 export const sortedLastIndex = (xs: readonly int[], value: int): int => {
   total();
   requires(forall(0, xs.length, (j) => forall(0, j, (i) => xs[i]! <= xs[j]!)));
-  ensures((r) => 0 <= r && r <= xs.length);
-  ensures((r) => forall(0, r, (i) => xs[i]! <= value));
-  ensures((r) => forall(r, xs.length, (i) => xs[i]! > value));
+  ensures((r: int) => 0 <= r && r <= xs.length);
+  ensures((r: int) => forall(0, r, (i) => xs[i]! <= value));
+  ensures((r: int) => forall(r, xs.length, (i) => xs[i]! > value));
   let lo = 0;
   let hi = xs.length;
   while (lo < hi) {
@@ -72,9 +72,9 @@ export const sortedLastIndex = (xs: readonly int[], value: int): int => {
 export const sortedIndexOf = (xs: readonly int[], target: int): int => {
   total();
   requires(forall(0, xs.length, (j) => forall(0, j, (i) => xs[i]! <= xs[j]!)));
-  ensures((r) => -1 <= r && r < xs.length);
-  ensures((r) => implies(r >= 0, xs[r]! === target && forall(0, r, (i) => xs[i]! !== target)));
-  ensures((r) => implies(r === -1, forall(0, xs.length, (i) => xs[i]! !== target)));
+  ensures((r: int) => -1 <= r && r < xs.length);
+  ensures((r: int) => implies(r >= 0, xs[r]! === target && forall(0, r, (i) => xs[i]! !== target)));
+  ensures((r: int) => implies(r === -1, forall(0, xs.length, (i) => xs[i]! !== target)));
   const i = sortedIndex(xs, target);
   return i < xs.length && xs[i]! === target ? i : -1;
 };
@@ -86,9 +86,9 @@ export const sortedIndexOf = (xs: readonly int[], target: int): int => {
 export const sortedLastIndexOf = (xs: readonly int[], target: int): int => {
   total();
   requires(forall(0, xs.length, (j) => forall(0, j, (i) => xs[i]! <= xs[j]!)));
-  ensures((r) => -1 <= r && r < xs.length);
-  ensures((r) => implies(r >= 0, xs[r]! === target && forall(r + 1, xs.length, (i) => xs[i]! !== target)));
-  ensures((r) => implies(r === -1, forall(0, xs.length, (i) => xs[i]! !== target)));
+  ensures((r: int) => -1 <= r && r < xs.length);
+  ensures((r: int) => implies(r >= 0, xs[r]! === target && forall(r + 1, xs.length, (i) => xs[i]! !== target)));
+  ensures((r: int) => implies(r === -1, forall(0, xs.length, (i) => xs[i]! !== target)));
   const i = sortedLastIndex(xs, target) - 1;
   return i >= 0 && xs[i]! === target ? i : -1;
 };
@@ -101,9 +101,9 @@ export const sortedUnique = (xs: readonly int[]): int[] => {
   total();
   fresh();
   requires(forall(0, xs.length, (j) => forall(0, j, (i) => xs[i]! <= xs[j]!)));
-  ensures((r) => forall(0, r.length, (j) => forall(0, j, (i) => r[i]! < r[j]!)));
-  ensures((r) => forall(0, r.length, (i) => exists(0, xs.length, (k) => xs[k]! === r[i]!)));
-  ensures((r) => forall(0, xs.length, (k) => exists(0, r.length, (i) => r[i]! === xs[k]!)));
+  ensures((r: int[]) => forall(0, r.length, (j) => forall(0, j, (i) => r[i]! < r[j]!)));
+  ensures((r: int[]) => forall(0, r.length, (i) => exists(0, xs.length, (k) => xs[k]! === r[i]!)));
+  ensures((r: int[]) => forall(0, xs.length, (k) => exists(0, r.length, (i) => r[i]! === xs[k]!)));
   const out: int[] = [];
   for (const x of xs) {
     invariant(out.length <= index() && (index() === 0 || (out.length > 0 && out[out.length - 1]! === xs[index() - 1]!)));
@@ -122,8 +122,8 @@ export const sortedUnique = (xs: readonly int[]): int[] => {
 export const sort = (xs: readonly int[]): int[] => {
   total();
   fresh();
-  ensures((r) => sameItems(r, xs));
-  ensures((r) => forall(0, r.length, (j) => forall(0, j, (i) => r[i]! <= r[j]!)));
+  ensures((r: int[]) => sameItems(r, xs));
+  ensures((r: int[]) => forall(0, r.length, (j) => forall(0, j, (i) => r[i]! <= r[j]!)));
   return xs.slice().sort((a, b) => a - b);
 };
 
@@ -134,7 +134,7 @@ export const sort = (xs: readonly int[]): int[] => {
 export const sortText = (xs: readonly string[]): string[] => {
   total();
   fresh();
-  ensures((r) => sameItems(r, xs) && forall(0, r.length, (j) => forall(0, j, (i) => r[i]! <= r[j]!)));
+  ensures((r: string[]) => sameItems(r, xs) && forall(0, r.length, (j) => forall(0, j, (i) => r[i]! <= r[j]!)));
   return xs.slice().sort();
 };
 
@@ -145,8 +145,8 @@ export const sortText = (xs: readonly string[]): string[] => {
 export const sortBy = <T>(xs: readonly T[], value: (x: T) => int): T[] => {
   total();
   fresh();
-  ensures((r) => sameItems(r, xs));
-  ensures((r) => forall(0, r.length, (j) => forall(0, j, (i) => value(r[i]!) <= value(r[j]!))));
+  ensures((r: T[]) => sameItems(r, xs));
+  ensures((r: T[]) => forall(0, r.length, (j) => forall(0, j, (i) => value(r[i]!) <= value(r[j]!))));
   const keyed = xs.map((x) => ({ item: x, key: value(x) }));
   keyed.sort((a, b) => a.key - b.key);
   return keyed.map((x) => x.item);
@@ -159,8 +159,8 @@ export const sortBy = <T>(xs: readonly T[], value: (x: T) => int): T[] => {
 export const sortByDescending = <T>(xs: readonly T[], value: (x: T) => int): T[] => {
   total();
   fresh();
-  ensures((r) => sameItems(r, xs));
-  ensures((r) => forall(0, r.length, (j) => forall(0, j, (i) => value(r[i]!) >= value(r[j]!))));
+  ensures((r: T[]) => sameItems(r, xs));
+  ensures((r: T[]) => forall(0, r.length, (j) => forall(0, j, (i) => value(r[i]!) >= value(r[j]!))));
   const keyed = xs.map((x) => ({ item: x, key: value(x) }));
   keyed.sort((a, b) => b.key - a.key);
   return keyed.map((x) => x.item);

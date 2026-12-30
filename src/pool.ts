@@ -16,7 +16,7 @@ const PER_WORKER = 6;
 /** Names carry a running number; renumbering them lets an unchanged goal keep its cache entry. */
 const canonical = (q: Query): Query => {
   const seen = new Map<string, string>();
-  const rename = (s: string): string => s.replace(/([A-Za-z0-9_]+)!([0-9]+)(_len)?/g, (_, base: string, n: string, len = "") => {
+  const rename = (s: string): string => s.replace(/([A-Za-z0-9_]+)!([0-9]+)(_len)?/g, (_, base: string, n: string, len: string = "") => {
     const key = `${base}!${n}`;
     if (!seen.has(key)) seen.set(key, `${base}!${seen.size}`);
     return `${seen.get(key)}${len}`;

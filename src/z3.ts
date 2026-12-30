@@ -12,6 +12,15 @@ export const loadZ3 = async (): Promise<Api> => {
   return api;
 };
 
+/** What is used here of the module that runs Z3. The package declares it as `any`. */
+interface Emscripten {
+  _malloc(bytes: number): number;
+  _free(at: number): void;
+  HEAPU32: Uint32Array;
+  _async_Z3_eval_smtlib2_string: unknown;
+  async_call(run: unknown, ctx: unknown, text: number): Promise<string>;
+}
+
 /**
  * Run SMT-LIB text in a Z3 context.
  *
@@ -20,7 +29,7 @@ export const loadZ3 = async (): Promise<Api> => {
  * Here the text lives on the heap until the answer is back.
  */
 export const evaluate = async (ctx: unknown, text: string): Promise<string> => {
-  const { em } = await loadZ3();
+  const { em } = (await loadZ3()) as { em: Emscripten };
   const bytes = new TextEncoder().encode(text);
   // Whole words, with at least one zero byte left at the end as the terminator.
   const words = new Uint32Array(Math.floor(bytes.length / 4) + 1);

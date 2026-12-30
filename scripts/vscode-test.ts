@@ -14,8 +14,8 @@ fs.writeFileSync(path.join(work, "max.ts"), `import { ensures, type int, total }
 
 export const max = (a: int, b: int): int => {
   total();
-  ensures((r) => r >= a && r >= b);
-  ensures((r) => r === a || r === b);
+  ensures((r: int) => r >= a && r >= b);
+  ensures((r: int) => r === a || r === b);
   return a < b ? a : b;
 };
 `);

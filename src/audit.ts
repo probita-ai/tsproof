@@ -3,7 +3,7 @@ import { type Location, type Report, checkFunction, locate, verifiedSources } fr
 import type { Fn } from "./frontend.ts";
 import { Pool } from "./pool.ts";
 import { solve } from "./solver.ts";
-import { Generator, type Mutation, mutations } from "./vcgen.ts";
+import { type FnGoals, Generator, type Mutation, mutations } from "./vcgen.ts";
 import { Unsupported } from "./values.ts";
 
 export interface Survivor extends Location {
@@ -30,7 +30,7 @@ export const audit = async (report: Report, timeout: number, options: { jobs?: n
   const tryChange = async (fn: Fn, m: Mutation): Promise<"caught" | "same" | Survivor> => {
     // Goals are built before the first await, so the mutation is never seen by another change.
     gen.mutation = m;
-    let goals;
+    let goals: FnGoals;
     try { goals = gen.goals(fn); } finally { gen.mutation = undefined; }
     const verdict = await checkFunction(pool, goals, gen, timeout, undefined, true);
     if (verdict.status !== "verified") return "caught";

@@ -2580,7 +2580,7 @@ export class Exec {
     const no = (): never => { throw new Unsupported(e, `call to '${f.getText()}' is not in the verified subset`); };
     // Only the built-in methods, never something of the same name.
     const decls = this.checker.getSymbolAtLocation(f.name)?.declarations ?? [];
-    // The result in ensures((r) => …) has no static type, so there is nothing there to confuse it with.
+    // A result without a type, as in ensures((r) => …), has no static type, so there is nothing there to confuse it with.
     const untyped = m.contract && !decls.length;
     if (!untyped && (!decls.length || !decls.every((d) => this.g.p.program.isSourceFileDefaultLibrary(d.getSourceFile())))) {
       throw new Unsupported(e, `'${f.getText()}' has no contract; add one, or wrap it in a trusted() function`);

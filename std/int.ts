@@ -7,8 +7,8 @@ import { assert, ensures, type int, requires, total } from "tsproof";
 export const clamp = (x: int, lo: int, hi: int): int => {
   total();
   requires(lo <= hi);
-  ensures((r) => lo <= r && r <= hi);
-  ensures((r) => r === (x < lo ? lo : x > hi ? hi : x));
+  ensures((r: int) => lo <= r && r <= hi);
+  ensures((r: int) => r === (x < lo ? lo : x > hi ? hi : x));
   if (x < lo) return lo;
   return x > hi ? hi : x;
 };
@@ -19,7 +19,7 @@ export const clamp = (x: int, lo: int, hi: int): int => {
  */
 export const inRange = (x: int, lo: int, hi: int): boolean => {
   total();
-  ensures((r) => r === (lo <= x && x < hi));
+  ensures((r: boolean) => r === (lo <= x && x < hi));
   return lo <= x && x < hi;
 };
 
@@ -29,7 +29,7 @@ export const inRange = (x: int, lo: int, hi: int): boolean => {
  */
 export const sign = (x: int): int => {
   total();
-  ensures((r) => r === (x < 0 ? -1 : x === 0 ? 0 : 1));
+  ensures((r: int) => r === (x < 0 ? -1 : x === 0 ? 0 : 1));
   if (x < 0) return -1;
   return x === 0 ? 0 : 1;
 };
@@ -40,7 +40,7 @@ export const sign = (x: int): int => {
  */
 export const isEven = (x: int): boolean => {
   total();
-  ensures((r) => r === (2 * Math.floor(x / 2) === x));
+  ensures((r: boolean) => r === (2 * Math.floor(x / 2) === x));
   return x % 2 === 0;
 };
 
@@ -50,7 +50,7 @@ export const isEven = (x: int): boolean => {
  */
 export const isOdd = (x: int): boolean => {
   total();
-  ensures((r) => r === (2 * Math.floor(x / 2) !== x));
+  ensures((r: boolean) => r === (2 * Math.floor(x / 2) !== x));
   return x % 2 !== 0;
 };
 
@@ -61,8 +61,8 @@ export const isOdd = (x: int): boolean => {
 export const wrap = (x: int, size: int): int => {
   total();
   requires(size > 0);
-  ensures((r) => 0 <= r && r < size);
-  ensures((r) => r === x - size * Math.floor(x / size));
+  ensures((r: int) => 0 <= r && r < size);
+  ensures((r: int) => r === x - size * Math.floor(x / size));
   const rest = x % size;
   const wrapped = rest < 0 ? rest + size : rest;
   const turns = rest < 0 ? Math.trunc(x / size) - 1 : Math.trunc(x / size);
@@ -79,8 +79,8 @@ export const wrap = (x: int, size: int): int => {
 export const midpoint = (lo: int, hi: int): int => {
   total();
   requires(0 <= lo && lo <= hi);
-  ensures((r) => lo <= r && r <= hi);
-  ensures((r) => r === Math.floor((lo + hi) / 2));
+  ensures((r: int) => lo <= r && r <= hi);
+  ensures((r: int) => r === Math.floor((lo + hi) / 2));
   return lo + Math.floor((hi - lo) / 2);
 };
 
@@ -92,6 +92,6 @@ export const random = (lo: int, hi: int): int => {
   total();
   requires(lo <= hi);
   requires(hi - lo < Number.MAX_SAFE_INTEGER);
-  ensures((r) => lo <= r && r <= hi);
+  ensures((r: int) => lo <= r && r <= hi);
   return lo + Math.floor(Math.random() * (hi - lo + 1));
 };

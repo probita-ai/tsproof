@@ -22,7 +22,7 @@ npx tsproof diff src --base HEAD
 
 ## Steps for a new function
 
-1. Write the contract first. Say what callers must supply (`requires`) and what they get (`ensures`).
+1. Write the contract first. Say what callers must supply (`requires`) and what they get (`ensures`). Give the result its type, the return type of the function: `ensures((r: int) => r >= 0)`. Without it `r` is `any`, and the compiler can't find mistakes in the contract.
 2. Add `total()` unless the function may run forever.
 3. Write the body using only the supported subset listed in the README.
 4. Run `npx tsproof check <file> --json` and fix what it reports.
@@ -52,8 +52,8 @@ Everything a loop changes is forgotten unless an invariant mentions it, includin
 export const positive = (xs: readonly int[]): int[] => {
   total();
   fresh();
-  ensures((r) => forall(0, r.length, (i) => r[i]! > 0));
-  ensures((r) => forall(0, xs.length, (i) => implies(xs[i]! > 0, exists(0, r.length, (j) => r[j]! === xs[i]!))));
+  ensures((r: int[]) => forall(0, r.length, (i) => r[i]! > 0));
+  ensures((r: int[]) => forall(0, xs.length, (i) => implies(xs[i]! > 0, exists(0, r.length, (j) => r[j]! === xs[i]!))));
   return xs.filter((x) => x > 0);
 };
 ```
@@ -65,7 +65,7 @@ export const positive = (xs: readonly int[]): int[] => {
 ```ts
 export const highest = (xs: readonly int[]): int => {
   total();
-  ensures((r) => forall(0, xs.length, (i) => xs[i]! <= r));
+  ensures((r: int) => forall(0, xs.length, (i) => xs[i]! <= r));
   return xs.reduce((m, x) => {
     invariant(forall(0, index(), (i) => xs[i]! <= m));
     return Math.max(m, x);
@@ -80,7 +80,7 @@ Call the parameter in the contract as you do in the code:
 ```ts
 export const any = (xs: readonly int[], test: (x: int) => boolean): boolean => {
   total();
-  ensures((r) => r === exists(0, xs.length, (i) => test(xs[i]!)));
+  ensures((r: boolean) => r === exists(0, xs.length, (i) => test(xs[i]!)));
   for (const x of xs) {
     invariant(forall(0, index(), (i) => !test(xs[i]!)));
     if (test(x)) return true;
@@ -90,7 +90,7 @@ export const any = (xs: readonly int[], test: (x: int) => boolean): boolean => {
 
 export const anyAbove = (xs: readonly int[], limit: int): boolean => {
   total();
-  ensures((r) => r === exists(0, xs.length, (i) => xs[i]! > limit));
+  ensures((r: boolean) => r === exists(0, xs.length, (i) => xs[i]! > limit));
   return any(xs, (x) => x > limit);
 };
 ```
@@ -104,7 +104,7 @@ Inside a generic function, a `T` can only be moved around: stored, returned, or 
 ```ts
 export const count = <T>(xs: readonly T[], test: (x: T) => boolean): int => {
   total();
-  ensures((r) => 0 <= r && r <= xs.length);
+  ensures((r: int) => 0 <= r && r <= xs.length);
   let n = 0;
   for (const x of xs) {
     invariant(0 <= n && n <= index());
