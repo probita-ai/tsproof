@@ -206,7 +206,7 @@ If several methods need the same `requires(this.…)` and `ensures(() => this.�
 
 ## Values of unknown type
 
-Test before each step: `typeof x === "object" && x !== null && "name" in x && typeof x.name === "string"`. Put the same tests in the `ensures` of a type guard. If using the guarded value fails with `type`, the guard does not promise that field: add the test to the guard and to its contract. Do not write `as`. To use a guarded number as an `int`, test `Number.isSafeInteger(x)` too. To copy the guarded object, write out its fields; `{ ...x }` and `structuredClone(x)` are refused in that function. For an array of text or numbers, use `isStrings` or `isNumbers` from `tsproof/std`.
+Test before each step: `typeof x === "object" && x !== null && "name" in x && typeof x.name === "string"`. Put the same tests in the `ensures` of a type guard. If using the guarded value fails with `type`, the guard does not promise that field: add the test to the guard and to its contract. Do not write `as`. To use a guarded number as an `int`, test `Number.isSafeInteger(x)` too. To copy the guarded object, write out its fields; `{ ...x }` and `structuredClone(x)` are refused in that function. For an array of text or numbers, use `isStrings` or `isNumbers` from `tsproof/std`. For an array of objects, write the same `x.every((u: unknown) => …)` in the guard and in its `ensures`, without `u is User`. To convert instead of refuse, use `toNumber`, `toInteger`, `toSafeInteger` or `castArray`. After `x instanceof Error`, still test `typeof x.message === "string"`.
 
 ## Arrays of objects and arrays
 

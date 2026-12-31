@@ -204,7 +204,37 @@ export const labelOf = (data: unknown): string => {
 };
 ```
 
-A value checked this way can be read but not changed, because other code may still have it. It may also have more fields than the guard looked at, so the same function can't copy it with `{ ...user }` or `structuredClone(user)`. Write out the fields instead, as in `{ name: user.name, age: user.age }`, which also gives you an object that you can change and pass on. An array can be used as an array of `string`, `number` or `boolean`; go through the items of others one by one.
+A value checked this way can be read but not changed, because other code may still have it. It may also have more fields than the guard looked at, so the same function can't copy it with `{ ...user }` or `structuredClone(user)`. Write out the fields instead, as in `{ name: user.name, age: user.age }`, which also gives you an object that you can change and pass on. An array works the same way. After a guard for `User[]`, you can pass the array to a function that takes `readonly User[]`:
+
+```ts
+const isUsers = (x: unknown): x is User[] => {
+  total();
+  ensures((r: boolean) => implies(r, Array.isArray(x) && x.every((u: unknown) =>
+    typeof u === "object" && u !== null && "name" in u && typeof u.name === "string"
+      && "age" in u && typeof u.age === "number" && Number.isSafeInteger(u.age))));
+  return Array.isArray(x) && x.every((u: unknown) =>
+    typeof u === "object" && u !== null && "name" in u && typeof u.name === "string"
+      && "age" in u && typeof u.age === "number" && Number.isSafeInteger(u.age));
+};
+
+const oldest = (users: readonly User[]): int => {
+  total();
+  ensures((r: int) => forall(0, users.length, (i) => users[i]!.age <= r));
+  let most = 0;
+  for (const user of users) {
+    invariant(forall(0, index(), (i) => users[i]!.age <= most));
+    if (user.age > most) most = user.age;
+  }
+  return most;
+};
+
+export const oldestOf = (data: unknown): int => {
+  total();
+  return isUsers(data) ? oldest(data) : 0;
+};
+```
+
+Items can be objects with known fields, `string`, `number`, `boolean`, `int`, or arrays of `string`, `number` or `boolean`. For deeper nesting, go through the items yourself.
 
 ### Generic functions
 
@@ -222,7 +252,7 @@ In a contract, `===` on a `T` means "the same value", with the same contents. Co
 
 ## Proved utilities
 
-`tsproof/std` has 160 small functions for integers, numbers, arrays, strings, objects used as dictionaries and values of unknown type. Those that only move items around, or that take a function to compare them, work on arrays of any type. Most others work on `int[]`. Each one is proved to do what its contract says, for every allowed input.
+`tsproof/std` has 176 small functions for integers, numbers, arrays, strings, objects used as dictionaries and values of unknown type. Those that only move items around, or that take a function to compare them, work on arrays of any type. Most others work on `int[]`. Each one is proved to do what its contract says, for every allowed input.
 
 ```ts
 // Load everything.
@@ -299,7 +329,7 @@ The [VS Code extension](editors/vscode) shows which functions are proved, and wh
 - **Strings:** `<`, `<=`, `>`, `>=`, `includes`, `startsWith`, `endsWith`, `indexOf`, `lastIndexOf`, `charAt`, `charCodeAt`, `slice`, `replace` and `replaceAll` with two strings, `repeat`, `padStart`, `padEnd`, `split` by text that is not empty, `trim`, `trimStart`, `trimEnd`, and `toUpperCase` and `toLowerCase` on text that is proved to be ASCII. New text given to `replace` must be proved to have no `$`, which JavaScript treats specially. `String(x)`, `x.toString()` and `${x}` work for `int` and `boolean`. `parseInt(text, 10)` works on text that is proved to be 1 to 15 digits; `parseIntOr` from the library checks that for you.
 - **Sorting:** `xs.sort((a, b) => a.key - b.key)`, or `b.key - a.key` to go down, where the key is an `int`, and `texts.sort()` for strings. Items that may be `undefined` are refused, because JavaScript puts those last without asking the function.
 - **Whole numbers and fractions:** `int` and `number` are not mixed, except that a length can be used among numbers, as in `total / xs.length`. `Math.round`, `Math.floor`, `Math.ceil` and `Math.trunc` work on both, and `Object.is` compares two values of type `number`.
-- **Values of unknown type:** a parameter can be `unknown`. `typeof`, `Array.isArray` and `===` against a simple value tell what it is, and a function can be a type guard (`x is string`). A guard is never trusted: using the value as a string is proved from the guard's contract. Callers can pass simple values, but not objects or an `int` that isn't written out. After `Array.isArray(x)` you can read its items, and after a test that it is an object, `"name" in x` lets you read `x.name`; each is again of unknown type. A `number` that passed `Number.isSafeInteger` can be used as an `int`. See [data from outside](#data-from-outside). `Object.hasOwn` and `Object.keys` don't work on unknown objects.
+- **Values of unknown type:** a parameter can be `unknown`. `typeof`, `Array.isArray` and `===` against a simple value tell what it is, and a function can be a type guard (`x is string`). A guard is never trusted: using the value as a string is proved from the guard's contract. Callers can pass simple values, but not objects or an `int` that isn't written out. After `Array.isArray(x)` you can read its items, and after a test that it is an object, `"name" in x` lets you read `x.name`; each is again of unknown type. A `number` that passed `Number.isSafeInteger` can be used as an `int`. See [data from outside](#data-from-outside). `x instanceof C` works for built-in classes such as `Date`, `Map` and `Error`, and for your own. It says nothing about the fields, so `x.message` still needs its own test. `Number(x)` works on anything but an object; what it makes of a text is not known, only that it is always the same. `Object.hasOwn` and `Object.keys` don't work on unknown objects, and `instanceof` doesn't work on values of a known type.
 - **Async functions:** with a contract about the value they resolve to, and `await` on a direct call of another async function that has one. `const [a, b] = await Promise.all([load(1), load(2)])` works for calls that only take simple values. `throws` covers rejection. Other code runs during an `await` and could change any array or object that was passed in, or `this`, so after it nothing is known about their contents: check again before relying on them. In such a function, give each awaited value a name of its own, and loop with an index instead of `for...of`. A result that is an array or object must be `fresh()`. Calls without `await` are refused.
 - **Generic functions:** proved once for every type (see [above](#generic-functions)). Generic interfaces and type aliases work too, but not generic classes.
 - **Functions as parameters:** a parameter can be a function that takes and returns any of these values. Contracts can call it. Callers pass an arrow function, or the name of a `total()` function that has a contract.
@@ -310,11 +340,11 @@ Not supported, and reported as an error if used in a verified function: changing
 
 - tsproof's model of JavaScript. The tests compare its operators with the real engine, and random programs with what it proves about them, but the translation itself is not proved.
 - Z3, the TypeScript compiler and your JavaScript engine.
-- Your contracts. A proof shows that code meets its contract, not that the contract says what you meant. Inside a contract, an item outside the array, `x!` where `x` is `undefined` or `null`, and a division by zero stand for some value of that type, and nothing says which, not for `undefined` or `NaN`. Check first, as in `xs.length > 0 && xs[0] === 5` or `r !== undefined && r > 0`.
+- Your contracts. A proof shows that code meets its contract, not that the contract says what you meant. Inside a contract, an item outside the array, `x!` where `x` is `undefined` or `null`, a value used as a type that it doesn't have, and a division by zero stand for some value of the expected type, and nothing says which, not for `undefined` or `NaN`. Check first, as in `xs.length > 0 && xs[0] === 5` or `r !== undefined && r > 0`.
 - Everything listed as `assume` or `trusted`. A trusted function must list everything it changes in `modifies`.
 - Different arrays and objects for different parameters, if the function changes one of them. For `(xs: int[], ys: int[])` with `modifies(xs)`, a call `f(a, a)` also changes `ys`, and the proof doesn't cover that. tsproof refuses such calls in verified code, but can't see other callers. Pass a copy.
 - Functions passed to verified code. tsproof checks the ones that verified code passes. Any other caller must pass a function that has no side effects, does not throw, and gives the same result for the same input.
-- Ordinary conditions at run time: enough stack and memory, no replaced built-ins such as `Math.max`, no getters or proxies posing as plain data, no arrays with holes (`every` skips them), and arguments of the declared types (or `--guard`). An object that is copied with `{ ...x }` or `structuredClone(x)` must have its declared fields itself, not from its class, and no others. Type guards and `--guard` do not check that.
+- Ordinary conditions at run time: enough stack and memory, no replaced built-ins such as `Math.max`, no code that changes the prototype of a class or what `instanceof` means for it, no getters or proxies posing as plain data, no arrays with holes (`every` skips them), and arguments of the declared types (or `--guard`). An object that is copied with `{ ...x }` or `structuredClone(x)` must have its declared fields itself, as ordinary fields and not from its class, and no others. An array copied with `structuredClone` must have nothing but its items. Type guards and `--guard` do not check that.
 
 If Z3 can't decide a goal in time, the result is "not proved" with exit code 1, never a pass. Each release uses one exact version of Z3. A stronger `invariant`, or an `assert` as a stepping stone, usually helps.
 

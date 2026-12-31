@@ -1728,6 +1728,53 @@ Proved about the result `r`:
 - `forall(0, r.length, (i) => (r.charAt(i) >= "a" && r.charAt(i) <= "z") || (r.charAt(i) >= "A" && r.charAt(i) <= "Z") || (r.charAt(i) >= "0" && r.charAt(i) <= "9"))`
 - `implies(r !== "", r.charAt(0) < "A" || r.charAt(0) > "Z")`
 
+### `escapeRegExp(text: string): string`
+
+`text` with a backslash before each of `\ ^ $ . * + ? ( ) [ ] { } |`, so that a regular expression made from it looks
+for the text itself. To use it inside `[…]`, escape `-` as well.
+
+```ts
+escapeRegExp("1.5 (new)"); // "1\\.5 \\(new\\)"
+```
+
+Proved about the result `r`:
+- `r === escapeRegExpTo(text, text.length)`
+
+### `unescape(text: string): string`
+
+`text` with the entities that `escape` writes turned back into characters. Others, such as `&nbsp;`, stay as they are.
+
+```ts
+unescape("&lt;b&gt; &amp;amp;"); // "<b> &amp;"
+```
+
+Proved about the result `r`:
+- `r === text.replaceAll("&lt;", "<").replaceAll("&gt;", ">").replaceAll("&quot;", '"').replaceAll("&#39;", "'").replaceAll("&amp;", "&")`
+
+### `deburr(text: string): string`
+
+`text` with plain letters in place of accented Latin ones, and without separate accents. Other scripts stay as they are.
+
+```ts
+deburr("Crème brûlée, Straße"); // "Creme brulee, Strasse"
+```
+
+Proved about the result `r`:
+- `r === deburrTo(text, text.length)`
+
+### `startCase(text: string): string`
+
+The words of `text`, each with a capital first letter, with spaces in between. The other letters keep their case.
+Only ASCII letters and digits count as parts of words, so use `deburr` first if there may be accents.
+
+```ts
+startCase("backgroundColor-v2"); // "Background Color V2"
+```
+
+Proved about the result `r`:
+- `forall(0, r.length, (i) => (r.charAt(i) >= "a" && r.charAt(i) <= "z") || (r.charAt(i) >= "A" && r.charAt(i) <= "Z") || (r.charAt(i) >= "0" && r.charAt(i) <= "9") || r.charAt(i) === " ")`
+- `implies(r !== "", (r.charAt(0) >= "A" && r.charAt(0) <= "Z") || (r.charAt(0) >= "0" && r.charAt(0) <= "9"))`
+
 ## Objects used as dictionaries
 
 `import { … } from "tsproof/std/object"`
@@ -2093,6 +2140,110 @@ isNumbers([1, 2.5]); // true
 Proved about the result `r`:
 - `r === (Array.isArray(x) && forall(0, x.length, (i) => typeof x[i] === "number"))`
 
+### `castArray(x: unknown): readonly unknown[]`
+
+`x` itself if it is an array, or else an array with only `x` in it.
+
+```ts
+castArray("a"); // ["a"]
+```
+
+Proved about the result `r`:
+- `(Array.isArray(x) ? r.length === x.length && forall(0, r.length, (i) => typeof r[i] === typeof x[i]) : r.length === 1 && typeof r[0] === typeof x)`
+
+### `isLength(x: unknown): x is int`
+
+Whether `x` can be the length of an array: a whole number from 0 to 2^53 - 1.
+
+```ts
+isLength(-1); // false
+```
+
+Proved about the result `r`:
+- `r === (typeof x === "number" && Number.isSafeInteger(x) && x >= 0)`
+
+### `isArrayLikeObject(x: unknown): boolean`
+
+Whether `x` is an object, not a function, with a `length` that passes `isLength`. Arrays are.
+
+```ts
+isArrayLikeObject({ length: 2 }); // true
+```
+
+Proved about the result `r`:
+- `r === (typeof x === "object" && x !== null && "length" in x && typeof x.length === "number" && Number.isSafeInteger(x.length) && x.length >= 0)`
+
+### `isArrayLike(x: unknown): boolean`
+
+Whether `x` is a string, or passes `isArrayLikeObject`.
+
+```ts
+isArrayLike("abc"); // true
+```
+
+Proved about the result `r`:
+- `r === (typeof x === "string" || (typeof x === "object" && x !== null && "length" in x && typeof x.length === "number" && Number.isSafeInteger(x.length) && x.length >= 0))`
+
+### `toNumber(x: unknown): number`
+
+`x` as a number, by the rules of `Number(x)`. Anything that is no number, string, boolean or null gives NaN, also an
+object, because its own code could run otherwise.
+
+```ts
+toNumber(" 12.5 "); // 12.5
+```
+
+Proved about the result `r`:
+- `Object.is(r, typeof x === "number" ? x : typeof x === "string" || typeof x === "boolean" || x === null ? Number(x) : NaN)`
+
+### `toFinite(x: unknown): number`
+
+`toNumber(x)`, but 0 for NaN and the largest number there is for an infinity.
+
+```ts
+toFinite("1e999"); // 1.7976931348623157e+308
+```
+
+Proved about the result `r`:
+- `Object.is(r, finiteOf(typeof x === "number" ? x : typeof x === "string" || typeof x === "boolean" || x === null ? Number(x) : NaN))`
+
+### `toInteger(x: unknown): number`
+
+`toFinite(x)` without its fraction. The result can be too large for an `int`, so its type is `number`.
+
+```ts
+toInteger("-3.7"); // -3
+```
+
+Proved about the result `r`:
+- `Object.is(r, Math.trunc(finiteOf(typeof x === "number" ? x : typeof x === "string" || typeof x === "boolean" || x === null ? Number(x) : NaN)))`
+
+### `toSafeInteger(x: unknown): int`
+
+`toInteger(x)` as an `int`: anything beyond the safe range becomes the end of it.
+
+```ts
+toSafeInteger(Infinity); // 9007199254740991
+```
+
+Proved about the result `r`:
+- `implies(typeof x === "number" && Number.isSafeInteger(x), r === x)`
+- `implies(typeof x === "number" && x >= 9007199254740991, r === 9007199254740991)`
+- `implies(typeof x === "number" && x <= -9007199254740991, r === -9007199254740991)`
+- `implies((typeof x === "number" && Number.isNaN(x)) || typeof x === "object" || typeof x === "undefined", r === 0)`
+
+### `toLength(x: unknown): int`
+
+`toSafeInteger(x)` between 0 and 4294967295, the greatest length of an array.
+
+```ts
+toLength(-5); // 0
+```
+
+Proved about the result `r`:
+- `0 <= r && r <= 4294967295`
+- `implies(typeof x === "number" && Number.isSafeInteger(x) && x >= 0 && x <= 4294967295, r === x)`
+
 ## For contracts only
 
 These define what totals and counts mean. Calling them in running code throws an error.
@@ -2151,8 +2302,26 @@ Defined as `n <= 0 ? 0 : sizeByTo(xs, make, n - 1) + make(xs[n - 1]).length`.
 
 Defined as `n <= 0 ? "" : repeatTo(s, n - 1) + s`.
 
+### `escapeRegExpTo(text: string, n: int): string`
+
+The first `n` characters of `text`, as `escapeRegExp` writes them.
+
+Defined as `n <= 0 ? "" : escapeRegExpTo(text, n - 1) + escapedCharacter(text.charAt(n - 1))`.
+
+### `deburrTo(text: string, n: int): string`
+
+The first `n` characters of `text`, as `deburr` writes them.
+
+Defined as `n <= 0 ? "" : deburrTo(text, n - 1) + plainCharacter(text.charAt(n - 1))`.
+
 ### `countNameTo(xs: readonly T[], name: (x: T) => string, key: string, n: int): int`
 
 How many of the first `n` items have the name `key`.
 
 Defined as `n <= 0 ? 0 : countNameTo(xs, name, key, n - 1) + (name(xs[n - 1]) === key ? 1 : 0)`.
+
+### `finiteOf(n: number): number`
+
+`n` without NaN and infinities: 0 for NaN, and the largest number there is, with the same sign, for an infinity.
+
+Defined as `Number.isNaN(n) ? 0 : n === Infinity ? 1.7976931348623157e308 : n === -Infinity ? -1.7976931348623157e308 : n`.

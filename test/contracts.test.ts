@@ -54,3 +54,40 @@ test("the compiler finds a mistake in a contract whose result has its type", asy
   const errors = await mismatches(`export const f = (a: int): int => { total(); ensures((r: int) => r === "a" || r >= a); return a; };`);
   assert.match(errors.join(), /TS2367/);
 });
+
+test("a spec function that never calls itself can be looked into, and also be left alone", async () => {
+  const table = "ÀÁÂÃÄÅÇÈÉÊËÌÍÎÏÐÑÒÓÔÕÖØÙÚÛÜÝàáâãäåçèéêëìíîïðñòóôõöøùúûüýÿĀāĂăĄąĆćĈĉĊċČčĎďĐđĒēĔĕĖėĘęĚěĜĝĞğĠġĢģĤĥĦħĨĩĪīĬĭĮįİı";
+  const body = `c !== "" && TABLE.includes(c) ? TABLE.charAt(TABLE.length - 1 - TABLE.indexOf(c)) : c`;
+  assert.deepEqual(await mismatches(`
+const TABLE = "${table}";
+const other = (c: string): string => { spec(); return ${body}; };
+const others = (t: string, n: int): string => { spec(); decreases(n); return n <= 0 ? "" : others(t, n - 1) + other(t.charAt(n - 1)); };
+export const ok_one = (c: string): string => { total(); ensures((r: string) => r === other(c)); return ${body}; };
+export const ok_all = (t: string): string => { total(); ensures((r: string) => r === others(t, t.length)); let out = ""; for (let i = 0; i < t.length; i++) { invariant(0 <= i && i <= t.length); invariant(out === others(t, i)); decreases(t.length - i); out = out + ok_one(t.charAt(i)); } return out; };
+const twice = (n: int): int => { spec(); return n * 2; };
+const four = (n: int): int => { spec(); return twice(twice(n)); };
+export const ok_nested = (n: int): int => { total(); requires(0 <= n && n < 1000); ensures((r: int) => r === four(n)); return n * 4; };
+export const bad_ensures_nested = (n: int): int => { total(); requires(0 <= n && n < 1000); ensures((r: int) => r === four(n)); return n * 3; };
+export const bad_ensures_mixed = (t: string): string => { total(); ensures((r: string) => r === others(t, t.length)); return t; };
+const f = (n: int): int => { spec(); return 1; };
+const f1 = (n: int): int => { spec(); return f(n) + 1; };
+export const ok_names = (n: int): int => { total(); ensures((r: int) => r === f1(n)); return 2; };
+export const bad_ensures_names = (n: int): int => { total(); ensures((r: int) => r === f1(n)); return 1; };`), []);
+});
+
+test("a contract learns nothing from a value that is not what it is read as", async () => {
+  assert.deepEqual(await mismatches(`
+export const bad_ensures_field = (x: int): int | string => { total(); ensures((r) => r === x && r.length >= 0); return x; };
+export const ok_tested = (x: int): int | string => { total(); ensures((r: int | string) => typeof r === "string" ? r.length >= 0 : r === x); return x; };
+export const ok_untyped = (x: int): int | string => { total(); ensures((r) => typeof r === "string" ? r.length >= 0 : r === x); return x; };
+export const no_claimed = (x: unknown): unknown => { total(); requires(Array.isArray(x)); ensures((r: unknown) => Array.isArray(r) && r.every((y: unknown): y is string => true) && forall(0, r.length, (i) => r[i]!.length >= 0)); return x; };
+export const no_claimedUnion = (xs: (int | string)[]): (int | string)[] => { total(); requires(xs.length === 1); ensures((r: (int | string)[]) => r.length === 1 && r.every((y): y is string => true) && r[0]!.length >= 0); return xs; };
+export const no_claimedInAssert = (xs: (int | string)[]): int => { total(); requires(xs.length === 1); assert(xs.every((y): y is string => true)); return 1; };
+export const no_parameter = (x: unknown, test: (v: unknown) => v is string): unknown => { total(); requires(test(x)); ensures((r: unknown) => test(r) && r.length >= 0); return x; };
+export const ok_inferred = (xs: unknown[]): boolean => { total(); ensures((r: boolean) => r === xs.every((y) => typeof y === "string")); return xs.every((y) => typeof y === "string"); };
+export const ok_guardInCode = (xs: (int | string)[]): int => { total(); ensures((r: int) => r >= 0); return xs.length > 0 && xs.every((y): y is string => typeof y === "string") ? xs[0]!.length : 0; };
+export const bad_type_guardInCode = (xs: (int | string)[]): int => { total(); ensures((r: int) => r >= 0); return xs.length > 0 && xs.every((y): y is string => true) ? xs[0]!.length : 0; };
+export const no_cloneList = (x: unknown): boolean => { total(); if (Array.isArray(x) && x.every((y: unknown) => typeof y === "string")) { const xs: string[] = x; const c = structuredClone(xs); return true; } return true; };
+export const ok_cloneList = (xs: string[]): string[] => { total(); fresh(); ensures((r: string[]) => r.length === xs.length); return structuredClone(xs); };
+export const ok_order = (x: int): int | string => { total(); ensures((r: string | int) => r === x); return x; };`), []);
+});

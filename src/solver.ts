@@ -1,4 +1,5 @@
 import type { Pool } from "./pool.ts";
+import type { Query } from "./query.ts";
 import type { FnGoals, Obligation, SpecDef } from "./vcgen.ts";
 import { ANY, PRELUDE, SHARED, STRINGS, type Val, and, assemble, isScalar, itemAt } from "./values.ts";
 
@@ -16,7 +17,7 @@ const SHOWN = 4;
 const mentions = (text: string): Set<string> => new Set(text.match(/[A-Za-z0-9_]+![0-9]+(?:_len)?/g) ?? []);
 
 /** Self-contained SMT-LIB script. Only definitions the goal can reach are included. */
-export const script = (goals: FnGoals, asserts: string[], specs: Iterable<SpecDef>, timeout: number): string => {
+export const script = (goals: FnGoals, asserts: string[], specs: Iterable<SpecDef>, timeout: number, plain = false): string => {
   // Two versions of a program can each bring the same definition.
   const all = [...new Map([...specs].map((s) => [s.name, s])).values()];
   const need = mentions(asserts.join(" "));
@@ -25,7 +26,7 @@ export const script = (goals: FnGoals, asserts: string[], specs: Iterable<SpecDe
   }
   const defs = all.filter((s) => need.has(s.name))
     // While proving that a spec function terminates, nothing about its value may be assumed.
-    .map((s) => (s.fn === goals.fn ? s.declare : s.define));
+    .map((s) => (s.fn === goals.fn ? s.declare : plain && s.plain ? s.plain : s.define));
   const decls = [...new Map([...SHARED, ...goals.decls])].filter(([n]) => need.has(n)).map(([n, s]) => `(declare-const ${n} ${s})`);
   const text = [...defs, ...asserts].join("\n");
   const strings = Object.entries(STRINGS).flatMap(([name, def]) => (text.includes(`(${name} `) ? [def] : []));
@@ -98,14 +99,24 @@ class Reader {
   }
 }
 
+/** How long the first try may take, in milliseconds, when a goal can be written in two ways. */
+const FIRST_TRY = 2000;
+
 export const solve = async (pool: Pool, goals: FnGoals, o: Obligation, specs: Iterable<SpecDef>, timeout: number): Promise<Answer & { smt: string }> => {
   const r = new Reader();
   const shown = o.show.map(({ label, val }) => ({ label, write: r.read(val) }));
   const inputs = o.inputs.map(({ label, val }) => ({ label, write: r.read(val) }));
   // Pin shown terms to names so that every symbol they use is declared.
   const pins = [...r.terms, ...r.arrays.flatMap((a) => [a.len, `(select ${a.t} 0)`])].map((t) => `(= ${t} ${t})`).concat(r.finite);
-  const smt = script(goals, [...o.facts, `(not ${o.goal})`, ...pins], specs, timeout);
-  const raw = await pool.solve({ smt, terms: r.terms, arrays: r.arrays });
+  const asserts = [...o.facts, `(not ${o.goal})`, ...pins], all = [...specs], ask = (smt: string): Query => ({ smt, terms: r.terms, arrays: r.arrays });
+  let smt = script(goals, asserts, all, timeout);
+  // A spec function that never calls itself can be an abbreviation. That makes some goals easy and others hard, and it
+  // means the same, so both are tried.
+  const short = script(goals, asserts, all, Math.min(timeout, FIRST_TRY), true);
+  const two = short.includes("(define-fun spec_") && !pool.knows(ask(smt));
+  let raw = two ? await pool.solve(ask(short)) : undefined;
+  if (raw && (raw.result === "sat" || raw.result === "unsat")) smt = short;
+  else raw = await pool.solve(ask(smt));
   if (raw.result === "unsat") return { status: "proved", smt };
   if (raw.result !== "sat") return { status: "unknown", detail: raw.result, smt };
   r.values = raw.values;

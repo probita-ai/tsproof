@@ -225,6 +225,48 @@ test("random picks reach every value and stay in range", () => {
   assert.deepEqual([...new Set(Array.from({ length: 300 }, () => std.sample(["a", "b"])))].sort(), ["a", "b"]);
 });
 
+test("conversions of unknown values agree with plain JavaScript", () => {
+  const values: unknown[] = [0, -0, 1, -1, 1.5, -3.7, 0.5, -0.5, 2 ** 31, 2 ** 32, 2 ** 53 - 1, 2 ** 53, -(2 ** 53), 1e300, 1.7976931348623157e308, NaN, Infinity, -Infinity, "", " ", " 12.5 ", "-7", "0x1f", "0b11", "1e999", "-1e999", "12px", "-0", "9007199254740993", "\n3", true, false, null, undefined, {}, [], [5], ["a", 1], { length: 2 }, { length: -1 }, { length: 1.5 }, { length: "2" }, { valueOf: () => 3 }, new Date(0), new Uint8Array(3), () => 1, Symbol("a"), 5n, new String("ab")];
+  const max = Number.MAX_VALUE, safe = Number.MAX_SAFE_INTEGER, clamp = (n: number, lo: number, hi: number): number => Math.min(Math.max(n, lo), hi);
+  for (const x of values) {
+    const what = typeof x === "symbol" ? "symbol" : `${typeof x} ${String(x)}`, number = ["object", "function", "symbol", "bigint"].includes(typeof x) && x !== null ? NaN : Number(x), finite = Number.isNaN(number) ? 0 : clamp(number, -max, max);
+    assert.ok(Object.is(std.toNumber(x), number), `toNumber ${what}`);
+    assert.ok(Object.is(std.toFinite(x), finite), `toFinite ${what}`);
+    assert.ok(Object.is(std.toInteger(x), Math.trunc(finite)), `toInteger ${what}`);
+    assert.equal(std.toSafeInteger(x), clamp(Math.trunc(finite), -safe, safe) + 0, `toSafeInteger ${what}`);
+    assert.equal(std.toLength(x), clamp(Math.trunc(finite), 0, 2 ** 32 - 1) + 0, `toLength ${what}`);
+    assert.equal(std.isLength(x), Number.isSafeInteger(x) && (x as number) >= 0, `isLength ${what}`);
+    const like = x !== null && x !== undefined && typeof x !== "function" && Number.isSafeInteger((x as { length?: unknown }).length) && (x as { length: number }).length >= 0;
+    assert.equal(std.isArrayLike(x), like, `isArrayLike ${what}`);
+    assert.equal(std.isArrayLikeObject(x), like && typeof x === "object", `isArrayLikeObject ${what}`);
+    const list = std.castArray(x);
+    assert.ok(Array.isArray(x) ? list === x : list.length === 1 && Object.is(list[0], x), `castArray ${what}`);
+  }
+});
+
+test("deburr, escapeRegExp, unescape and startCase agree with plain JavaScript", () => {
+  const two: Record<string, string> = { Æ: "Ae", æ: "ae", Þ: "Th", þ: "th", ß: "ss", Ĳ: "IJ", ĳ: "ij", ŉ: "'n", Œ: "Oe", œ: "oe" };
+  const one: Record<string, string> = { Ø: "O", ø: "o", Ð: "D", ð: "d", Đ: "D", đ: "d", Ħ: "H", ħ: "h", ı: "i", ĸ: "k", Ŀ: "L", ŀ: "l", Ł: "L", ł: "l", Ŋ: "N", ŋ: "n", Ŧ: "T", ŧ: "t", ſ: "s" };
+  // Every character there is up to U+FFFF, against Unicode's own decomposition where the letter is a Latin one.
+  for (let i = 0; i < 0x10000; i++) {
+    const c = String.fromCharCode(i), latin = i >= 0xc0 && i <= 0x17f && c !== "×" && c !== "÷";
+    const accent = (i >= 0x300 && i <= 0x36f) || (i >= 0x20d0 && i <= 0x20ff) || (i >= 0xfe20 && i <= 0xfe2f);
+    assert.equal(std.deburr(c), accent ? "" : latin ? two[c] ?? one[c] ?? c.normalize("NFD")[0] : c, `deburr U+${i.toString(16)}`);
+  }
+  assert.equal(std.deburr("Crème brûlée, Straße, Ångström, e\u0301"), "Creme brulee, Strasse, Angstrom, e");
+  const parts = ["a", "B", "7", " ", "-", "&", "<", "&amp;", "&lt;", "&gt;", "&quot;", "&#39;", "&nbsp;", "amp;", "lt;", "\\", "^", "$", ".", "*", "+", "?", "(", ")", "[", "]", "{", "}", "|", "/", "é", "\n", "😀"];
+  const plain: Record<string, string> = { "&amp;": "&", "&lt;": "<", "&gt;": ">", "&quot;": '"', "&#39;": "'" };
+  for (let n = 0; n < 3000; n++) {
+    const s = Array.from({ length: Math.floor(Math.random() * 8) }, () => parts[Math.floor(Math.random() * parts.length)]!).join("");
+    assert.equal(std.escapeRegExp(s), s.replace(/[\\^$.*+?()[\]{}|]/g, "\\$&"), s);
+    assert.ok(new RegExp(`^${std.escapeRegExp(s)}$`).test(s) && new RegExp(`^${std.escapeRegExp(s)}$`, "u").test(s), s);
+    assert.equal(std.unescape(s), s.replace(/&(?:amp|lt|gt|quot|#39);/g, (x) => plain[x]!), s);
+    assert.equal(std.unescape(std.escape(s)), s);
+    assert.equal(std.startCase(s).toLowerCase(), std.joinWords(s, " "), s);
+  }
+  for (const [text, want] of [["", ""], ["--", ""], ["backgroundColor-v2", "Background Color V2"], ["--FOO-BAR--", "FOO BAR"], ["fooBar", "Foo Bar"], ["HTMLPage", "HTML Page"], ["a", "A"], ["1st place", "1st Place"]]) assert.equal(std.startCase(text!), want);
+});
+
 test("checks of unknown values agree with plain JavaScript", () => {
   const hole: unknown[] = [];
   hole[1] = "a";
