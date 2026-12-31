@@ -28,11 +28,11 @@ export const UNKNOWN: Sort = { k: "union", name: "unknown", alts: [{ k: "number"
 export const isUnknown = (s: Sort): boolean => s.k === "union" && s.alts.some((a) => a.k === "opaque" && a.id === OTHER);
 
 /** `cols` has one solver array for each simple part of an item, in the order of `leaves`. */
-export type ArrayVal = { k: "array"; elem: Sort; cols: string[]; len: string };
+export type ArrayVal = { k: "array"; elem: Sort; cols: string[]; len: string; exact?: boolean };
 /** `has` says which keys are in it. `cols` has one solver array for each simple part of a value. The order of the keys is not modelled. */
 export type MapVal = MapSort & { has: string; cols: string[]; size: string };
-/** `literal` marks an object literal, whose missing optional fields are certainly undefined. */
-export type RecordVal = { k: "record"; name: string; fields: Record<string, Val>; cls?: number; literal?: boolean };
+/** `exact` marks what was made in verified code, so it has nothing but what its type says. `literal` marks an object literal, whose missing optional fields are certainly undefined. */
+export type RecordVal = { k: "record"; name: string; fields: Record<string, Val>; cls?: number; literal?: boolean; exact?: boolean };
 /** A symbolic value. Scalars carry one SMT term; records are flattened into their fields. */
 export type Val =
   | { k: Scalar; t: string; lit?: Lit; of?: Lit[] }
@@ -196,6 +196,17 @@ export const couldBe = (a: Sort, b: Sort): boolean => {
   if (a.k === "map" && b.k === "map") return a.dict === b.dict && couldBe(a.key, b.key) && (a.val && b.val ? couldBe(a.val, b.val) : a.val === b.val);
   if (a.k === "record" && b.k === "record") return Object.entries(b.fields).every(([f, s]) => (Object.hasOwn(a.fields, f) ? couldBe(a.fields[f]!, s) : couldBe({ k: "undefined" }, s)));
   return a.k === b.k || (a.k === "int" && b.k === "number");
+};
+/** Every array and object that a value of this type can lead to, also through a function. */
+export const partsOf = (s: Sort): Sort[] => {
+  switch (s.k) {
+    case "array": return [s, ...partsOf(s.elem)];
+    case "record": return [s, ...Object.values(s.fields).flatMap(partsOf)];
+    case "map": return s.val ? partsOf(s.val) : [];
+    case "union": return s.alts.flatMap(partsOf);
+    case "fn": return [...s.params, s.ret].flatMap(partsOf);
+    default: return [];
+  }
 };
 export const isScalar = (v: Val | Sort): v is Extract<Val, { k: Scalar }> => v.k === "int" || v.k === "number" || v.k === "bool" || v.k === "string";
 export const holdsAggregate = (s: Sort): boolean => s.k === "array" || s.k === "record" || s.k === "map" || (s.k === "union" && s.alts.some(holdsAggregate));

@@ -94,6 +94,7 @@ export const verify = async (paths: string[], opts: Options = {}): Promise<Repor
   const gen = new Generator(project);
   const own = [...project.fns.values()].filter((fn) => !fn.library);
   const goals = own.map((fn) => gen.goals(fn));
+  gen.follow(goals);
   const byFn = new Map<Fn, FunctionReport>();
   const pool = new Pool({ jobs: opts.jobs, cache: opts.cache, from: path.dirname(project.files[0]!.fileName) });
   let second: Confirmer | undefined;
