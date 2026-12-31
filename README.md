@@ -73,7 +73,7 @@ Contracts are ordinary function calls at the top of a function or class method, 
 | `index()` | Position of the current item in a `for...of` loop. In an `invariant`, the number of items already handled. In `for (const [i, x] of xs.entries())`, `i` means the same. |
 | `forall(lo, hi, (i) => p)`, `exists(…)`, `implies(p, q)` | For use inside contracts. |
 | `forall(map, (key) => p)`, `exists(map, …)` | The same over the keys of a `Map` or dictionary, or the items of a `Set`. |
-| `equal(a, b)` | `a` and `b` have the same contents, however deep. `NaN` equals `NaN`. |
+| `equal(a, b)` | `a` and `b` have the same contents, however deep. `NaN` equals `NaN`. In code, use `isEqual(a, b)` from `tsproof/std`. |
 | `sameItems(a, b)` | Two arrays hold the same items, each as often, in any order. For `number`, 0 and -0 are different items. Works for simple items, and objects without optional fields. |
 | `assume(p)`, `trusted()` | Accept a fact, or a whole function, without proof. Always listed in the report. |
 
@@ -103,6 +103,37 @@ export const pay = (from: Wallet, to: Wallet, amount: int): void => {
 ```
 
 If `from` and `to` were the same wallet, the promise would be false. So every caller has to show that a changed argument is not also passed as another one.
+
+### Copying, comparing and merging objects
+
+`{ ...a }` copies one level and `structuredClone(a)` copies everything. `isEqual(a, b)` from `tsproof/std` compares the contents in code, and `equal(a, b)` says the same in a contract.
+
+```ts
+import { ensures, equal, fresh, type int, old, total } from "tsproof";
+import { isEqual } from "tsproof/std";
+
+interface Settings { font: { size: int; bold: boolean }; tags: string[] }
+
+export const enlarge = (s: Settings, size: int): Settings => {
+  total();
+  fresh();
+  ensures((r: Settings) => r.font.size === size && equal(r.tags, s.tags));
+  ensures(() => equal(s, old(s)));
+  const copy = structuredClone(s);
+  copy.font.size = size;
+  return copy;
+};
+
+export const unchanged = (a: Settings, b: Settings): boolean => {
+  total();
+  ensures((r: boolean) => r === equal(a, b));
+  return isEqual(a, b);
+};
+```
+
+A field that is missing counts as equal to one that is `undefined`, and 0 as equal to -0. `isEqual` does not work on class instances, on values of unknown type, or on a type parameter `T`.
+
+To merge, write `{ ...a, ...b }`. If a field of `b` may be missing, write out what happens then, as in `{ ...a, size: b.size ?? a.size }`. For dictionaries, the library has `assign`, `assignWith`, `defaults`, `merge` and `defaultsDeep`. The last two go two levels deep.
 
 ### Class methods
 
@@ -204,7 +235,7 @@ export const labelOf = (data: unknown): string => {
 };
 ```
 
-A value checked this way can be read but not changed, because other code may still have it. It may also have more fields than the guard looked at, so the same function can't copy it with `{ ...user }` or `structuredClone(user)`. Write out the fields instead, as in `{ name: user.name, age: user.age }`, which also gives you an object that you can change and pass on. An array works the same way. After a guard for `User[]`, you can pass the array to a function that takes `readonly User[]`:
+A value checked this way can be read but not changed, because other code may still have it. It may also have more fields than the guard looked at, so the same function can't compare it with `isEqual`, or copy it with `{ ...user }` or `structuredClone(user)`. Write out the fields instead, as in `{ name: user.name, age: user.age }`, which also gives you an object that you can change and pass on. tsproof only notices this inside one function. If another function copies or compares the object, the extra fields can make a proof wrong, so write out the fields before you pass it on. An array works the same way. After a guard for `User[]`, you can pass the array to a function that takes `readonly User[]`:
 
 ```ts
 const isUsers = (x: unknown): x is User[] => {
@@ -252,7 +283,7 @@ In a contract, `===` on a `T` means "the same value", with the same contents. Co
 
 ## Proved utilities
 
-`tsproof/std` has 176 small functions for integers, numbers, arrays, strings, objects used as dictionaries and values of unknown type. Those that only move items around, or that take a function to compare them, work on arrays of any type. Most others work on `int[]`. Each one is proved to do what its contract says, for every allowed input.
+`tsproof/std` has 182 small functions for integers, numbers, arrays, strings, objects used as dictionaries and values of unknown type. Those that only move items around, or that take a function to compare them, work on arrays of any type. Most others work on `int[]`. Each one is proved to do what its contract says, for every allowed input, except `isEqual`, whose code is tested instead.
 
 ```ts
 // Load everything.
@@ -321,7 +352,7 @@ The [VS Code extension](editors/vscode) shows which functions are proved, and wh
 - **Values:** `int`, `number`, `boolean`, `string`, plain records, arrays of any of these (also nested), optional fields, `null` and `undefined`, `Map` and `Set` with `int`, `string` or `boolean` keys, literal types, unions, and class instances.
 - **Operators:** arithmetic, comparison, `&&`, `||`, `!`, `??`, `?.`, `? :`, `typeof`, and `&`, `|`, `^`, `~`, `<<`, `>>` and `>>>` on `int`.
 - **Statements:** `let` and `const`, `if`, `switch`, `while`, `for`, `for...of` over arrays, `array.entries()`, a `Map` or a `Set`, `break`, `continue`, `throw` with a built-in error, `try` with `catch` but not `finally`, destructuring with defaults, and assignment to variables, array items and fields.
-- **Objects:** `new` for your own classes (see [class methods](#class-methods)), copying and merging with `{ ...a, ...b }`, and deep copies with `structuredClone(x)`. That is refused for class instances and functions, which it does not keep, and where two parts could be the same object, because they would be in the copy too.
+- **Objects:** `new` for your own classes (see [class methods](#class-methods)), copying and merging with `{ ...a, ...b }`, deep copies with `structuredClone(x)`, and comparing with `isEqual` from the library. A deep copy is refused for class instances and functions, which it does not keep, and where two parts could be the same object, because they would be in the copy too.
 - **`Map` and `Set`:** `get`, `has`, `set`, `add`, `delete`, `clear` and `size`. `new Map(other)`, `new Set(items)`, `[...set]`, `[...map.keys()]` and `[...map.values()]` make copies and lists. Nothing is known about the order of the keys. The size of `new Set(items)` is known to be `items.length` if nothing is repeated, and otherwise only to be less. See [maps.ts](examples/verified/maps.ts).
 - **Objects as dictionaries:** `Record<string, T>` and `{ [key: string]: T }`, with `o[key]`, `o.name`, `delete`, `in`, `Object.hasOwn`, `Object.keys`, `Object.values`, and `for...of` over `Object.entries(o)`. Every object already has names such as `toString`, so check `Object.hasOwn(o, key)` before reading a key that could be one of them. `for...in` is not supported.
 - **Random values:** `Math.random()`, known only to be at least 0 and below 1, and `Math.floor(Math.random() * n)` as an `int`. What is proved holds for every outcome.
@@ -342,9 +373,10 @@ Not supported, and reported as an error if used in a verified function: changing
 - Z3, the TypeScript compiler and your JavaScript engine.
 - Your contracts. A proof shows that code meets its contract, not that the contract says what you meant. Inside a contract, an item outside the array, `x!` where `x` is `undefined` or `null`, a value used as a type that it doesn't have, and a division by zero stand for some value of the expected type, and nothing says which, not for `undefined` or `NaN`. Check first, as in `xs.length > 0 && xs[0] === 5` or `r !== undefined && r > 0`.
 - Everything listed as `assume` or `trusted`. A trusted function must list everything it changes in `modifies`.
+- `isEqual` from `tsproof/std`, if you use it. It works on every type, which no contract can describe, so its code is tested and not proved. The report lists each use of it with what is assumed.
 - Different arrays and objects for different parameters, if the function changes one of them. For `(xs: int[], ys: int[])` with `modifies(xs)`, a call `f(a, a)` also changes `ys`, and the proof doesn't cover that. tsproof refuses such calls in verified code, but can't see other callers. Pass a copy.
 - Functions passed to verified code. tsproof checks the ones that verified code passes. Any other caller must pass a function that has no side effects, does not throw, and gives the same result for the same input.
-- Ordinary conditions at run time: enough stack and memory, no replaced built-ins such as `Math.max`, no code that changes the prototype of a class or what `instanceof` means for it, no getters or proxies posing as plain data, no arrays with holes (`every` skips them), and arguments of the declared types (or `--guard`). An object that is copied with `{ ...x }` or `structuredClone(x)` must have its declared fields itself, as ordinary fields and not from its class, and no others. An array copied with `structuredClone` must have nothing but its items. Type guards and `--guard` do not check that.
+- Ordinary conditions at run time: enough stack and memory, no replaced built-ins such as `Math.max`, no code that changes the prototype of a class or what `instanceof` means for it, no getters or proxies posing as plain data, no arrays with holes (`every` skips them), and arguments of the declared types (or `--guard`). An object that is copied with `{ ...x }` or `structuredClone(x)`, or compared with `isEqual`, must have its declared fields itself, as ordinary fields and not from its class, and no others. An array copied with `structuredClone` must have nothing but its items. Type guards and `--guard` do not check that.
 
 If Z3 can't decide a goal in time, the result is "not proved" with exit code 1, never a pass. Each release uses one exact version of Z3. A stronger `invariant`, or an `assert` as a stepping stone, usually helps.
 

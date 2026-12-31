@@ -140,7 +140,7 @@ Writing the key `"__proto__"` is refused too, so add `requires(word !== "__proto
 
 `Map` keys must be `int`, `string` or `boolean`. Use `set`, `add`, `delete` and `clear` as statements of their own. Nothing is known about the order of `[...set]`. To name the keys in an invariant, list them first: `const keys = [...map.keys()]`.
 
-To say that contents did not change, or that a result is a copy, write `equal(result, xs)`.
+To say that contents did not change, or that a result is a copy, write `equal(result, xs)`. `===` on arrays and objects is refused, in contracts and in code. To compare contents in code, use `isEqual(a, b)` from `tsproof/std`, not a loop of your own.
 
 To say that a function only changes the order, write `sameItems(result, xs)`. Use it for sorting and shuffling, and repeat it in the loop invariant. For a sort, `xs.slice().sort((a, b) => a - b)` is already understood, and so is `split`: joining the parts with the same separator gives the text back.
 

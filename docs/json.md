@@ -27,7 +27,7 @@
       "second": "proved"       // with --second, for goals Z3 proved: "proved", "unknown" or "disagrees"
     }],
     "reliesOn": [],            // unverified functions this proof depends on
-    "assumptions": [],         // each assume(…), with its position and text
+    "assumptions": [],         // each assume(…) and each use of isEqual(…) in code, with its position and text
     "error": { "message": "…", "file": "…", "line": 1, "column": 1 }  // only when unsupported
   }],
   "errors": [],                // problems that stopped the run, such as type errors

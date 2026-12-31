@@ -1,5 +1,5 @@
 import ts from "typescript";
-import { CLASSES, type Fn, THIS, classSort, baseClass, collectionSort, contractName, isSuperCall, resolveSymbol, simple, sortOf } from "./frontend.ts";
+import { CLASSES, type Fn, THIS, classSort, baseClass, collectionSort, contractName, isEqualFn, isSuperCall, resolveSymbol, simple, sortOf } from "./frontend.ts";
 import {
   OTHER, ASCII, SHARED, TooNarrow, ambiguous, and, type ArrayVal, type FnSort, type Lit, MAX_SAFE, type MapSort, type MapVal, SPACE, type RecordVal, type Scalar, type Sort, Unsupported, type Val, assemble, blank, couldBe, covers, exactly, fill, holdsAggregate, inRange, isGeneric, isScalar,
   itemAt, leaves, loosen, sameSort, seal, shapeOf, showSort, smtDouble, smtInt, smtScalar, smtString, takes, UNKNOWN, isUnknown, unionOf, valueAt, widen,
@@ -474,7 +474,7 @@ export class Exec {
 
   /** What `equal` finds at run time for two values of any types: only contents count. */
   private alike(a: Val, b: Val, at: ts.Node, st: State, m: Mode): string {
-    const no = (): never => { throw new Unsupported(at, `${showSort(a)} and ${showSort(b)} are different types, so equal(...) cannot compare them`); };
+    const no = (): never => { throw new Unsupported(at, `${showSort(a)} and ${showSort(b)} are different types, so ${m.contract ? "equal" : "isEqual"}(...) cannot compare them`); };
     if (a.k === "absent" || b.k === "absent") return "false";
     if (a.k === "union") return anyOf(a.alts.flatMap((x, i) => { const t = this.alike(x, b, at, st, m); return t === "false" ? [] : [`(and (= ${a.tag} ${i}) ${t})`]; }));
     if (b.k === "union") return this.alike(b, a, at, st, m);
@@ -507,6 +507,29 @@ export class Exec {
     if ((a.k === "map" && b.k === "record") || (a.k === "record" && b.k === "map")) return no();
     if (a.k === "fn" || b.k === "fn") return no();
     return a.k === b.k ? "true" : "false";
+  }
+
+  /** `equal(a, b)` in a contract, and `isEqual(a, b)` from the library, which finds the same at run time. */
+  private sameContents(e: ts.CallExpression, st: State, m: Mode): Val {
+    if (e.arguments.length !== 2) throw new Unsupported(e, "wrong number of arguments");
+    const [a, b] = e.arguments.map((x) => this.snapshot(this.eval(x, st, m), st.heap, e)) as [Val, Val], [x, y] = [this.sortOfVal(a, st.heap), this.sortOfVal(b, st.heap)];
+    const hard = (s: Sort): boolean => s.k === "fn" || s.k === "void" || (s.k === "array" ? hard(s.elem) : s.k === "map" ? !!s.val && hard(s.val) : s.k === "record" ? Object.values(s.fields).some(hard) : s.k === "union" && s.alts.some(hard));
+    if (hard(x) || hard(y)) throw new Unsupported(e, `functions cannot be compared, so ${m.contract ? "equal" : "isEqual"}(...) does not work on ${showSort(x)}`);
+    if (!m.contract) {
+      [x, y].forEach((s) => this.comparable(s, e));
+      if (!this.out.assumptions.includes(e)) this.out.assumptions.push(e);
+    }
+    // Comparing which alternative each one is only works if that says all there is to say.
+    return { k: "bool", t: sameSort(x, y) && !ambiguous(x) ? this.identical(a, b) : this.alike(a, b, e, st, m) };
+  }
+  /** Code compares what is really there, so the type must say all that can be. */
+  private comparable(s: Sort, at: ts.Node): void {
+    if (s.k === "opaque") throw new Unsupported(at, s.id === OTHER ? "isEqual(...) does not work on values of unknown type; test what they are first, and compare the parts" : `isEqual(...) cannot look inside a ${s.name}; take a function that compares, such as same: (a: ${s.name}, b: ${s.name}) => boolean`);
+    if (s.k === "record" && s.cls !== undefined) throw new Unsupported(at, `isEqual(...) does not work on a ${s.name}, because a child class can have more fields; compare the fields that matter`);
+    if (s.k === "record") this.whole(at, "copied");
+    if (s.k === "array") this.comparable(s.elem, at);
+    else if (s.k === "map") { if (s.val) this.comparable(s.val, at); } else if (s.k === "record") Object.values(s.fields).forEach((x) => this.comparable(x, at));
+    else if (s.k === "union") s.alts.forEach((x) => this.comparable(x, at));
   }
 
   /** Same result for a caller: NaN matches NaN, and 0 matches -0 as it does under ===. */
@@ -795,7 +818,7 @@ export class Exec {
    */
   private whole(at: ts.Node, use: "guarded" | "copied"): void {
     this[use] = true;
-    if (this.guarded && this.copied) throw new Unsupported(at, "an object that came from an unknown value may have more fields than its type says, so it cannot be copied with '...' or structuredClone in the same function; write out the fields, as in { name: x.name }");
+    if (this.guarded && this.copied) throw new Unsupported(at, "an object that came from an unknown value may have more fields than its type says, so it cannot be copied with '...' or structuredClone, or compared with isEqual, in the same function; write out the fields, as in { name: x.name }");
   }
   private wholeList(at: ts.Node): void {
     if (this.givenList && this.listCloned) throw new Unsupported(at, "an array that came from an unknown value may have more than its items, so structuredClone cannot be used on arrays in the same function; use xs.slice()");
@@ -1189,7 +1212,7 @@ export class Exec {
     if (m.quant || m.specBody) no("not inside forall, exists or a spec function");
     if (fn.error) no(fn.error.message);
     if (fn.async) no("it is async");
-    if (fn.node.typeParameters) no("it is generic; write (x) => " + fn.name + "(x) instead");
+    if (fn.node.typeParameters) { const names = fn.node.parameters.map((x) => x.name.getText()).join(", "); no(`it is generic; write (${names}) => ${fn.name}(${names}) instead`); };
     if (fn.spec) no("it is a spec function, which cannot run");
     if (fn.trusted) no("it is trusted, so it is not known to give the same result each time");
     if (this.g.varies(fn)) no("it uses Math.random(), a trusted function or the order of a Map, Set or object, so equal arguments may give different results");
@@ -1680,7 +1703,7 @@ export class Exec {
         conds.push(...x.parts.map((p, i) => `(= ${p} ${y.parts[i]})`));
       } else if (x.k !== y.k) continue;
       else if (x.k === "record" || x.k === "array" || x.k === "map" || x.k === "void" || x.k === "fn") {
-        throw new Unsupported(at, `'===' on ${showSort(x)} compares identity, which is not modelled; compare contents instead`);
+        throw new Unsupported(at, `'===' on ${showSort(x)} compares identity, which is not modelled; to compare contents, use ${m.contract ? "equal(a, b)" : "isEqual(a, b) from tsproof/std"}`);
       }
       cases.push(conds.length === 0 ? "true" : conds.length === 1 ? conds[0]! : `(and ${conds.join(" ")})`);
     }
@@ -1792,7 +1815,7 @@ export class Exec {
         if (!v.literal) this.whole(p, "copied");
         for (const [f, x] of Object.entries(v.fields)) {
           // A field that is missing leaves the earlier one alone, and one set to undefined replaces it. The two look the same here.
-          if (fields.has(f) && this.accepts(this.sortOfVal(x, st.heap), "undefined")) throw new Unsupported(p, `'${f}' may be missing or undefined here, and only one of those would replace the earlier '${f}'; write it out`);
+          if (fields.has(f) && this.accepts(this.sortOfVal(x, st.heap), "undefined")) throw new Unsupported(p, `'${f}' may be missing or undefined here, and only one of those would replace the earlier '${f}'; write it out instead, as in { ...a, ${f}: b.${f} ?? a.${f} }`);
           fields.set(f, x);
         }
         if (i === 0) literal = false;
@@ -1873,9 +1896,11 @@ export class Exec {
     const contract = contractName(this.checker, e);
     if (contract) return this.contractCall(contract, e, st, m);
     if (m.contract) this.unprovedGuard(e);
+    const known = this.callee(e);
+    if (known && isEqualFn(known)) return this.sameContents(e, st, m);
     const local = ts.isIdentifier(e.expression) ? resolveSymbol(this.checker, e.expression) : undefined, given0 = local && st.env.get(local);
     if (given0?.k === "fn") return this.apply(given0, e, st, m);
-    const callee = this.callee(e);
+    const callee = known;
     const access = ts.isPropertyAccessExpression(e.expression) ? e.expression : undefined;
     const isMethod = callee && callee.params[0]?.symbol === THIS;
     if (access && !callee && this.isGlobal(access.expression, "Array") && access.name.text === "isArray" && e.arguments.length === 1) return this.isArray(this.eval(e.arguments[0]!, st, m), e, st, m);
@@ -2287,7 +2312,7 @@ export class Exec {
   }
 
   contractCall(name: string, e: ts.CallExpression, st: State, m: Mode): Val {
-    if (!m.contract) throw new Unsupported(e, `${name}(...) is not allowed here`);
+    if (!m.contract) throw new Unsupported(e, `${name}(...) is not allowed here${name === "equal" ? "; in code, use isEqual(a, b) from tsproof/std" : ""}`);
     if (name === "index") {
       if (st.index === undefined) throw new Unsupported(e, "index() is only for contracts inside a for...of loop");
       return { k: "int", t: st.index };
@@ -2299,15 +2324,7 @@ export class Exec {
       const s: State = { ...st, env, heap: st.old };
       return this.snapshot(this.eval(e.arguments[0]!, s, m), st.old, e);
     }
-    if (name === "equal") {
-      const [a, b] = e.arguments.map((x) => this.snapshot(this.eval(x, st, m), st.heap, e)) as [Val, Val];
-      const hard = (s: Sort): boolean => s.k === "fn" || s.k === "void" || (s.k === "array" ? hard(s.elem) : s.k === "map" ? !!s.val && hard(s.val) : s.k === "record" ? Object.values(s.fields).some(hard) : s.k === "union" && s.alts.some(hard));
-      const [x, y] = [this.sortOfVal(a, st.heap), this.sortOfVal(b, st.heap)];
-      if (hard(x) || hard(y)) throw new Unsupported(e, `functions cannot be compared, so equal(...) does not work on ${showSort(x)}`);
-      // Comparing which alternative each one is only works if that says all there is to say.
-      if (sameSort(x, y) && !ambiguous(x)) return { k: "bool", t: this.identical(a, b) };
-      return { k: "bool", t: this.alike(a, b, e, st, m) };
-    }
+    if (name === "equal") return this.sameContents(e, st, m);
     if (name === "sameItems") {
       const [a, b] = e.arguments.map((x) => this.as(this.eval(x, st, m), (v) => v.k === "array", x, st, m)) as [ArrayVal, ArrayVal];
       if (a.k !== "array" || b.k !== "array" || leaves(a.elem).join() !== leaves(b.elem).join() || !sameSort(a.elem, b.elem)) throw new Unsupported(e, "sameItems(...) takes two arrays of the same type");

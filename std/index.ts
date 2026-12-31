@@ -29,5 +29,5 @@ export {
   addByTo, addTo, ceilTo, floorTo, mean, meanBy, roundTo,
 } from "./number.ts";
 export {
-  assign, countBy, countNameTo, defaults, findKey, get, groupBy, has, invert, isEmpty, keyBy, keys, mapValues, omit, omitBy, pick, pickBy, values, zipObject,
+  assign, assignWith, countBy, countNameTo, defaults, defaultsDeep, findKey, get, groupBy, has, invert, isEmpty, isEqual, isEqualWith, isMatchWith, keyBy, keys, mapValues, merge, omit, omitBy, pick, pickBy, values, zipObject,
 } from "./object.ts";
