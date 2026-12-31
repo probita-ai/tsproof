@@ -47,12 +47,18 @@ export class Pool {
     this.salt = `1|${VERSIONS.tsproof}|${VERSIONS.solver.split(" ")[1]}`;
   }
 
-  async solve(q: Query): Promise<Raw> {
-    const query = canonical(q);
+  private entry(query: Query): { key: string; file?: string; proved: boolean } {
     // The time limit decides whether an answer arrives, not whether it is right.
     const key = createHash("sha256").update(`${this.salt}\n${query.smt.replace(/^\(set-option :timeout \d+\)\n/, "")}`).digest("hex");
     const file = this.dir && path.join(this.dir, key.slice(0, 2), key);
-    if (file && fs.existsSync(file) && fs.readFileSync(file, "utf8") === `proved ${key}\n`) {
+    return { key, file, proved: !!file && fs.existsSync(file) && fs.readFileSync(file, "utf8") === `proved ${key}\n` };
+  }
+  /** Whether an earlier run proved this. */
+  knows(q: Query): boolean { return this.entry(canonical(q)).proved; }
+
+  async solve(q: Query): Promise<Raw> {
+    const query = canonical(q), { key, file, proved } = this.entry(query);
+    if (proved) {
       this.cached++;
       return { result: "unsat", values: [], arrays: [] };
     }

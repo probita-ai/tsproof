@@ -114,6 +114,9 @@ export class Exec {
   /** This body uses an unknown value as an object with known fields, or copies such an object as a whole. */
   private guarded = false;
   private copied = false;
+  /** The same for arrays, which only structuredClone copies with everything else they have. */
+  private givenList = false;
+  private listCloned = false;
   /** Whether a contract here speaks of `sameItems`. Counting items costs time, so it is only done then. */
   private counts = false;
   /** Whether a contract or the code here uses `join` or `split`. */
@@ -781,6 +784,9 @@ export class Exec {
     this[use] = true;
     if (this.guarded && this.copied) throw new Unsupported(at, "an object that came from an unknown value may have more fields than its type says, so it cannot be copied with '...' or structuredClone in the same function; write out the fields, as in { name: x.name }");
   }
+  private wholeList(at: ts.Node): void {
+    if (this.givenList && this.listCloned) throw new Unsupported(at, "an array that came from an unknown value may have more than its items, so structuredClone cannot be used on arrays in the same function; use xs.slice()");
+  }
   /** The whole number that a double stands for, which is only known when the double is a safe integer. */
   private wholeOf(t: string): { n: string; safe: string; link: string } {
     const ints = this.g.bagName("(Array Float64 Int)", "whole"), n = `(select ${ints} ${t})`;
@@ -808,6 +814,8 @@ export class Exec {
       if (s.k === "record") this.whole(at, "guarded");
       if (s.k === "record") return { k: "record", name: s.name, fields: Object.fromEntries(Object.entries(s.fields).map(([f, t]) => [f, this.coerce(this.part(x, smtString(f), at, inside, m), t, at, inside, m)])) };
       const xs = this.listOf(x, inside, m);
+      this.givenList = true;
+      this.wholeList(at);
       if (isUnknown(s.elem)) return xs;
       const n = (UNKNOWN as Extract<Sort, { k: "union" }>).alts.findIndex((a) => a.k === s.elem.k);
       if (n < 0 || !isScalar(s.elem) || s.elem.of) throw new Unsupported(at, `an unknown value cannot be used as ${showSort(s)} here, only as an array of number, string, boolean or unknown; go through the items instead`);
@@ -1479,7 +1487,7 @@ export class Exec {
     if (kept.length === 0) throw new Unsupported(e, `property '${name}' of ${o.name} is not supported`);
     this.require(o, kept, owner, st, m);
     const parts = kept.map((i) => read(real[i]!));
-    return parts.slice(0, -1).reduceRight((rest, p, i) => this.ite(`(= ${o.tag} ${kept[i]})`, p, rest, e, st, m), parts.at(-1)!);
+    return this.onlyIf(o, kept, parts.slice(0, -1).reduceRight((rest, p, i) => this.ite(`(= ${o.tag} ${kept[i]})`, p, rest, e, st, m), parts.at(-1)!), e, st, m);
   }
 
   identifier(e: ts.Identifier, st: State, m: Mode): Val {
@@ -1743,6 +1751,19 @@ export class Exec {
     return this.made({ k: "array", elem: kind, cols, len: base ? (size ? `(+ ${start} ${size})` : start) : String(size) }, st, m);
   }
 
+  /**
+   * In code, what a type guard says is proved where the value is used. A contract proves nothing on the way, so there a guard
+   * that is only claimed would make a value look like something it is not.
+   */
+  private unprovedGuard(e: ts.CallExpression): void {
+    for (const x of e.arguments) {
+      const f = strip(x);
+      if (ts.isArrowFunction(f) && f.type && ts.isTypePredicateNode(f.type)) throw new Unsupported(f.type, "a function inside a contract cannot claim a type, because nothing would check it; leave the type out, as in (x) => typeof x === \"string\"");
+    }
+    const s = this.checker.getResolvedSignature(e), d = s?.declaration;
+    if (s && d && this.checker.getTypePredicateOfSignature(s) && !this.g.p.program.isSourceFileDefaultLibrary(d.getSourceFile())) throw new Unsupported(e, "a type guard cannot be called in a contract, because nothing would check the type that it claims; write the test itself, such as typeof x === \"string\"");
+  }
+
   /** The call that the `await` around it is for. */
   private awaited?: ts.Node;
   call(e: ts.CallExpression, st: State, m: Mode): Val {
@@ -1752,6 +1773,7 @@ export class Exec {
     this.effectful = this.wanted = this.asked = undefined;
     const contract = contractName(this.checker, e);
     if (contract) return this.contractCall(contract, e, st, m);
+    if (m.contract) this.unprovedGuard(e);
     const local = ts.isIdentifier(e.expression) ? resolveSymbol(this.checker, e.expression) : undefined, given0 = local && st.env.get(local);
     if (given0?.k === "fn") return this.apply(given0, e, st, m);
     const callee = this.callee(e);
@@ -2561,6 +2583,7 @@ export class Exec {
       if (s.k === "union") { s.alts.forEach((a) => visit(a, own)); return; }
       if (s.k !== "array" && s.k !== "map" && s.k !== "record") return;
       if (s.k === "record") this.whole(e, "copied");
+      if (s.k === "array") { this.listCloned = true; this.wholeList(e); }
       parts.push(s);
       if (own) deep.add(s);
       if (s.k === "array") visit(s.elem, false);

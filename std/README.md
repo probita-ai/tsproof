@@ -1728,6 +1728,53 @@ Proved about the result `r`:
 - `forall(0, r.length, (i) => (r.charAt(i) >= "a" && r.charAt(i) <= "z") || (r.charAt(i) >= "A" && r.charAt(i) <= "Z") || (r.charAt(i) >= "0" && r.charAt(i) <= "9"))`
 - `implies(r !== "", r.charAt(0) < "A" || r.charAt(0) > "Z")`
 
+### `escapeRegExp(text: string): string`
+
+`text` with a backslash before each of `\ ^ $ . * + ? ( ) [ ] { } |`, so that a regular expression made from it looks
+for the text itself. To use it inside `[…]`, escape `-` as well.
+
+```ts
+escapeRegExp("1.5 (new)"); // "1\\.5 \\(new\\)"
+```
+
+Proved about the result `r`:
+- `r === escapeRegExpTo(text, text.length)`
+
+### `unescape(text: string): string`
+
+`text` with the entities that `escape` writes turned back into characters. Others, such as `&nbsp;`, stay as they are.
+
+```ts
+unescape("&lt;b&gt; &amp;amp;"); // "<b> &amp;"
+```
+
+Proved about the result `r`:
+- `r === text.replaceAll("&lt;", "<").replaceAll("&gt;", ">").replaceAll("&quot;", '"').replaceAll("&#39;", "'").replaceAll("&amp;", "&")`
+
+### `deburr(text: string): string`
+
+`text` with plain letters in place of accented Latin ones, and without separate accents. Other scripts stay as they are.
+
+```ts
+deburr("Crème brûlée, Straße"); // "Creme brulee, Strasse"
+```
+
+Proved about the result `r`:
+- `r === deburrTo(text, text.length)`
+
+### `startCase(text: string): string`
+
+The words of `text`, each with a capital first letter, with spaces in between. The other letters keep their case.
+Only ASCII letters and digits count as parts of words, so use `deburr` first if there may be accents.
+
+```ts
+startCase("backgroundColor-v2"); // "Background Color V2"
+```
+
+Proved about the result `r`:
+- `forall(0, r.length, (i) => (r.charAt(i) >= "a" && r.charAt(i) <= "z") || (r.charAt(i) >= "A" && r.charAt(i) <= "Z") || (r.charAt(i) >= "0" && r.charAt(i) <= "9") || r.charAt(i) === " ")`
+- `implies(r !== "", (r.charAt(0) >= "A" && r.charAt(0) <= "Z") || (r.charAt(0) >= "0" && r.charAt(0) <= "9"))`
+
 ## Objects used as dictionaries
 
 `import { … } from "tsproof/std/object"`
@@ -2150,6 +2197,18 @@ Defined as `n <= 0 ? 0 : sizeByTo(xs, make, n - 1) + make(xs[n - 1]).length`.
 `s` written `n` times in a row.
 
 Defined as `n <= 0 ? "" : repeatTo(s, n - 1) + s`.
+
+### `escapeRegExpTo(text: string, n: int): string`
+
+The first `n` characters of `text`, as `escapeRegExp` writes them.
+
+Defined as `n <= 0 ? "" : escapeRegExpTo(text, n - 1) + escapedCharacter(text.charAt(n - 1))`.
+
+### `deburrTo(text: string, n: int): string`
+
+The first `n` characters of `text`, as `deburr` writes them.
+
+Defined as `n <= 0 ? "" : deburrTo(text, n - 1) + plainCharacter(text.charAt(n - 1))`.
 
 ### `countNameTo(xs: readonly T[], name: (x: T) => string, key: string, n: int): int`
 

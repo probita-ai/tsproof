@@ -222,7 +222,7 @@ In a contract, `===` on a `T` means "the same value", with the same contents. Co
 
 ## Proved utilities
 
-`tsproof/std` has 160 small functions for integers, numbers, arrays, strings, objects used as dictionaries and values of unknown type. Those that only move items around, or that take a function to compare them, work on arrays of any type. Most others work on `int[]`. Each one is proved to do what its contract says, for every allowed input.
+`tsproof/std` has 166 small functions for integers, numbers, arrays, strings, objects used as dictionaries and values of unknown type. Those that only move items around, or that take a function to compare them, work on arrays of any type. Most others work on `int[]`. Each one is proved to do what its contract says, for every allowed input.
 
 ```ts
 // Load everything.
@@ -310,11 +310,11 @@ Not supported, and reported as an error if used in a verified function: changing
 
 - tsproof's model of JavaScript. The tests compare its operators with the real engine, and random programs with what it proves about them, but the translation itself is not proved.
 - Z3, the TypeScript compiler and your JavaScript engine.
-- Your contracts. A proof shows that code meets its contract, not that the contract says what you meant. Inside a contract, an item outside the array, `x!` where `x` is `undefined` or `null`, and a division by zero stand for some value of that type, and nothing says which, not for `undefined` or `NaN`. Check first, as in `xs.length > 0 && xs[0] === 5` or `r !== undefined && r > 0`.
+- Your contracts. A proof shows that code meets its contract, not that the contract says what you meant. Inside a contract, an item outside the array, `x!` where `x` is `undefined` or `null`, a value used as a type that it doesn't have, and a division by zero stand for some value of the expected type, and nothing says which, not for `undefined` or `NaN`. Check first, as in `xs.length > 0 && xs[0] === 5` or `r !== undefined && r > 0`.
 - Everything listed as `assume` or `trusted`. A trusted function must list everything it changes in `modifies`.
 - Different arrays and objects for different parameters, if the function changes one of them. For `(xs: int[], ys: int[])` with `modifies(xs)`, a call `f(a, a)` also changes `ys`, and the proof doesn't cover that. tsproof refuses such calls in verified code, but can't see other callers. Pass a copy.
 - Functions passed to verified code. tsproof checks the ones that verified code passes. Any other caller must pass a function that has no side effects, does not throw, and gives the same result for the same input.
-- Ordinary conditions at run time: enough stack and memory, no replaced built-ins such as `Math.max`, no getters or proxies posing as plain data, no arrays with holes (`every` skips them), and arguments of the declared types (or `--guard`). An object that is copied with `{ ...x }` or `structuredClone(x)` must have its declared fields itself, not from its class, and no others. Type guards and `--guard` do not check that.
+- Ordinary conditions at run time: enough stack and memory, no replaced built-ins such as `Math.max`, no getters or proxies posing as plain data, no arrays with holes (`every` skips them), and arguments of the declared types (or `--guard`). An object that is copied with `{ ...x }` or `structuredClone(x)` must have its declared fields itself, as ordinary fields and not from its class, and no others. An array copied with `structuredClone` must have nothing but its items. Type guards and `--guard` do not check that.
 
 If Z3 can't decide a goal in time, the result is "not proved" with exit code 1, never a pass. Each release uses one exact version of Z3. A stronger `invariant`, or an `assert` as a stepping stone, usually helps.
 

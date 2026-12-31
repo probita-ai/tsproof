@@ -225,6 +225,29 @@ test("random picks reach every value and stay in range", () => {
   assert.deepEqual([...new Set(Array.from({ length: 300 }, () => std.sample(["a", "b"])))].sort(), ["a", "b"]);
 });
 
+test("deburr, escapeRegExp, unescape and startCase agree with plain JavaScript", () => {
+  const two: Record<string, string> = { Æ: "Ae", æ: "ae", Þ: "Th", þ: "th", ß: "ss", Ĳ: "IJ", ĳ: "ij", ŉ: "'n", Œ: "Oe", œ: "oe" };
+  const one: Record<string, string> = { Ø: "O", ø: "o", Ð: "D", ð: "d", Đ: "D", đ: "d", Ħ: "H", ħ: "h", ı: "i", ĸ: "k", Ŀ: "L", ŀ: "l", Ł: "L", ł: "l", Ŋ: "N", ŋ: "n", Ŧ: "T", ŧ: "t", ſ: "s" };
+  // Every character there is up to U+FFFF, against Unicode's own decomposition where the letter is a Latin one.
+  for (let i = 0; i < 0x10000; i++) {
+    const c = String.fromCharCode(i), latin = i >= 0xc0 && i <= 0x17f && c !== "×" && c !== "÷";
+    const accent = (i >= 0x300 && i <= 0x36f) || (i >= 0x20d0 && i <= 0x20ff) || (i >= 0xfe20 && i <= 0xfe2f);
+    assert.equal(std.deburr(c), accent ? "" : latin ? two[c] ?? one[c] ?? c.normalize("NFD")[0] : c, `deburr U+${i.toString(16)}`);
+  }
+  assert.equal(std.deburr("Crème brûlée, Straße, Ångström, e\u0301"), "Creme brulee, Strasse, Angstrom, e");
+  const parts = ["a", "B", "7", " ", "-", "&", "<", "&amp;", "&lt;", "&gt;", "&quot;", "&#39;", "&nbsp;", "amp;", "lt;", "\\", "^", "$", ".", "*", "+", "?", "(", ")", "[", "]", "{", "}", "|", "/", "é", "\n", "😀"];
+  const plain: Record<string, string> = { "&amp;": "&", "&lt;": "<", "&gt;": ">", "&quot;": '"', "&#39;": "'" };
+  for (let n = 0; n < 3000; n++) {
+    const s = Array.from({ length: Math.floor(Math.random() * 8) }, () => parts[Math.floor(Math.random() * parts.length)]!).join("");
+    assert.equal(std.escapeRegExp(s), s.replace(/[\\^$.*+?()[\]{}|]/g, "\\$&"), s);
+    assert.ok(new RegExp(`^${std.escapeRegExp(s)}$`).test(s) && new RegExp(`^${std.escapeRegExp(s)}$`, "u").test(s), s);
+    assert.equal(std.unescape(s), s.replace(/&(?:amp|lt|gt|quot|#39);/g, (x) => plain[x]!), s);
+    assert.equal(std.unescape(std.escape(s)), s);
+    assert.equal(std.startCase(s).toLowerCase(), std.joinWords(s, " "), s);
+  }
+  for (const [text, want] of [["", ""], ["--", ""], ["backgroundColor-v2", "Background Color V2"], ["--FOO-BAR--", "FOO BAR"], ["fooBar", "Foo Bar"], ["HTMLPage", "HTML Page"], ["a", "A"], ["1st place", "1st Place"]]) assert.equal(std.startCase(text!), want);
+});
+
 test("checks of unknown values agree with plain JavaScript", () => {
   const hole: unknown[] = [];
   hole[1] = "a";

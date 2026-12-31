@@ -34,7 +34,8 @@ export interface FnGoals {
   error?: Unsupported;
 }
 
-export interface SpecDef { fn: Fn; name: string; declare: string; define: string }
+/** `plain` is the same definition as an abbreviation, for a function that never calls itself. */
+export interface SpecDef { fn: Fn; name: string; declare: string; define: string; plain?: string }
 
 const K = ts.SyntaxKind;
 
@@ -332,10 +333,12 @@ export class Generator {
       ex.entry = new Map(st.env);
       const mode = { contract: true, quant: false, specBody: true };
       const v = ex.coerce(ex.eval(body.expression, st, mode), fn.ret, body.expression, st, mode);
+      const text = (v as { t: string }).t;
       const def: SpecDef = {
         fn, name,
         declare: `(declare-fun ${name} (${args.map((a) => a.slice(a.indexOf(" ") + 1, -1)).join(" ")}) ${ret})`,
-        define: `(define-fun-rec ${name} (${args.join(" ")}) ${ret} ${(v as { t: string }).t})`,
+        define: `(define-fun-rec ${name} (${args.join(" ")}) ${ret} ${text})`,
+        plain: text.split(/[\s()]+/).includes(name) ? undefined : `(define-fun ${name} (${args.join(" ")}) ${ret} ${text})`,
       };
       if (!known) this.specs.set(use ? name : fn, def); // Insertion order is dependency order.
       return known ?? def;

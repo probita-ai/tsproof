@@ -20,7 +20,8 @@ export interface Group { id: string; title: string; entries: Entry[] }
 
 /** Runs an example. It may have statements first, and gives the value of the last expression. */
 const run = (code: string): unknown => {
-  const cut = code.lastIndexOf(";") + 1;
+  // The last one that is not part of a text.
+  const cut = code.replace(/"(?:[^"\\]|\\.)*"/g, (s) => "_".repeat(s.length)).lastIndexOf(";") + 1;
   return new Function(...Object.keys(std), `${code.slice(0, cut)} return ${code.slice(cut)}`)(...Object.values(std));
 };
 

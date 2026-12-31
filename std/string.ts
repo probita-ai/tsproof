@@ -377,3 +377,116 @@ export const camelCase = (text: string): string => {
   }
   return out;
 };
+
+/** `c` with a backslash in front if it means something in a regular expression. */
+const escapedCharacter = (c: string): string => {
+  spec();
+  return c !== "" && "\\^$.*+?()[]{}|".includes(c) ? "\\" + c : c;
+};
+
+/** The first `n` characters of `text`, as `escapeRegExp` writes them. */
+export const escapeRegExpTo = (text: string, n: int): string => {
+  spec();
+  decreases(n);
+  return n <= 0 ? "" : escapeRegExpTo(text, n - 1) + escapedCharacter(text.charAt(n - 1));
+};
+
+/**
+ * `text` with a backslash before each of `\ ^ $ . * + ? ( ) [ ] { } |`, so that a regular expression made from it looks
+ * for the text itself. To use it inside `[…]`, escape `-` as well.
+ * @example escapeRegExp("1.5 (new)")
+ */
+export const escapeRegExp = (text: string): string => {
+  total();
+  ensures((r: string) => r === escapeRegExpTo(text, text.length));
+  let out = "";
+  for (let i = 0; i < text.length; i++) {
+    invariant(0 <= i && i <= text.length);
+    invariant(out === escapeRegExpTo(text, i));
+    decreases(text.length - i);
+    const c = text.charAt(i);
+    out = out + ("\\^$.*+?()[]{}|".includes(c) ? "\\" + c : c);
+  }
+  return out;
+};
+
+/**
+ * `text` with the entities that `escape` writes turned back into characters. Others, such as `&nbsp;`, stay as they are.
+ * @example unescape("&lt;b&gt; &amp;amp;")
+ */
+export const unescape = (text: string): string => {
+  total();
+  ensures((r: string) => r === text.replaceAll("&lt;", "<").replaceAll("&gt;", ">").replaceAll("&quot;", '"').replaceAll("&#39;", "'").replaceAll("&amp;", "&"));
+  // `&amp;` comes last: otherwise `&amp;lt;` would become `<` and not `&lt;`.
+  return text.replaceAll("&lt;", "<").replaceAll("&gt;", ">").replaceAll("&quot;", '"').replaceAll("&#39;", "'").replaceAll("&amp;", "&");
+};
+
+/** The letters from U+00C0 to U+017F that have one plain letter each, and those plain letters in the same order. */
+const ACCENTED = "ÀÁÂÃÄÅÇÈÉÊËÌÍÎÏÐÑÒÓÔÕÖØÙÚÛÜÝàáâãäåçèéêëìíîïðñòóôõöøùúûüýÿĀāĂăĄąĆćĈĉĊċČčĎďĐđĒēĔĕĖėĘęĚěĜĝĞğĠġĢģĤĥĦħĨĩĪīĬĭĮįİıĴĵĶķĸĹĺĻļĽľĿŀŁłŃńŅņŇňŊŋŌōŎŏŐőŔŕŖŗŘřŚśŜŝŞşŠšŢţŤťŦŧŨũŪūŬŭŮůŰűŲųŴŵŶŷŸŹźŻżŽžſ";
+const PLAIN = "AAAAAACEEEEIIIIDNOOOOOOUUUUYaaaaaaceeeeiiiidnoooooouuuuyyAaAaAaCcCcCcCcDdDdEeEeEeEeEeGgGgGgGgHhHhIiIiIiIiIiJjKkkLlLlLlLlLlNnNnNnNnOoOoOoRrRrRrSsSsSsSsTtTtTtUuUuUuUuUuUuWwYyYZzZzZzs";
+
+/** `c` without its accent, or nothing if it is an accent of its own. */
+const plainCharacter = (c: string): string => {
+  spec();
+  return (c >= "\u0300" && c <= "\u036f") || (c >= "\u20d0" && c <= "\u20ff") || (c >= "\ufe20" && c <= "\ufe2f") ? ""
+    : c === "Æ" ? "Ae" : c === "Þ" ? "Th" : c === "ß" ? "ss" : c === "æ" ? "ae" : c === "þ" ? "th" : c === "Ĳ" ? "IJ" : c === "ĳ" ? "ij" : c === "ŉ" ? "'n" : c === "Œ" ? "Oe" : c === "œ" ? "oe" :
+    c !== "" && ACCENTED.includes(c) ? PLAIN.charAt(ACCENTED.indexOf(c)) : c;
+};
+
+/** `plainCharacter` for code, proved once so that `deburr` need not look inside. */
+const withoutAccent = (c: string): string => {
+  total();
+  ensures((r: string) => r === plainCharacter(c));
+  return (c >= "\u0300" && c <= "\u036f") || (c >= "\u20d0" && c <= "\u20ff") || (c >= "\ufe20" && c <= "\ufe2f") ? ""
+    : c === "Æ" ? "Ae" : c === "Þ" ? "Th" : c === "ß" ? "ss" : c === "æ" ? "ae" : c === "þ" ? "th" : c === "Ĳ" ? "IJ" : c === "ĳ" ? "ij" : c === "ŉ" ? "'n" : c === "Œ" ? "Oe" : c === "œ" ? "oe" :
+    c !== "" && ACCENTED.includes(c) ? PLAIN.charAt(ACCENTED.indexOf(c)) : c;
+};
+
+/** The first `n` characters of `text`, as `deburr` writes them. */
+export const deburrTo = (text: string, n: int): string => {
+  spec();
+  decreases(n);
+  return n <= 0 ? "" : deburrTo(text, n - 1) + plainCharacter(text.charAt(n - 1));
+};
+
+/**
+ * `text` with plain letters in place of accented Latin ones, and without separate accents. Other scripts stay as they are.
+ * @example deburr("Crème brûlée, Straße")
+ */
+export const deburr = (text: string): string => {
+  total();
+  ensures((r: string) => r === deburrTo(text, text.length));
+  let out = "";
+  for (let i = 0; i < text.length; i++) {
+    invariant(0 <= i && i <= text.length);
+    invariant(out === deburrTo(text, i));
+    decreases(text.length - i);
+    out = out + withoutAccent(text.charAt(i));
+  }
+  return out;
+};
+
+/**
+ * The words of `text`, each with a capital first letter, with spaces in between. The other letters keep their case.
+ * Only ASCII letters and digits count as parts of words, so use `deburr` first if there may be accents.
+ * @example startCase("backgroundColor-v2")
+ */
+export const startCase = (text: string): string => {
+  total();
+  ensures((r: string) => forall(0, r.length, (i) => (r.charAt(i) >= "a" && r.charAt(i) <= "z") || (r.charAt(i) >= "A" && r.charAt(i) <= "Z") || (r.charAt(i) >= "0" && r.charAt(i) <= "9") || r.charAt(i) === " "));
+  ensures((r: string) => implies(r !== "", (r.charAt(0) >= "A" && r.charAt(0) <= "Z") || (r.charAt(0) >= "0" && r.charAt(0) <= "9")));
+  let out = "";
+  for (let i = 0; i < text.length; i++) {
+    invariant(0 <= i && i <= text.length);
+    invariant(forall(0, out.length, (k) => (out.charAt(k) >= "a" && out.charAt(k) <= "z") || (out.charAt(k) >= "A" && out.charAt(k) <= "Z") || (out.charAt(k) >= "0" && out.charAt(k) <= "9") || out.charAt(k) === " "));
+    invariant(implies(out !== "", (out.charAt(0) >= "A" && out.charAt(0) <= "Z") || (out.charAt(0) >= "0" && out.charAt(0) <= "9")));
+    decreases(text.length - i);
+    const c = text.charAt(i);
+    if (isWordCharacter(c)) {
+      const first = out === "" || startsWord(text, i);
+      if (out !== "" && first) out = addCharacter(out, " ", (x) => (x >= "a" && x <= "z") || (x >= "A" && x <= "Z") || (x >= "0" && x <= "9") || x === " ");
+      out = addCharacter(out, first ? upperCharacter(c) : c, (x) => (x >= "a" && x <= "z") || (x >= "A" && x <= "Z") || (x >= "0" && x <= "9") || x === " ");
+    }
+  }
+  return out;
+};

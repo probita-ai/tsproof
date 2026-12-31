@@ -125,13 +125,13 @@ export const showSort = (s: Sort | Val): string => {
 };
 
 /** A type as text. Written out by hand, because a field can have any name, also `name`. */
-const describe = (s: Sort, classes: "number" | "name"): string => {
+const describe = (s: Sort, classes: "number" | "name", anyOrder = false): string => {
   const go = (x: Sort): string => {
     switch (x.k) {
       case "array": return `[${go(x.elem)}]`;
       case "map": return `map${x.dict ? "*" : ""}<${go(x.key)},${x.val ? go(x.val) : ""}>`;
       case "record": return `${x.cls !== undefined ? `class ${classes === "name" ? x.name : x.cls} ` : ""}{${Object.entries(x.fields).map(([f, y]) => `${JSON.stringify(f)}:${go(y)}`).join()}}`;
-      case "union": return `(${x.alts.map(go).join("|")})`;
+      case "union": { const alts = x.alts.map(go); return `(${(anyOrder ? alts.sort() : alts).join("|")})`; }
       case "fn": return `(${x.params.map(go).join()})=>${go(x.ret)}`;
       case "opaque": return `#${x.id}${x.as ? `=${go(x.as)}` : ""}`;
       case "void": case "null": case "undefined": return x.k;
@@ -146,6 +146,8 @@ export const exactly = (s: Sort): string => describe(s, "number");
 export const shapeOf = (s: Sort): string => describe(s, "name");
 /** The same type, down to which class it is. */
 export const sameSort = (a: Sort, b: Sort): boolean => exactly(a) === exactly(b);
+/** The same type, also if a union is written in another order. */
+export const sameType = (a: Sort, b: Sort): boolean => describe(a, "number", true) === describe(b, "number", true);
 /** Whether a value of each type could have the same contents. */
 const overlap = (a: Sort, b: Sort): boolean => {
   if (a.k === "union") return a.alts.some((x) => overlap(x, b));
