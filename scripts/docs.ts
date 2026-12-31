@@ -11,6 +11,8 @@ const TITLES: Record<string, string> = { int: "Integers", number: "Numbers with 
 export interface Entry {
   name: string; signature: string; about: string; line: number;
   requires: string[]; ensures: string[];
+  /** The code is tested and not proved. */
+  trusted: boolean;
   /** The call, and what running it gives. */
   example?: { call: string; result: string };
   /** For proof-only functions, what they mean. */
@@ -37,6 +39,7 @@ const entry = (fn: Fn): Entry => {
     line: fn.file.getLineAndCharacterOfPosition(fn.node.getStart()).line + 1,
     requires: fn.requires.map(clause),
     ensures: fn.ensures.map((e) => clause(e.body)),
+    trusted: fn.trusted,
     example: call ? { call, result: JSON.stringify(run(call)) } : undefined,
     definition: fn.spec ? clause((fn.body[0] as ts.ReturnStatement).expression!) : undefined,
   };
@@ -52,7 +55,7 @@ const describe = (e: Entry): string => {
   const lines = [`### \`${e.signature}\``, "", e.about];
   if (e.example) lines.push("", "```ts", `${e.example.call}; // ${e.example.result}`, "```");
   if (e.requires.length) lines.push("", "Requires:", ...e.requires.map((r) => `- \`${r}\``));
-  if (e.ensures.length) lines.push("", e.signature.endsWith(": void") ? "Proved about the array afterwards:" : "Proved about the result `r`:", ...e.ensures.map((r) => `- \`${r}\``));
+  if (e.ensures.length) lines.push("", e.trusted ? "Tested, not proved, about the result `r`:" : e.signature.endsWith(": void") ? "Proved about the array afterwards:" : "Proved about the result `r`:", ...e.ensures.map((r) => `- \`${r}\``));
   if (e.definition) lines.push("", `Defined as \`${e.definition}\`.`);
   return lines.join("\n");
 };
@@ -62,7 +65,7 @@ export const render = (): string => {
   const out = [
     "# tsproof/std",
     "",
-    "Utilities whose contracts are proved for every allowed input. This page is generated from the source by `npm run docs`.",
+    "Utilities whose contracts are proved for every allowed input, except `isEqual`, which is tested. This page is generated from the source by `npm run docs`.",
     "",
     "Every function also always terminates, never throws, and never overflows a safe integer, as long as its `Requires` conditions hold. Those conditions are not checked at run time.",
     "",

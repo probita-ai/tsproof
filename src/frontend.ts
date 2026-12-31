@@ -130,6 +130,9 @@ export const contractName = (checker: ts.TypeChecker, node: ts.Node): string | u
   return s && d && (ts.isVariableDeclaration(d) || ts.isFunctionDeclaration(d)) && isContractFile(d.getSourceFile().fileName) ? s.name : undefined;
 };
 
+/** `isEqual` from the library. The verifier knows what it means, because no contract can say that for every type. */
+export const isEqualFn = (fn: Fn): boolean => fn.library && fn.name === "isEqual";
+
 const classIds = new Map<ts.Symbol, number>();
 const classId = (s: ts.Symbol): number => {
   if (!classIds.has(s)) classIds.set(s, classIds.size + 1);

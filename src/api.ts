@@ -1,7 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import ts from "typescript";
-import { type Fn, type Project, loadProject } from "./frontend.ts";
+import { type Fn, type Project, contractName, loadProject } from "./frontend.ts";
 import { hintFor } from "./hints.ts";
 import { Pool, VERSIONS, defaultJobs } from "./pool.ts";
 import { type Confirmer, type Second, confirmer } from "./second.ts";
@@ -126,7 +126,7 @@ export const checkFunction = async (pool: Pool, g: FnGoals, gen: Generator, time
   const { fn } = g;
   const r: FunctionReport = {
     ...locate(fn.node), name: fn.name, kind: fn.spec ? "spec" : "code", status: "verified", terminates: fn.total || fn.spec,
-    goals: [], reliesOn: [], assumptions: g.assumptions.map((a) => ({ ...locate(a), text: a.getText() })),
+    goals: [], reliesOn: [], assumptions: g.assumptions.map((a) => ({ ...locate(a), text: ts.isCallExpression(a.parent) && contractName(gen.p.checker, a.parent) === "assume" ? a.getText() : `${a.getText()}, because the code of isEqual is tested and not proved` })),
   };
   if (g.error) {
     r.status = "unsupported";

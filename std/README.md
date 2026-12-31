@@ -1,6 +1,6 @@
 # tsproof/std
 
-Utilities whose contracts are proved for every allowed input. This page is generated from the source by `npm run docs`.
+Utilities whose contracts are proved for every allowed input, except `isEqual`, which is tested. This page is generated from the source by `npm run docs`.
 
 Every function also always terminates, never throws, and never overflows a safe integer, as long as its `Requires` conditions hold. Those conditions are not checked at run time.
 
@@ -2025,6 +2025,92 @@ Proved about the result `r`:
 - `forall(0, xs.length, (i) => name(xs[i]) in r)`
 - `forall(r, (k) => forall(0, r[k].length, (j) => name(r[k]![j]) === k))`
 - `forall(0, xs.length, (i) => exists(0, r[name(xs[i])].length, (j) => r[name(xs[i])]![j] === xs[i]))`
+
+### `isEqual(a: T, b: T): boolean`
+
+Whether `a` and `b` have the same contents, however deep. NaN equals NaN, 0 equals -0, a field that is missing equals one
+that is undefined, and the order in a `Map`, `Set` or object does not count. Works on every type that `equal` does, except
+on instances of classes. This code is tested, not proved, because no contract can look inside every type.
+
+```ts
+isEqual({ a: [1, 2] }, { a: [1, 2] }); // true
+```
+
+Tested, not proved, about the result `r`:
+- `r === equal(a, b)`
+
+### `isEqualWith(a: Readonly<Record<string, V>>, b: Readonly<Record<string, V>>, same: (x: V, y: V) => boolean): boolean`
+
+Whether `a` and `b` have the same keys, and `same` accepts the two values under each.
+
+```ts
+isEqualWith({ a: "X" }, { a: "x" }, (x, y) => x.toLowerCase() === y.toLowerCase()); // true
+```
+
+Proved about the result `r`:
+- `r === (forall(a, (k) => k in b && same(a[k], b[k])) && forall(b, (k) => k in a))`
+
+### `isMatchWith(object: Readonly<Record<string, V>>, source: Readonly<Record<string, V>>, same: (x: V, y: V) => boolean): boolean`
+
+Whether every key of `source` is in `object`, and `same` accepts the two values under it. Other keys of `object` do not count.
+
+```ts
+isMatchWith({ a: 1, b: 2 }, { a: 1 }, (x, y) => x === y); // true
+```
+
+Proved about the result `r`:
+- `r === forall(source, (k) => k in object && same(object[k], source[k]))`
+
+### `assignWith(a: Readonly<Record<string, V>>, b: Readonly<Record<string, V>>, join: (x: V, y: V) => V): Record<string, V>`
+
+Everything in `a` and `b`. Where both have a key, `join` makes one value of the two.
+
+```ts
+assignWith({ a: 1, b: 1 }, { b: 2, c: 3 }, (x, y) => Math.max(x, y)); // {"a":1,"b":2,"c":3}
+```
+
+Requires:
+- `!("__proto__" in b)`
+
+Proved about the result `r`:
+- `forall(r, (k) => k in a || k in b)`
+- `forall(a, (k) => k in r && (k in b || r[k] === a[k]))`
+- `forall(b, (k) => k in r && r[k] === (k in a ? join(a[k], b[k]) : b[k]))`
+
+### `merge(a: Readonly<Record<string, Readonly<Record<string, V>>>>, b: Readonly<Record<string, Readonly<Record<string, V>>>>): Record<string, Record<string, V>>`
+
+Everything in `a` and `b`, two levels deep: where both have a key, the two objects under it are merged, and there `b` wins.
+The result shares nothing with `a` and `b` in these two levels.
+
+```ts
+merge({ ui: { dark: 0, size: 12 } }, { ui: { dark: 1 }, net: { retries: 3 } }); // {"ui":{"dark":1,"size":12},"net":{"retries":3}}
+```
+
+Requires:
+- `!("__proto__" in a) && !("__proto__" in b) && forall(b, (k) => !("__proto__" in b[k]))`
+
+Proved about the result `r`:
+- `forall(r, (k) => k in a || k in b) && forall(a, (k) => k in r) && forall(b, (k) => k in r)`
+- `forall(r, (k) => forall(r[k], (j) => (k in b && j in b[k]) || (k in a && j in a[k])))`
+- `forall(b, (k) => forall(b[k], (j) => j in r[k] && r[k]![j] === b[k]![j]))`
+- `forall(a, (k) => forall(a[k], (j) => j in r[k] && ((k in b && j in b[k]) || r[k]![j] === a[k]![j])))`
+
+### `defaultsDeep(object: Readonly<Record<string, Readonly<Record<string, V>>>>, other: Readonly<Record<string, Readonly<Record<string, V>>>>): Record<string, Record<string, V>>`
+
+`object` with what is missing filled in from `other`, two levels deep.
+
+```ts
+defaultsDeep({ ui: { size: 14 } }, { ui: { size: 12, dark: 1 } }); // {"ui":{"size":14,"dark":1}}
+```
+
+Requires:
+- `!("__proto__" in object) && !("__proto__" in other) && forall(object, (k) => !("__proto__" in object[k]))`
+
+Proved about the result `r`:
+- `forall(r, (k) => k in object || k in other) && forall(object, (k) => k in r) && forall(other, (k) => k in r)`
+- `forall(r, (k) => forall(r[k], (j) => (k in object && j in object[k]) || (k in other && j in other[k])))`
+- `forall(object, (k) => forall(object[k], (j) => j in r[k] && r[k]![j] === object[k]![j]))`
+- `forall(other, (k) => forall(other[k], (j) => j in r[k] && ((k in object && j in object[k]) || r[k]![j] === other[k]![j])))`
 
 ## Values of unknown type
 

@@ -1,4 +1,4 @@
-import { assert, decreases, ensures, exists, forall, fresh, implies, index, type int, invariant, requires, spec, total } from "tsproof";
+import { assert, decreases, ensures, equal, exists, forall, fresh, implies, index, type int, invariant, requires, spec, total, trusted } from "tsproof";
 
 /**
  * Whether `key` was put in `object`. Names such as "toString", which every object has, do not count.
@@ -311,4 +311,128 @@ export const groupBy = <T>(xs: readonly T[], name: (x: T) => string): Record<str
     assert(forall(0, index(), (i) => exists(0, out[name(xs[i]!)]!.length, (j) => out[name(xs[i]!)]![j]! === xs[i]!)));
   }
   return out;
+};
+
+/**
+ * Whether `a` and `b` have the same contents, however deep. NaN equals NaN, 0 equals -0, a field that is missing equals one
+ * that is undefined, and the order in a `Map`, `Set` or object does not count. Works on every type that `equal` does, except
+ * on instances of classes. This code is tested, not proved, because no contract can look inside every type.
+ * @example isEqual({ a: [1, 2] }, { a: [1, 2] })
+ */
+export const isEqual = <T>(a: T, b: T): boolean => {
+  trusted();
+  total();
+  ensures((r: boolean) => r === equal(a, b));
+  const same = (x: unknown, y: unknown): boolean => {
+    if (x === y || (x !== x && y !== y)) return true;
+    if (typeof x !== "object" || typeof y !== "object" || x === null || y === null) return false;
+    if (Array.isArray(x) || Array.isArray(y)) return Array.isArray(x) && Array.isArray(y) && x.length === y.length && Array.from(x).every((v, i) => same(v, y[i]));
+    if (x instanceof Map || y instanceof Map) return x instanceof Map && y instanceof Map && x.size === y.size && [...x].every(([k, v]) => y.has(k) && same(v, y.get(k)));
+    if (x instanceof Set || y instanceof Set) return x instanceof Set && y instanceof Set && x.size === y.size && [...x].every((v) => y.has(v));
+    if (x instanceof Date || y instanceof Date) return x instanceof Date && y instanceof Date && same(x.getTime(), y.getTime());
+    // What these hold is not in their fields, so only the same one counts.
+    if ([x, y].some((v) => v instanceof RegExp || v instanceof Error || v instanceof Promise || v instanceof WeakMap || v instanceof WeakSet || v instanceof ArrayBuffer)) return false;
+    const own = (o: object, k: string): unknown => (Object.hasOwn(o, k) ? (o as Record<string, unknown>)[k] : undefined);
+    return [...new Set([...Object.keys(x), ...Object.keys(y)])].every((k) => same(own(x, k), own(y, k)));
+  };
+  return same(a, b);
+};
+
+/**
+ * Whether `a` and `b` have the same keys, and `same` accepts the two values under each.
+ * @example isEqualWith({ a: "X" }, { a: "x" }, (x, y) => x.toLowerCase() === y.toLowerCase())
+ */
+export const isEqualWith = <V>(a: Readonly<Record<string, V>>, b: Readonly<Record<string, V>>, same: (x: V, y: V) => boolean): boolean => {
+  total();
+  ensures((r: boolean) => r === (forall(a, (k) => k in b && same(a[k]!, b[k]!)) && forall(b, (k) => k in a)));
+  const mine = Object.keys(a), yours = Object.keys(b);
+  for (const name of mine) {
+    invariant(forall(0, index(), (i) => mine[i]! in b && same(a[mine[i]!]!, b[mine[i]!]!)));
+    if (!Object.hasOwn(b, name) || !same(a[name]!, b[name]!)) return false;
+  }
+  for (const name of yours) {
+    invariant(forall(0, index(), (i) => yours[i]! in a));
+    if (!Object.hasOwn(a, name)) return false;
+  }
+  return true;
+};
+
+/**
+ * Whether every key of `source` is in `object`, and `same` accepts the two values under it. Other keys of `object` do not count.
+ * @example isMatchWith({ a: 1, b: 2 }, { a: 1 }, (x, y) => x === y)
+ */
+export const isMatchWith = <V>(object: Readonly<Record<string, V>>, source: Readonly<Record<string, V>>, same: (x: V, y: V) => boolean): boolean => {
+  total();
+  ensures((r: boolean) => r === forall(source, (k) => k in object && same(object[k]!, source[k]!)));
+  const names = Object.keys(source);
+  for (const name of names) {
+    invariant(forall(0, index(), (i) => names[i]! in object && same(object[names[i]!]!, source[names[i]!]!)));
+    if (!Object.hasOwn(object, name) || !same(object[name]!, source[name]!)) return false;
+  }
+  return true;
+};
+
+/**
+ * Everything in `a` and `b`. Where both have a key, `join` makes one value of the two.
+ * @example assignWith({ a: 1, b: 1 }, { b: 2, c: 3 }, (x, y) => Math.max(x, y))
+ */
+export const assignWith = <V>(a: Readonly<Record<string, V>>, b: Readonly<Record<string, V>>, join: (x: V, y: V) => V): Record<string, V> => {
+  total();
+  fresh();
+  requires(!("__proto__" in b));
+  ensures((r: Record<string, V>) => forall(r, (k) => k in a || k in b));
+  ensures((r: Record<string, V>) => forall(a, (k) => k in r && (k in b || r[k] === a[k])));
+  ensures((r: Record<string, V>) => forall(b, (k) => k in r && r[k] === (k in a ? join(a[k]!, b[k]!) : b[k]!)));
+  const out: Record<string, V> = { ...a }, names = Object.keys(b);
+  for (const name of names) {
+    invariant(forall(out, (k) => k in a || k in b) && forall(a, (k) => k in out && (k in b || out[k] === a[k])));
+    invariant(forall(0, index(), (i) => names[i]! in out && out[names[i]!] === (names[i]! in a ? join(a[names[i]!]!, b[names[i]!]!) : b[names[i]!]!)));
+    out[name] = Object.hasOwn(a, name) ? join(a[name]!, b[name]!) : b[name]!;
+  }
+  return out;
+};
+
+/**
+ * Everything in `a` and `b`, two levels deep: where both have a key, the two objects under it are merged, and there `b` wins.
+ * The result shares nothing with `a` and `b` in these two levels.
+ * @example merge({ ui: { dark: 0, size: 12 } }, { ui: { dark: 1 }, net: { retries: 3 } })
+ */
+export const merge = <V>(a: Readonly<Record<string, Readonly<Record<string, V>>>>, b: Readonly<Record<string, Readonly<Record<string, V>>>>): Record<string, Record<string, V>> => {
+  total();
+  fresh();
+  requires(!("__proto__" in a) && !("__proto__" in b) && forall(b, (k) => !("__proto__" in b[k]!)));
+  ensures((r: Record<string, Record<string, V>>) => forall(r, (k) => k in a || k in b) && forall(a, (k) => k in r) && forall(b, (k) => k in r));
+  ensures((r: Record<string, Record<string, V>>) => forall(r, (k) => forall(r[k]!, (j) => (k in b && j in b[k]!) || (k in a && j in a[k]!))));
+  ensures((r: Record<string, Record<string, V>>) => forall(b, (k) => forall(b[k]!, (j) => j in r[k]! && r[k]![j] === b[k]![j])));
+  ensures((r: Record<string, Record<string, V>>) => forall(a, (k) => forall(a[k]!, (j) => j in r[k]! && ((k in b && j in b[k]!) || r[k]![j] === a[k]![j]))));
+  const out: Record<string, Record<string, V>> = {}, mine = Object.keys(a), yours = Object.keys(b);
+  for (const name of mine) {
+    invariant(forall(out, (k) => k in a) && forall(0, index(), (i) => mine[i]! in out));
+    invariant(forall(out, (k) => forall(out[k]!, (j) => j in a[k]! && out[k]![j] === a[k]![j]) && forall(a[k]!, (j) => j in out[k]!)));
+    out[name] = { ...a[name]! };
+  }
+  for (const name of yours) {
+    invariant(forall(out, (k) => k in a || k in b) && forall(a, (k) => k in out) && forall(0, index(), (i) => yours[i]! in out));
+    invariant(forall(out, (k) => forall(out[k]!, (j) => (k in b && j in b[k]!) || (k in a && j in a[k]!))));
+    invariant(forall(0, index(), (i) => forall(b[yours[i]!]!, (j) => j in out[yours[i]!]! && out[yours[i]!]![j] === b[yours[i]!]![j])));
+    invariant(forall(a, (k) => forall(a[k]!, (j) => j in out[k]! && ((k in b && j in b[k]!) || out[k]![j] === a[k]![j]))));
+    if (Object.hasOwn(a, name)) out[name] = assign<V>(a[name]!, b[name]!);
+    else out[name] = { ...b[name]! };
+  }
+  return out;
+};
+
+/**
+ * `object` with what is missing filled in from `other`, two levels deep.
+ * @example defaultsDeep({ ui: { size: 14 } }, { ui: { size: 12, dark: 1 } })
+ */
+export const defaultsDeep = <V>(object: Readonly<Record<string, Readonly<Record<string, V>>>>, other: Readonly<Record<string, Readonly<Record<string, V>>>>): Record<string, Record<string, V>> => {
+  total();
+  fresh();
+  requires(!("__proto__" in object) && !("__proto__" in other) && forall(object, (k) => !("__proto__" in object[k]!)));
+  ensures((r: Record<string, Record<string, V>>) => forall(r, (k) => k in object || k in other) && forall(object, (k) => k in r) && forall(other, (k) => k in r));
+  ensures((r: Record<string, Record<string, V>>) => forall(r, (k) => forall(r[k]!, (j) => (k in object && j in object[k]!) || (k in other && j in other[k]!))));
+  ensures((r: Record<string, Record<string, V>>) => forall(object, (k) => forall(object[k]!, (j) => j in r[k]! && r[k]![j] === object[k]![j])));
+  ensures((r: Record<string, Record<string, V>>) => forall(other, (k) => forall(other[k]!, (j) => j in r[k]! && ((k in object && j in object[k]!) || r[k]![j] === other[k]![j]))));
+  return merge(other, object);
 };

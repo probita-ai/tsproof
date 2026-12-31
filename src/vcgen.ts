@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import ts from "typescript";
-import { type Fn, type Project, baseClass, contractName, resolveSymbol } from "./frontend.ts";
+import { type Fn, type Project, baseClass, contractName, isEqualFn, resolveSymbol } from "./frontend.ts";
 import { COMPOUND, Exec, type State, emptyState, substitutes } from "./exec.ts";
 import { type Val, Unsupported, isScalar, leaves, sameSort, type Sort, assemble, smtScalar } from "./values.ts";
 
@@ -195,7 +195,7 @@ export class Generator {
   /** Whether calling this twice with equal arguments may give two results. */
   varies(fn: Fn): boolean {
     if (!this.varying) {
-      const { checker, fns } = this.p, all = [...fns.values()], out = new Set(all.filter((f) => f.trusted));
+      const { checker, fns } = this.p, all = [...fns.values()], out = new Set(all.filter((f) => f.trusted && !isEqualFn(f)));
       const calls = new Map(all.map((f) => {
         const to = new Set<Fn>();
         const visit = (n: ts.Node): void => {

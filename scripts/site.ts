@@ -16,7 +16,7 @@ const item = (group: string) => (e: Entry): string => `
 <h3><a href="#${e.name}">${code(e.signature)}</a></h3>
 <p>${prose(e.about)} <a class="src" href="${REPO}/blob/main/std/${group}.ts#L${e.line}">Source</a></p>
 ${e.example ? `<pre>${esc(e.example.call)}; <i>// ${esc(e.example.result)}</i></pre>` : ""}
-${list("Requires", e.requires)}${list(e.signature.endsWith(": void") ? "Proved about the array afterwards" : "Proved about the result <code>r</code>", e.ensures)}${e.definition ? `<p>Defined as ${code(e.definition)}. For contracts only: calling it in running code throws an error.</p>` : ""}
+${list("Requires", e.requires)}${list(e.trusted ? "Tested, not proved, about the result <code>r</code>" : e.signature.endsWith(": void") ? "Proved about the array afterwards" : "Proved about the result <code>r</code>", e.ensures)}${e.definition ? `<p>Defined as ${code(e.definition)}. For contracts only: calling it in running code throws an error.</p>` : ""}
 </article>`;
 
 const CONTRACTS: [string, string][] = [
@@ -34,7 +34,7 @@ const CONTRACTS: [string, string][] = [
   ["forall(lo, hi, (i) => p)", "`p` holds for every `i` from `lo` up to but not including `hi`."],
   ["exists(lo, hi, (i) => p)", "`p` holds for at least one such `i`."],
   ["forall(map, (key) => p)", "The same for every key of a `Map` or item of a `Set`. `exists` works this way too."],
-  ["equal(a, b)", "`a` and `b` have the same contents, however deep."],
+  ["equal(a, b)", "`a` and `b` have the same contents, however deep. In code, use `isEqual(a, b)` from `tsproof/std`."],
   ["sameItems(a, b)", "Two arrays hold the same items, each as often, in any order."],
   ["implies(p, q)", "`q` holds whenever `p` does."],
   ["index()", "Position of the current item in a `for...of` loop."],
@@ -147,7 +147,7 @@ npx tsproof check src</pre>
 </section>
 <section id="library">
 <h2>Use the library</h2>
-<p><code>tsproof/std</code> has ${count} functions for integers, numbers, arrays, strings, objects used as dictionaries and values of unknown type. Each one is proved to do what its contract says, to always finish, and never to overflow a safe integer, as long as its “Requires” conditions hold. Those conditions are not checked at run time.</p>
+<p><code>tsproof/std</code> has ${count} functions for integers, numbers, arrays, strings, objects used as dictionaries and values of unknown type. Each one is proved to do what its contract says (<code>isEqual</code> is tested instead), to always finish, and never to overflow a safe integer, as long as its “Requires” conditions hold. Those conditions are not checked at run time.</p>
 <p>Use it for working with arrays, sorting and searching, grouping and counting, rounding, and changing text or dictionaries. You don’t need to write contracts to use it. If you do, the checker can rely on everything these functions promise.</p>
 <h3>Install</h3>
 <pre>npm install tsproof</pre>
