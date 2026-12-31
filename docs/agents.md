@@ -208,6 +208,8 @@ If several methods need the same `requires(this.…)` and `ensures(() => this.�
 
 Test before each step: `typeof x === "object" && x !== null && "name" in x && typeof x.name === "string"`. Put the same tests in the `ensures` of a type guard. If using the guarded value fails with `type`, the guard does not promise that field: add the test to the guard and to its contract. Do not write `as`. To use a guarded number as an `int`, test `Number.isSafeInteger(x)` too. To copy the guarded object, write out its fields; `{ ...x }` and `structuredClone(x)` are refused in that function. For an array of text or numbers, use `isStrings` or `isNumbers` from `tsproof/std`. For an array of objects, write the same `x.every((u: unknown) => …)` in the guard and in its `ensures`, without `u is User`. To convert instead of refuse, use `toNumber`, `toInteger`, `toSafeInteger` or `castArray`. After `x instanceof Error`, still test `typeof x.message === "string"`.
 
+To pass a checked object on, make a new one right after the check: `if (isUser(x)) return { name: x.name, age: x.age };` in a `fresh()` function that takes the unknown value. The checked object itself may have extra fields, so any function that it can reach is refused if it uses `{ ...user }`, `structuredClone(user)` or `isEqual(user, other)`. The message names the function where the value came in. Fix it there, not where it is copied.
+
 ## Arrays of objects and arrays
 
 Items that are objects or arrays can be read, added and replaced, but not changed in place:

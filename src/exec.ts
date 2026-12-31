@@ -2,9 +2,9 @@ import ts from "typescript";
 import { CLASSES, type Fn, THIS, classSort, baseClass, collectionSort, contractName, isEqualFn, isSuperCall, resolveSymbol, simple, sortOf } from "./frontend.ts";
 import {
   OTHER, ASCII, SHARED, TooNarrow, ambiguous, and, type ArrayVal, type FnSort, type Lit, MAX_SAFE, type MapSort, type MapVal, SPACE, type RecordVal, type Scalar, type Sort, Unsupported, type Val, assemble, blank, couldBe, covers, exactly, fill, holdsAggregate, inRange, isGeneric, isScalar,
-  itemAt, leaves, loosen, sameSort, seal, shapeOf, showSort, smtDouble, smtInt, smtScalar, smtString, takes, UNKNOWN, isUnknown, unionOf, valueAt, widen,
+  itemAt, leaves, loosen, partsOf, sameSort, seal, shapeOf, showSort, smtDouble, smtInt, smtScalar, smtString, takes, UNKNOWN, isUnknown, unionOf, valueAt, widen,
 } from "./values.ts";
-import { type FnGoals, type Generator, type Obligation, isRandom } from "./vcgen.ts";
+import { type Flow, type FnGoals, type Generator, type Obligation, isRandom } from "./vcgen.ts";
 
 /** Something with contents that can change. */
 type Held = ArrayVal | RecordVal | MapVal;
@@ -400,6 +400,7 @@ export class Exec {
         this.prove("ensures", e.body.getText(), e.body, goal, s, o.node, show, e);
       }
     }
+    this.gives();
   }
 
   /** The postconditions, about a result and changes that could be anything. */
@@ -517,6 +518,8 @@ export class Exec {
     if (hard(x) || hard(y)) throw new Unsupported(e, `functions cannot be compared, so ${m.contract ? "equal" : "isEqual"}(...) does not work on ${showSort(x)}`);
     if (!m.contract) {
       [x, y].forEach((s) => this.comparable(s, e));
+      // Of an array, only its length and items are compared.
+      for (const [v, s] of [[a, x], [b, y]] as const) for (const part of this.loose(v, s, st.heap)) if (part.k === "record") this.flow.copies.push({ at: e, sort: part, how: "compared" });
       if (!this.out.assumptions.includes(e)) this.out.assumptions.push(e);
     }
     // Comparing which alternative each one is only works if that says all there is to say.
@@ -654,7 +657,8 @@ export class Exec {
     st.heap.set(id, v);
     return { k: "ref", id };
   }
-  private made(v: Held, st: State, m: Mode): Val {
+  private made(v0: Held, st: State, m: Mode): Val {
+    const v: Held = v0.k === "map" ? v0 : { ...v0, exact: true };
     return !m.contract && (v.k === "array" ? this.tracksArrays : v.k === "map" ? this.tracksMaps : this.tracksRecords) ? this.identify(v, st) : v;
   }
   /** A fresh() call result: every array and object in it is new. */
@@ -820,6 +824,22 @@ export class Exec {
     this[use] = true;
     if (this.guarded && this.copied) throw new Unsupported(at, "an object that came from an unknown value may have more fields than its type says, so it cannot be copied with '...' or structuredClone, or compared with isEqual, in the same function; write out the fields, as in { name: x.name }");
   }
+  private get flow(): Flow { return this.out.flow ??= { opened: [], copies: [], calls: [], gives: [] }; }
+  /** The types of the arrays and objects in a value that may have more than their type says, for all that is known here. */
+  private loose(v0: Val, s: Sort, heap: Heap): Sort[] {
+    const v = this.view(v0, heap);
+    if (v.k === "absent") return [];
+    if (v.k === "record" && s.k === "record") return [...(v.exact ? [] : [s]), ...Object.entries(s.fields).flatMap(([f, x]) => (Object.hasOwn(v.fields, f) ? this.loose(v.fields[f]!, x, heap) : partsOf(x)))];
+    if (v.k === "array" && s.k === "array") return [...(v.exact ? [] : [s]), ...partsOf(s.elem)];
+    if (v.k === "union" && s.k === "union" && v.alts.length === s.alts.length) return v.alts.flatMap((a, i) => this.loose(a, s.alts[i]!, heap));
+    return partsOf(s);
+  }
+  /** What a caller may get: the result, what it lets this function change, and what goes to a function that it gave. */
+  private gives(): void {
+    const { fn } = this;
+    for (const p of fn.params) if (p.sort.k === "fn" || fn.modifies.includes(p.symbol)) this.flow.gives.push(...partsOf(p.sort));
+    for (const o of this.outcomes) if (o.val) this.flow.gives.push(...(ts.isConstructorDeclaration(fn.node) ? partsOf(fn.ret) : this.loose(o.val, fn.ret, o.st.heap)));
+  }
   private wholeList(at: ts.Node): void {
     if (this.givenList && this.listCloned) throw new Unsupported(at, "an array that came from an unknown value may have more than its items, so structuredClone cannot be used on arrays in the same function; use xs.slice()");
   }
@@ -847,6 +867,7 @@ export class Exec {
     if (s && alts[u.at]!.k !== "absent") alts[u.at] = this.under(`(= ${v.tag} ${u.at})`, st, (inside) => {
       if (s.k === "map" || (s.k === "record" && s.cls !== undefined)) throw new Unsupported(at, `an unknown value cannot be used as ${showSort(s)} here, only as an array or an object with known fields`);
       const x = this.opened(v, s.k === "array", at, inside, m)!;
+      if (!m.contract) this.flow.opened.push(s);
       if (s.k === "record") this.whole(at, "guarded");
       if (s.k === "record") return { k: "record", name: s.name, fields: Object.fromEntries(Object.entries(s.fields).map(([f, t]) => [f, this.coerce(this.part(x, smtString(f), at, inside, m), t, at, inside, m)])) };
       const xs = this.listOf(x, inside, m);
@@ -988,7 +1009,7 @@ export class Exec {
         const x = Object.hasOwn(v.fields, f) ? v.fields[f]! : v.literal && this.accepts(s, "undefined") ? { k: "undefined" } as Val : fail();
         return [f, this.coerce(x, s, at, st, m)] as const;
       });
-      return { k: "record", name: to.name, fields: Object.fromEntries(fields), cls: to.cls };
+      return { k: "record", name: to.name, fields: Object.fromEntries(fields), cls: to.cls, exact: v.exact };
     }
     return v;
   }
@@ -1222,6 +1243,7 @@ export class Exec {
     if (this.g.sameGroup(this.fn, fn) || fn === this.fn) no("it can call back into this function, so nothing shows that this ends");
     if (fn.params.length > sort.params.length || fn.params.some((p, i) => !sameSort(p.sort, sort.params[i]!)) || !sameSort(fn.ret, sort.ret)) no(`its type is not ${showSort(sort)}`);
     this.out.deps.add(fn);
+    this.flow.calls.push({ to: fn, given: fn.params.flatMap((p) => partsOf(p.sort)) });
     const { names, vals, typed, ranges } = this.inputs(sort), ts = this.functionName(`named ${fn.id} ${shapeOf(sort)}`, sort), calls = ts.map((t) => `(select ${t} ${names.join(" ")})`);
     const result = assemble(sort.ret, calls);
     const env = new Map(fn.params.map((p, i) => [p.symbol, vals[i]!]));
@@ -1329,12 +1351,12 @@ export class Exec {
     // A contract does not hold on to literal types, so there two of these can differ in them.
     const near = (x: Sort, y: Sort): boolean => sameSort(x, y) || (m.contract && sameSort(widen(x), widen(y)));
     const both = <S extends Sort>(x: S, y: Sort): S => (sameSort(x, y) ? x : widen(x) as S);
-    if (a.k === "array" && b.k === "array" && near(a.elem, b.elem)) return { ...a, elem: both(a.elem, b.elem), cols: a.cols.map((x, i) => `(ite ${c} ${x} ${(b as ArrayVal).cols[i]})`), len: `(ite ${c} ${a.len} ${b.len})` };
+    if (a.k === "array" && b.k === "array" && near(a.elem, b.elem)) return { ...a, exact: a.exact && b.exact, elem: both(a.elem, b.elem), cols: a.cols.map((x, i) => `(ite ${c} ${x} ${(b as ArrayVal).cols[i]})`), len: `(ite ${c} ${a.len} ${b.len})` };
     if (a.k === "map" && b.k === "map" && near(this.sortOfVal(a, st.heap), this.sortOfVal(b, st.heap))) return { ...a, ...both(this.sortOfVal(a, st.heap) as MapSort, this.sortOfVal(b, st.heap)), has: `(ite ${c} ${a.has} ${b.has})`, cols: a.cols.map((x, i) => `(ite ${c} ${x} ${(b as MapVal).cols[i]})`), size: `(ite ${c} ${a.size} ${b.size})` };
     if (a.k === "record" && b.k === "record" && a.cls === b.cls) {
       const x = a, y = b, fields = Object.keys(x.fields);
       if (fields.length === Object.keys(y.fields).length && fields.every((f) => Object.hasOwn(y.fields, f))) {
-        return { k: "record", name: x.name, cls: x.cls, literal: x.literal && y.literal, fields: Object.fromEntries(fields.map((f) => [f, this.ite(c, x.fields[f]!, y.fields[f]!, at, st, m, lined)])) };
+        return { k: "record", name: x.name, cls: x.cls, literal: x.literal && y.literal, exact: x.exact && y.exact, fields: Object.fromEntries(fields.map((f) => [f, this.ite(c, x.fields[f]!, y.fields[f]!, at, st, m, lined)])) };
       }
     }
     if (a.k === "fn" && b.k === "fn") {
@@ -1813,6 +1835,7 @@ export class Exec {
         const v = this.view(this.eval(p.expression, st, m), st.heap);
         if (v.k !== "record" || v.cls !== undefined) throw new Unsupported(p, "only a plain object can be spread here");
         if (!v.literal) this.whole(p, "copied");
+        if (!m.contract && !v.exact) this.flow.copies.push({ at: p, sort: this.sortOfVal(v, st.heap), how: "copied" });
         for (const [f, x] of Object.entries(v.fields)) {
           // A field that is missing leaves the earlier one alone, and one set to undefined replaces it. The two look the same here.
           if (fields.has(f) && this.accepts(this.sortOfVal(x, st.heap), "undefined")) throw new Unsupported(p, `'${f}' may be missing or undefined here, and only one of those would replace the earlier '${f}'; write it out instead, as in { ...a, ${f}: b.${f} ?? a.${f} }`);
@@ -1970,6 +1993,7 @@ export class Exec {
       return { k: callee.ret.k as Scalar, t: flat.length ? `(${name} ${flat.join(" ")})` : name };
     }
     if (m.contract) throw new Unsupported(e, `contracts may only call spec functions, and '${callee.name}' is not one`);
+    this.flow.calls.push({ to: callee, given: callee.params.flatMap((p, i) => this.loose(args[i]!, p.sort, st.heap)) });
     if (this.fn.total && !callee.total) throw new Unsupported(e, `a total() function cannot call '${callee.name}', which is not total()`);
 
     const targets = callee.params.flatMap((p, i) => (callee.modifies.includes(p.symbol) ? [i] : []));
@@ -2052,7 +2076,7 @@ export class Exec {
     if (!this.shares) return;
     const within = (v: Val, top: boolean): Val => {
       if (v.k === "ref" || v.k === "absent") return v;
-      if (v.k === "record") return { ...v, literal: undefined, fields: Object.fromEntries(Object.entries(v.fields).map(([f, x]) => [f, within(x, false)])) };
+      if (v.k === "record") return { ...v, literal: undefined, exact: undefined, fields: Object.fromEntries(Object.entries(v.fields).map(([f, x]) => [f, within(x, false)])) };
       if (v.k === "union" && top) return { ...v, alts: v.alts.map((a) => within(a, true)) };
       if (top && simple(this.sortOfVal(v, st.heap))) return v;
       if (v.k === "union" && this.refsIn(v, st.heap).size) throw new Unsupported(at, "an object made here may be inside a value that other code can change during this await; use it before, or make it after");
@@ -2260,7 +2284,7 @@ export class Exec {
     if (now.k === "array") {
       const next = this.freshVal({ k: "array", elem: now.elem }, "items", st) as ArrayVal;
       const resized = !parts || parts.has("length");
-      st.heap.set(id, resized ? next : { ...next, len: now.len });
+      st.heap.set(id, { ...next, exact: now.exact, ...(resized ? {} : { len: now.len }) });
       if (!resized) st.facts.push(`(= ${next.len} ${now.len})`);
       this.touch(id, "items");
       if (resized) this.touch(id, "length");
@@ -2707,6 +2731,7 @@ export class Exec {
       else if (s.k === "map") { if (s.val) visit(s.val, false); } else Object.values(s.fields).forEach((x) => visit(x, own));
     };
     visit(sort, true);
+    for (const s of this.loose(v, sort, st.heap)) this.flow.copies.push({ at: e, sort: s, how: "copied" });
     // One object in two places stays one object in the copy, and then a change in one place shows in the other.
     parts.forEach((a, i) => parts.forEach((b, j) => {
       if (i !== j && deep.has(a) && (couldBe(a, b) || couldBe(b, a))) throw new Unsupported(e, "two parts of this could be the same object, and then they are in the copy too; copy each part by itself, as in { ...x, items: x.items.slice() }");

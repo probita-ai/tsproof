@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import ts from "typescript";
 import { type Fn, type Project, baseClass, contractName, isEqualFn, resolveSymbol } from "./frontend.ts";
 import { COMPOUND, Exec, type State, emptyState, substitutes } from "./exec.ts";
-import { type Val, Unsupported, isScalar, leaves, sameSort, type Sort, assemble, smtScalar } from "./values.ts";
+import { type Val, Unsupported, isScalar, leaves, sameSort, type Sort, assemble, smtScalar, couldBe, exactly, showSort } from "./values.ts";
 
 export interface Obligation {
   kind: string;
@@ -21,6 +21,18 @@ export interface Obligation {
   clause?: ts.ArrowFunction;
 }
 
+/** Where values that may have more than their type says come from and go to. All types are those of arrays and objects. */
+export interface Flow {
+  /** What unknown values were used as here. */
+  opened: Sort[];
+  /** What was copied or compared here, other than what verified code made. */
+  copies: { at: ts.Node; sort: Sort; how: "copied" | "compared" }[];
+  /** What was given to other functions. */
+  calls: { to: Fn; given: Sort[] }[];
+  /** What a caller may get from this function. */
+  gives: Sort[];
+}
+
 export interface FnGoals {
   fn: Fn;
   obligations: Obligation[];
@@ -31,6 +43,7 @@ export interface FnGoals {
   decls: Map<string, string>;
   assumptions: ts.Node[];
   deps: Set<Fn>;
+  flow?: Flow;
   error?: Unsupported;
 }
 
@@ -242,6 +255,43 @@ export class Generator {
       out.error = e;
     }
     return out;
+  }
+
+  /**
+   * A value that passed a type guard can have more fields than its type says, so it must not be copied or compared as if
+   * it had no others. One body is checked while it is worked out. This follows such values from function to function,
+   * by their types, and refuses the function that copies one.
+   */
+  follow(all: FnGoals[]): void {
+    /** By type, the function that used an unknown value that way. `own` came from below and not from a caller. */
+    interface Open { sort: Sort; from: Fn; own: boolean }
+    const flows = new Map(all.flatMap((g) => (g.flow ? [[g.fn, g.flow] as const] : [])));
+    const open = new Map([...flows].map(([fn, f]) => [fn, new Map(f.opened.map((sort): [string, Open] => [exactly(sort), { sort, from: fn, own: true }]))]));
+    // A value is only taken where every required field is known to be there, so one way round is enough.
+    const meets = (o: Open, parts: Sort[]): boolean => parts.some((p) => p.k === o.sort.k && couldBe(o.sort, p));
+    let changed = true;
+    const add = (fn: Fn, o: Open): void => {
+      const has = open.get(fn), key = exactly(o.sort), old = has?.get(key);
+      if (!has || (old && (old.own || !o.own))) return;
+      has.set(key, o);
+      changed = true;
+    };
+    while (changed) {
+      changed = false;
+      for (const [fn, f] of flows) for (const c of f.calls) for (const to of [c.to, ...(this.replacements.get(c.to) ?? [])]) {
+        for (const o of [...open.get(fn)!.values()]) if (meets(o, c.given)) add(to, { ...o, own: false });
+        // What a function was given its caller has already, so only what it made itself or got from below is new there.
+        for (const o of [...open.get(to)?.values() ?? []]) if (o.own && meets(o, flows.get(to)!.gives)) add(fn, o);
+      }
+    }
+    for (const g of all) for (const c of g.error ? [] : g.flow?.copies ?? []) {
+      const o = [...open.get(g.fn)!.values()].find((x) => meets(x, [c.sort]));
+      if (!o || g.error) continue;
+      const fields = o.sort.k === "record" ? Object.keys(o.sort.fields) : [];
+      g.error = new Unsupported(c.at, o.sort.k === "record"
+        ? `this may be an object that '${o.from.name}' got from an unknown value, and then it can have more fields than its type says, so it cannot be ${c.how} here; in '${o.from.name}', write out the fields wherever it is passed on or used as ${showSort(o.sort)}, as in { ${fields.map((x) => `${x}: x.${x}`).join(", ")} }`
+        : `this may be an array that '${o.from.name}' got from an unknown value, and then it can have more than its items, so it cannot be copied with structuredClone here; in '${o.from.name}', use xs.slice() wherever it is passed on`);
+    }
   }
 
   /**

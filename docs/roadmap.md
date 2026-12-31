@@ -4,7 +4,6 @@ What tsproof can't do yet and is planned. Nothing here has a date. If one of the
 
 ## Language
 
-- [Notice extra fields across functions](https://github.com/probita-ai/tsproof/issues/60): An object that passed a type guard can have more fields than its type. Copying or comparing it is refused in the same function, but not yet in another one.
 - [Support functions that return functions and keep state](https://github.com/probita-ai/tsproof/issues/44): For example `once` and `memoize`, and callbacks that change something, as in `forEachRight`.
 
 ## Library
