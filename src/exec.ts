@@ -83,6 +83,13 @@ export interface Mode {
 export const CODE: Mode = { contract: false, quant: false };
 export const CONTRACT: Mode = { contract: true, quant: false };
 
+/** Built-in classes that can stand after `instanceof`. */
+const INSTANCES = new Set([
+  "Date", "RegExp", "Map", "Set", "WeakMap", "WeakSet", "WeakRef", "Promise", "ArrayBuffer", "SharedArrayBuffer", "DataView", "URL", "URLSearchParams",
+  "Error", "RangeError", "TypeError", "SyntaxError", "EvalError", "ReferenceError", "URIError",
+  "Int8Array", "Uint8Array", "Uint8ClampedArray", "Int16Array", "Uint16Array", "Int32Array", "Uint32Array", "Float32Array", "Float64Array", "BigInt64Array", "BigUint64Array",
+]);
+
 export class Exec {
   g: Generator;
   fn: Fn;
@@ -727,8 +734,14 @@ export class Exec {
   }
   /** What `typeof` gives for a value that is not simple: always one of these four. */
   private kindOf(x: string): string {
-    const k = `(select ${this.about("kind", "String")} ${x})`;
-    return `(ite (= ${k} "function") ${k} (ite (= ${k} "symbol") ${k} (ite (= ${k} "bigint") ${k} "object")))`;
+    const k = this.kindNumber(x);
+    return `(ite (= ${k} 1) "function" (ite (= ${k} 2) "symbol" (ite (= ${k} 3) "bigint" "object")))`;
+  }
+  /** Numbers are easier for the solver than text: 1 to 3 stand for the three below, and any other for an object. */
+  private kindNumber(x: string): string { return `(select ${this.about("kind", "Int")} ${x})`; }
+  private kindIs(x: string, kind: string): string {
+    const n = ["function", "symbol", "bigint"].indexOf(kind) + 1, k = this.kindNumber(x);
+    return n ? `(= ${k} ${n})` : kind === "object" ? `(not (<= 1 ${k} 3))` : "false";
   }
   /** An unknown value as the simple type that the compiler has worked out for it here. That is then proved. */
   private typed(v: Val, e: ts.Expression, st: State, m: Mode): Val {
@@ -747,7 +760,7 @@ export class Exec {
     const u = this.inner(v, st);
     if (!u) return undefined;
     if (m.specBody) throw new Unsupported(at, "a spec function cannot look inside a value of unknown type");
-    const is = array ? this.isArray(v, at, st, m) as { t: string } : { t: `(and (= ${u.tag} ${u.at}) (or (= ${this.kindOf(u.x)} "object") (= ${this.kindOf(u.x)} "function")))` };
+    const is = array ? this.isArray(v, at, st, m) as { t: string } : { t: `(and (= ${u.tag} ${u.at}) (not (<= 2 ${this.kindNumber(u.x)} 3)))` };
     if (!m.contract) this.prove("type", `is an ${array ? "array" : "object"}: ${at.getText()}`, at, is.t, st);
     return u.x;
   }
@@ -818,12 +831,78 @@ export class Exec {
       this.wholeList(at);
       if (isUnknown(s.elem)) return xs;
       const n = (UNKNOWN as Extract<Sort, { k: "union" }>).alts.findIndex((a) => a.k === s.elem.k);
-      if (n < 0 || !isScalar(s.elem) || s.elem.of) throw new Unsupported(at, `an unknown value cannot be used as ${showSort(s)} here, only as an array of number, string, boolean or unknown; go through the items instead`);
+      if (n < 0 || !isScalar(s.elem) || s.elem.of) return this.items(xs, s, at, inside, m);
       const i = this.g.fresh("i");
       if (!m.contract) this.prove("type", `every item is a ${showSort(s.elem)}: ${at.getText()}`, at, `(forall ((${i} Int)) (=> (and (<= 0 ${i}) (< ${i} ${xs.len})) (= (select ${xs.cols[0]} ${i}) ${n})))`, inside);
       return { k: "array", elem: s.elem, cols: [xs.cols[n + 1]!], len: xs.len };
     });
     return { ...v, alts };
+  }
+
+  /** An unknown array as one whose items have parts, or are whole numbers. Any one item is proved to fit, so all of them do. */
+  private items(xs: ArrayVal, to: Extract<Sort, { k: "array" }>, at: ts.Node, st: State, m: Mode): Val {
+    if (m.contract) throw new Unsupported(at, `a contract cannot use an unknown value as ${showSort(to)}; say what holds for each item with forall`);
+    const i = this.g.fresh("at"), inside = `(and (<= 0 ${i}) (< ${i} ${xs.len}))`, item = itemAt(xs, i), one = fork(st);
+    this.positions.add(i);
+    this.out.decls.set(i, "Int");
+    one.facts.push(inside, ...this.known(item));
+    const facts = one.facts.length, known = new Set(this.out.decls.keys());
+    const cells = this.flat(this.coerce(item, to.elem, at, one, m), to.elem, at);
+    // A value invented for this one item cannot stand for all of them.
+    if ([...this.out.decls.keys()].some((d) => !known.has(d) && !this.positions.has(d))) throw new Unsupported(at, `an unknown value cannot be used as ${showSort(to)} here, because its items are too complex; go through the items instead`);
+    const out = this.freshVal(to, "items", st) as ArrayVal;
+    const triggers = [...out.cols, xs.cols[0]!].map((c) => `:pattern ((select ${c} ${i}))`).join(" ");
+    st.facts.push(`(= ${out.len} ${xs.len})`, `(forall ((${i} Int)) (! (=> ${inside} ${and([...one.facts.slice(facts), ...out.cols.map((c, k) => `(= (select ${c} ${i}) ${cells[k]})`)])}) ${triggers}))`);
+    return out;
+  }
+  /** `x instanceof C` for an unknown value. What it gives for one object is fixed, but not known. */
+  private instance(e: ts.BinaryExpression, st: State, m: Mode): Val {
+    const v = this.eval(e.left, st, m), u = this.inner(v, st), c = strip(e.right);
+    if (!u) throw new Unsupported(e, "'instanceof' works on values of unknown type here");
+    if (m.specBody) throw new Unsupported(e, "a spec function cannot look inside a value of unknown type");
+    if (!ts.isIdentifier(c)) throw new Unsupported(e.right, "write the name of a class after 'instanceof'");
+    if (this.isBuiltIn(c)) {
+      if (c.text === "Array") throw new Unsupported(e, "use Array.isArray(x), which is also right for arrays from another window or worker");
+      if (!INSTANCES.has(c.text)) throw new Unsupported(e.right, `'instanceof ${c.text}' is not supported`);
+    } else {
+      // A class can decide for itself what its instances are, also through one that it extends. Other code can do that to it
+      // as well, in more ways than can be recognized, but all of them have to name this symbol.
+      if (this.g.p.program.getSourceFiles().some((f) => !f.isDeclarationFile && f.text.includes("hasInstance"))) throw new Unsupported(e.right, "this program uses Symbol.hasInstance, which could change what 'instanceof' means for its classes");
+      for (let d: ts.Node | undefined = resolveSymbol(this.checker, c)?.declarations?.[0]; ;) {
+        if (!d || !ts.isClassDeclaration(d)) throw new Unsupported(e.right, "write the name of a class after 'instanceof'");
+        if (d.getSourceFile().isDeclarationFile) throw new Unsupported(e.right, "the source of this class, or of one that it extends, is not known, so neither is what 'instanceof' means for it");
+        if (d.members.some((x) => x.name && ts.isComputedPropertyName(x.name))) throw new Unsupported(e.right, `'${c.text}' has a member with a computed name, which could change what 'instanceof' means`);
+        const base = d.heritageClauses?.find((h) => h.token === K.ExtendsKeyword)?.types[0]?.expression;
+        if (!base || (ts.isIdentifier(base) && this.isBuiltIn(base) && INSTANCES.has(base.text))) break;
+        d = resolveSymbol(this.checker, base)?.declarations?.[0];
+      }
+    }
+    const d = resolveSymbol(this.checker, c)!.declarations![0]!, of = (name: string): string => `(select ${this.about(`instance of ${name}`, "Bool")} ${u.x})`;
+    const is = of(this.isBuiltIn(c) ? c.text : `${d.getSourceFile().fileName}:${d.pos}`);
+    if (!m.quant) st.facts.push(`(=> ${is} (not (<= 2 ${this.kindNumber(u.x)} 3)))`, ...(this.isBuiltIn(c) && c.text !== "Error" && c.text.endsWith("Error") ? [`(=> ${is} ${of("Error")})`] : []));
+    return { k: "bool", t: `(and (= ${u.tag} ${u.at}) ${is})` };
+  }
+  /** `Number(x)` for anything but an object. What it makes of a text is fixed, but not known. */
+  private asNumber(e: ts.CallExpression, st: State, m: Mode): Val {
+    const at = e.arguments[0]!, given = this.eval(at, st, m), v = this.as(given, (x) => ["int", "number", "string", "bool", "null", "undefined"].includes(x.k), at, st, m);
+    const one = (x0: Val): Val => {
+      const x = this.view(x0, st.heap);
+      if (x.k === "int") return x.lit === undefined ? x : { k: "number", t: smtDouble(x.lit as number) };
+      if (x.k === "number") return { k: "number", t: x.t };
+      if (x.k === "bool") return { k: "number", t: `(ite ${x.t} ${smtDouble(1)} ${smtDouble(0)})` };
+      if (x.k === "null") return { k: "number", t: smtDouble(0) };
+      if (x.k === "undefined") return { k: "number", t: "(_ NaN 11 53)" };
+      if (x.k !== "string") throw new Unsupported(at, `Number(…) is not supported on ${showSort(x)}`);
+      if (x.lit !== undefined) return { k: "number", t: Number.isNaN(Number(x.lit)) ? "(_ NaN 11 53)" : smtDouble(Number(x.lit)) };
+      const texts = this.g.bagName("(Array String Float64)", "number written");
+      this.out.decls.set(texts, "(Array String Float64)");
+      this.positions.add(texts);
+      return { k: "number", t: `(select ${texts} ${x.t})` };
+    };
+    if (v.k !== "union") return one(v);
+    const parts = v.alts.flatMap((a, i) => (a.k === "absent" || a.k === "opaque" ? [] : [{ i, x: one(a) }]));
+    if (parts.some((p) => p.x.k !== "number")) throw new Unsupported(at, `Number(…) is not supported on ${showSort(v)}`);
+    return parts.slice(0, -1).reduceRight((rest, p) => this.ite(`(= ${v.tag} ${p.i})`, p.x, rest, e, st, m), parts.at(-1)!.x);
   }
 
   coerce(v: Val, to: Sort, at: ts.Node, st: State, m: Mode): Val {
@@ -1417,6 +1496,7 @@ export class Exec {
     const name = (x: Val): string => {
       const y = x.k === "absent" ? this.shell(x.sort) : this.view(x, st.heap);
       if (y.k === "opaque" && y.id !== OTHER) throw new Unsupported(at, `the kind of a value of type ${y.name} is not known here`);
+      if (y.k === "void") throw new Unsupported(at, "what a void function gives is not known, so it has no typeof here");
       return y.k === "int" || y.k === "number" ? "number" : y.k === "bool" ? "boolean" : y.k === "string" || y.k === "undefined" ? y.k : y.k === "fn" ? "function" : "object";
     };
     const str = (s: string): Val => ({ k: "string", t: smtString(s), lit: s });
@@ -1431,6 +1511,17 @@ export class Exec {
     return v.alts.slice(0, -1).reduceRight<Val>((rest, a, i) => this.ite(`(= ${v.tag} ${i})`, kind(a), rest, at, st, m), kind(v.alts.at(-1)!));
   }
 
+  /** `typeof x === "string"`, as a question about which kind of value it is and not about a text. */
+  private typeIs(v0: Val, kind: string, at: ts.Node, st: State, m: Mode): string {
+    const v = this.view(v0, st.heap), test = (x: Val): string => {
+      const y = x.k === "absent" ? this.shell(x.sort) : x;
+      if (y.k === "opaque" && y.id === OTHER && !m.specBody) return this.kindIs(y.parts[0] ?? "ts_any", kind);
+      return String((this.typeOf(x, at, st, m) as { lit?: Lit }).lit === kind);
+    };
+    if (v.k !== "union") return test(v);
+    return anyOf(v.alts.flatMap((a, i) => { const is = test(a), here = `(= ${v.tag} ${i})`; return is === "false" ? [] : is === "true" ? [here] : [`(and ${here} ${is})`]; }));
+  }
+
   private isArray(v0: Val, at: ts.Node, st: State, m: Mode): Val {
     const v = this.view(v0, st.heap), test = (x: Val): string => {
       const y = x.k === "absent" ? this.shell(x.sort) : this.view(x, st.heap);
@@ -1439,7 +1530,7 @@ export class Exec {
       const sort = "(Array TsAny Bool)", arrays = this.g.bagName(sort);
       this.out.decls.set(arrays, sort);
       this.positions.add(arrays);
-      if (!m.quant && y.parts[0]) st.facts.push(`(=> (select ${arrays} ${y.parts[0]}) (= ${this.kindOf(y.parts[0])} "object"))`);
+      if (!m.quant && y.parts[0]) st.facts.push(`(=> (select ${arrays} ${y.parts[0]}) ${this.kindIs(y.parts[0], "object")})`);
       return `(select ${arrays} ${y.parts[0] ?? "ts_any"})`;
     };
     return { k: "bool", t: v.k === "union" ? v.alts.slice(0, -1).reduceRight((rest, a, i) => `(ite (= ${v.tag} ${i}) ${test(a)} ${rest})`, test(v.alts.at(-1)!)) : test(v) };
@@ -1533,6 +1624,7 @@ export class Exec {
       const kept = this.under(`(not ${c})`, st, (s) => this.pick(a, a.alts.flatMap((_, i) => (none.includes(i) ? [] : [i])), e.left, s, m));
       return this.ite(c, b, kept, e, st, m);
     }
+    if (op === K.InstanceOfKeyword) return this.instance(e, st, m);
     if (op === K.InKeyword) {
       const right = this.eval(e.right, st, m);
       if (this.inner(right, st)) return { k: "bool", t: this.present(this.opened(right, false, e.right, st, m)!, this.str(e.left, st, m)) };
@@ -1543,6 +1635,13 @@ export class Exec {
       return { k: "bool", t: `(select ${o.has} ${k})` };
     }
     if (op === K.EqualsToken || COMPOUND.has(op)) throw new Unsupported(e, "assignment is only supported as a statement");
+    if (op === K.EqualsEqualsEqualsToken || op === K.ExclamationEqualsEqualsToken) {
+      const [x, y] = [strip(e.left), strip(e.right)], [asked, kind] = ts.isTypeOfExpression(x) ? [x, y] : [y, x];
+      if (ts.isTypeOfExpression(asked) && ts.isStringLiteralLike(kind)) {
+        const is = this.typeIs(this.eval(asked.expression, st, m), kind.text, asked, st, m);
+        return { k: "bool", t: op === K.EqualsEqualsEqualsToken ? is : `(not ${is})` };
+      }
+    }
     const same = op === K.EqualsEqualsEqualsToken || op === K.ExclamationEqualsEqualsToken, side = (x: ts.Expression): Val => { const v = this.eval(x, st, m); return same ? v : this.typed(v, x, st, m); };
     const [left, right] = [side(e.left), side(e.right)];
     return this.arith(op, right.k === "number" ? this.lengthAsNumber(e.left, left) : left, left.k === "number" ? this.lengthAsNumber(e.right, right) : right, e, st, m);
@@ -1782,6 +1881,7 @@ export class Exec {
     if (access && !callee && this.isGlobal(access.expression, "Array") && access.name.text === "isArray" && e.arguments.length === 1) return this.isArray(this.eval(e.arguments[0]!, st, m), e, st, m);
     if (!callee && (this.isGlobal(e.expression, "parseInt") || (access && this.isGlobal(access.expression, "Number") && access.name.text === "parseInt"))) return this.parsed(e, st, m);
     if (!callee && ts.isIdentifier(e.expression) && e.expression.text === "structuredClone" && this.isBuiltIn(e.expression) && e.arguments.length === 1) return this.cloned(e, st, m);
+    if (this.isGlobal(e.expression, "Number") && e.arguments.length === 1) return this.asNumber(e, st, m);
     if (this.isGlobal(e.expression, "String") && e.arguments.length === 1) return this.asText(this.eval(e.arguments[0]!, st, m), e, st, m);
     if (access && !callee && this.isGlobal(access.expression, "Object")) {
       const [x, y] = e.arguments, name = access.name.text;

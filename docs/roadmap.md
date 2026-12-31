@@ -5,7 +5,6 @@ What tsproof can't do yet and is planned. Nothing here has a date. If one of the
 ## Language
 
 - [Support functions that return functions and keep state](https://github.com/probita-ai/tsproof/issues/44): For example `once` and `memoize`, and callbacks that change something, as in `forEachRight`.
-- [Support values of unknown type](https://github.com/probita-ai/tsproof/issues/47): Type guards can check fields and items. Using an unknown array as one of objects, `instanceof`, and more conversions do not work yet.
 
 ## Library
 

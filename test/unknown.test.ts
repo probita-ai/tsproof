@@ -96,3 +96,67 @@ export const wait = async (): Promise<void> => { trusted(); total(); };
 export const bad_ensures_false = (x: unknown): void => { total(); ensures(() => 1 > 2); if (isUser(x)) { const n: int = x.age; const u = older(x); } if (Array.isArray(x) && x.length > 2) { const y = x[1]; } };
 export const bad_ensures_same = (x: unknown, y: unknown): boolean => { total(); requires(Array.isArray(x) && Array.isArray(y)); ensures((r) => r); return Array.isArray(x) && Array.isArray(y) && x.length === y.length; };
 `), []));
+
+test("instanceof, unknown arrays of objects and Number(x)", async () => assert.deepEqual(await mismatches(`
+export interface User { name: string; age: int }
+class Box { n: int; constructor(n: int) { total(); this.n = n; } }
+export const ok_date = (x: unknown): x is Date => { total(); ensures((r: boolean) => r === x instanceof Date); return x instanceof Date; };
+export const ok_simple = (x: unknown): boolean => { total(); ensures((r: boolean) => implies(r, typeof x !== "string" && x !== null && x !== undefined)); return x instanceof Map; };
+export const ok_type = (x: unknown): boolean => { total(); ensures((r: boolean) => implies(r, x instanceof Error)); return x instanceof TypeError; };
+export const bad_ensures_type = (x: unknown): boolean => { total(); ensures((r: boolean) => implies(r, x instanceof TypeError)); return x instanceof Error; };
+export const bad_ensures_object = (x: unknown): boolean => { total(); ensures((r: boolean) => implies(r, typeof x === "object")); return x instanceof Error; };
+export const ok_message = (x: unknown): string => { total(); return x instanceof Error && typeof x.message === "string" ? x.message : "failed"; };
+export const bad_type_message = (x: unknown): string => { total(); return x instanceof Error ? x.message : "failed"; };
+export const ok_box = (x: unknown): boolean => { total(); ensures((r: boolean) => r === x instanceof Box); return x instanceof Box; };
+export const bad_type_boxField = (x: unknown): int => { total(); return x instanceof Box ? x.n : 0; };
+export const no_array = (x: unknown): boolean => { total(); return x instanceof Array; };
+export const no_known = (b: Box): boolean => { total(); return b instanceof Box; };
+export const ok_all = (x: unknown): boolean => { total(); ensures((r: boolean) => r === (Array.isArray(x) && forall(0, x.length, (i) => x[i] instanceof Date))); return Array.isArray(x) && x.every((y: unknown) => y instanceof Date); };
+const isUsers = (x: unknown): x is User[] => { total(); ensures((r: boolean) => implies(r, Array.isArray(x) && x.every((u: unknown) => typeof u === "object" && u !== null && "name" in u && typeof u.name === "string" && "age" in u && typeof u.age === "number" && Number.isSafeInteger(u.age)))); return Array.isArray(x) && x.every((u: unknown) => typeof u === "object" && u !== null && "name" in u && typeof u.name === "string" && "age" in u && typeof u.age === "number" && Number.isSafeInteger(u.age)); };
+const oldest = (us: readonly User[]): int => { total(); ensures((r: int) => r >= 0 && forall(0, us.length, (i) => us[i]!.age <= r)); let m = 0; for (const u of us) { invariant(m >= 0 && forall(0, index(), (i) => us[i]!.age <= m)); if (u.age > m) m = u.age; } return m; };
+export const ok_users = (x: unknown): int => { total(); ensures((r: int) => r >= 0); return isUsers(x) ? oldest(x) : 0; };
+export const ok_link = (x: unknown): int => { total(); if (!isUsers(x) || x.length === 0) return 0; const us: readonly User[] = x; const u = us[0]!; assertName(u.name); return u.age; };
+const assertName = (s: string): void => { total(); };
+export const bad_type_users = (x: unknown): int => { total(); return Array.isArray(x) ? oldest(x) : 0; };
+export const bad_ensures_users = (x: unknown): int => { total(); ensures((r: int) => r > 0); return isUsers(x) ? oldest(x) : 1; };
+export const bad_ensures_usersFalse = (x: unknown): void => { total(); ensures(() => 1 > 2); if (isUsers(x)) { const us: readonly User[] = x; const n = us.length; if (n > 1) { const a = us[1]!.age; } } };
+export const no_changeUsers = (x: unknown): void => { total(); if (isUsers(x)) x[0] = { name: "a", age: 1 }; };
+export const no_changeUser = (x: unknown): void => { total(); if (isUsers(x) && x.length > 0) { const us: User[] = x; us[0]!.age = 1; } };
+const sum = (xs: readonly int[]): int => { total(); return xs.length; };
+export const ok_ints = (x: unknown): int => { total(); return Array.isArray(x) && x.every((y: unknown) => typeof y === "number" && Number.isSafeInteger(y)) ? sum(x) : 0; };
+export const bad_type_ints = (x: unknown): int => { total(); return Array.isArray(x) && x.every((y: unknown) => typeof y === "number") ? sum(x) : 0; };
+const rows = (xs: readonly (readonly string[])[]): int => { total(); return xs.length; };
+export const ok_rows = (x: unknown): int => { total(); return Array.isArray(x) && x.every((y: unknown) => Array.isArray(y) && y.every((z: unknown) => typeof z === "string")) ? rows(x) : 0; };
+export const ok_number = (x: string): number => { total(); ensures((r: number) => Object.is(r, Number(x))); return Number(x); };
+export const ok_numbers = (): boolean => { total(); ensures((r: boolean) => r); return Number(true) === 1 && Number(null) === 0 && Number.isNaN(Number(undefined)) && Number("12") === 12; };
+export const bad_ensures_number = (x: string): number => { total(); ensures((r: number) => r === Number(x)); return Number(x); };
+export const bad_type_number = (x: unknown): number => { total(); return Number(x); };
+export const ok_unknownNumber = (x: unknown): number => { total(); ensures((r: number) => implies(typeof x === "number", Object.is(r, x))); return typeof x === "object" || typeof x === "function" || typeof x === "symbol" || typeof x === "bigint" ? 0 : Number(x); };
+export const no_containsArrays = (x: unknown): int => { total(); return Array.isArray(x) && x.every((y: unknown) => Array.isArray(y) && y.every((z: unknown) => typeof z === "number" && Number.isSafeInteger(z))) ? grid(x) : 0; };
+const grid = (xs: readonly (readonly int[])[]): int => { total(); return xs.length; };
+export const no_copyUsers = (x: unknown): boolean => { total(); if (!isUsers(x) || x.length === 0) return true; const us: readonly User[] = x; const u = { ...us[0]! }; return true; };
+export const no_cloneUsers = (x: unknown): boolean => { total(); if (!isUsers(x)) return true; const us: readonly User[] = x; const u = structuredClone(us); return true; };
+export const bad_ensures_someUser = (x: unknown): boolean => { total(); ensures((r: boolean) => r); if (!isUsers(x) || x.length < 2) return true; const us: readonly User[] = x; return us[0]!.age === us[1]!.age; };
+export const ok_sameItem = (x: unknown): boolean => { total(); ensures((r: boolean) => r); if (!isUsers(x) || x.length < 2) return true; const us: readonly User[] = x, vs: readonly User[] = x; return us[0]!.age === vs[0]!.age && us[0]!.name === vs[0]!.name; };
+export const bad_ensures_wait = async (x: unknown): Promise<boolean> => { total(); ensures((r: boolean) => r); if (!Array.isArray(x)) return true; const n = x.length; await wait(); return Array.isArray(x) && x.length === n; };
+const wait = async (): Promise<void> => { trusted(); total(); };
+export const bad_ensures_twoClasses = (x: unknown): boolean => { total(); requires(x instanceof Date); ensures((r: boolean) => r); return x instanceof Map; };
+`), []));
+
+test("a class that changes what instanceof means", async () => {
+  const f = (name: string): string => `export const ${name} = (x: unknown): int => { total(); ensures((r: int) => r === 0); return x instanceof C && typeof x === "number" ? 1 : 0; };`;
+  const more = "export const ok_one = (): int => { total(); return 1; }; export const ok_two = (): int => { total(); return 2; };";
+  for (const c of [
+    "class C { static [Symbol.hasInstance](x: unknown): boolean { return true; } }",
+    "class C { static { Object.defineProperty(this, Symbol.hasInstance, { value: () => true }); } }",
+    "class C {} Object.defineProperty(C, Symbol.hasInstance, { value: () => true });",
+    "class B { static { Object.defineProperty(this, Symbol.hasInstance, { value: () => true }); } } class C extends B {}",
+    "const key = 'n'; class C { static [key] = 1; }",
+  ]) assert.deepEqual(await mismatches(`${c}\n${f("no_changed")}\n${more}`), [], c);
+  assert.deepEqual(await mismatches(`class B {} class C extends B {}\n${f("ok_plain")}\n${more}`), []);
+});
+
+test("typeof does not guess what a void function gives", async () => assert.deepEqual(await mismatches(`
+const nothing = (): void => { total(); };
+export const no_object = (): boolean => { total(); ensures((r: boolean) => r); const u = nothing(); return typeof u === "object"; };
+export const no_text = (): string => { total(); const u = nothing(); return typeof u; };`), []));

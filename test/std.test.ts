@@ -225,6 +225,25 @@ test("random picks reach every value and stay in range", () => {
   assert.deepEqual([...new Set(Array.from({ length: 300 }, () => std.sample(["a", "b"])))].sort(), ["a", "b"]);
 });
 
+test("conversions of unknown values agree with plain JavaScript", () => {
+  const values: unknown[] = [0, -0, 1, -1, 1.5, -3.7, 0.5, -0.5, 2 ** 31, 2 ** 32, 2 ** 53 - 1, 2 ** 53, -(2 ** 53), 1e300, 1.7976931348623157e308, NaN, Infinity, -Infinity, "", " ", " 12.5 ", "-7", "0x1f", "0b11", "1e999", "-1e999", "12px", "-0", "9007199254740993", "\n3", true, false, null, undefined, {}, [], [5], ["a", 1], { length: 2 }, { length: -1 }, { length: 1.5 }, { length: "2" }, { valueOf: () => 3 }, new Date(0), new Uint8Array(3), () => 1, Symbol("a"), 5n, new String("ab")];
+  const max = Number.MAX_VALUE, safe = Number.MAX_SAFE_INTEGER, clamp = (n: number, lo: number, hi: number): number => Math.min(Math.max(n, lo), hi);
+  for (const x of values) {
+    const what = typeof x === "symbol" ? "symbol" : `${typeof x} ${String(x)}`, number = ["object", "function", "symbol", "bigint"].includes(typeof x) && x !== null ? NaN : Number(x), finite = Number.isNaN(number) ? 0 : clamp(number, -max, max);
+    assert.ok(Object.is(std.toNumber(x), number), `toNumber ${what}`);
+    assert.ok(Object.is(std.toFinite(x), finite), `toFinite ${what}`);
+    assert.ok(Object.is(std.toInteger(x), Math.trunc(finite)), `toInteger ${what}`);
+    assert.equal(std.toSafeInteger(x), clamp(Math.trunc(finite), -safe, safe) + 0, `toSafeInteger ${what}`);
+    assert.equal(std.toLength(x), clamp(Math.trunc(finite), 0, 2 ** 32 - 1) + 0, `toLength ${what}`);
+    assert.equal(std.isLength(x), Number.isSafeInteger(x) && (x as number) >= 0, `isLength ${what}`);
+    const like = x !== null && x !== undefined && typeof x !== "function" && Number.isSafeInteger((x as { length?: unknown }).length) && (x as { length: number }).length >= 0;
+    assert.equal(std.isArrayLike(x), like, `isArrayLike ${what}`);
+    assert.equal(std.isArrayLikeObject(x), like && typeof x === "object", `isArrayLikeObject ${what}`);
+    const list = std.castArray(x);
+    assert.ok(Array.isArray(x) ? list === x : list.length === 1 && Object.is(list[0], x), `castArray ${what}`);
+  }
+});
+
 test("deburr, escapeRegExp, unescape and startCase agree with plain JavaScript", () => {
   const two: Record<string, string> = { Æ: "Ae", æ: "ae", Þ: "Th", þ: "th", ß: "ss", Ĳ: "IJ", ĳ: "ij", ŉ: "'n", Œ: "Oe", œ: "oe" };
   const one: Record<string, string> = { Ø: "O", ø: "o", Ð: "D", ð: "d", Đ: "D", đ: "d", Ħ: "H", ħ: "h", ı: "i", ĸ: "k", Ŀ: "L", ŀ: "l", Ł: "L", ł: "l", Ŋ: "N", ŋ: "n", Ŧ: "T", ŧ: "t", ſ: "s" };
