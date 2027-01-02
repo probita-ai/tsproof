@@ -52,6 +52,9 @@ export interface SpecDef { fn: Fn; name: string; declare: string; define: string
 
 const K = ts.SyntaxKind;
 
+/** What a returned function has from the one that made it, besides its parameters. `pure`: it keeps nothing that changes and accepts every input. */
+export interface Kept { vars: { symbol: ts.Symbol; sort: Sort; changes: boolean }[]; pure: boolean }
+
 /** Shared by all generators, so terms from two versions of a program can meet in one goal. */
 let counter = 0;
 
@@ -72,6 +75,8 @@ const SWAPS: [ts.SyntaxKind, ts.SyntaxKind][] = [
 export const mutations = (p: Project, fn: Fn): Mutation[] => {
   const out: Mutation[] = [];
   const visit = (n: ts.Node): void => {
+    // A function that is returned is changed on its own.
+    if (n === fn.gives?.node) return;
     if (contractName(p.checker, n)) return;
     if (ts.isBinaryExpression(n)) {
       const op = COMPOUND.get(n.operatorToken.kind) ?? n.operatorToken.kind;
@@ -147,6 +152,7 @@ export class Generator {
         ts.forEachChild(n, visit);
       };
       visit(fn.node);
+      if (fn.gives) out.add(fn.gives);
       calls.set(fn, out);
     }
     const reach = (from: Fn): Set<Fn> => {
@@ -192,6 +198,23 @@ export class Generator {
       this.replacing = out;
     }
     return this.replacing.has(fn);
+  }
+
+  private keeping = new Map<Fn, Kept | Unsupported>();
+  /** What a returned function keeps. It is found by running the function that makes it up to the return. */
+  kept(inner: Fn): Kept {
+    let known = this.keeping.get(inner);
+    if (!known) {
+      const scratch: FnGoals = { fn: inner, obligations: [], decls: new Map(), assumptions: [], deps: new Set() };
+      try { known = new Exec(this, inner, scratch).keeps(); } catch (e) {
+        if (!(e instanceof Unsupported)) throw e;
+        known = e;
+      }
+      // What a deliberate change leads to says nothing about the real code.
+      if (!this.mutation) this.keeping.set(inner, known);
+    }
+    if (known instanceof Unsupported) throw new Unsupported(known.node, known.message);
+    return known;
   }
 
   private varying?: Set<Fn>;
@@ -301,6 +324,7 @@ export class Generator {
   sameResult(fn: Fn, m: Mutation): FnGoals | undefined {
     const out: FnGoals = { fn, obligations: [], decls: new Map(), assumptions: [], deps: new Set() };
     const a = new Exec(this, fn, out);
+    if (fn.maker || fn.ret.k === "fn") return undefined; // What such a function gives cannot be compared.
     a.run();
     const b = new Exec(this, fn, out);
     this.mutation = m;

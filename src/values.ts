@@ -1,4 +1,5 @@
 import type ts from "typescript";
+import type { Fn } from "./frontend.ts";
 
 export type Scalar = "int" | "number" | "bool" | "string";
 export type Lit = string | number | boolean;
@@ -11,7 +12,7 @@ export type Sort =
   /** `cls` identifies the class, for class instances. */
   | { k: "record"; name: string; fields: Record<string, Sort>; cls?: number }
   | { k: "union"; name: string; alts: Sort[] }
-  /** A function given as a parameter. */
+  /** A function given as a parameter, or returned. */
   | FnSort
   | OpaqueSort;
 /** A `Map`, a `Set` when there is no `val`, or with `dict` a plain object whose keys are not known in advance. */
@@ -31,8 +32,10 @@ export const isUnknown = (s: Sort): boolean => s.k === "union" && s.alts.some((a
 export type ArrayVal = { k: "array"; elem: Sort; cols: string[]; len: string; exact?: boolean };
 /** `has` says which keys are in it. `cols` has one solver array for each simple part of a value. The order of the keys is not modelled. */
 export type MapVal = MapSort & { has: string; cols: string[]; size: string };
+/** Behind a returned function that keeps something: its contract, the parameters it was made with, and what T stands for. */
+export interface Closure { inner: Fn; env: Map<ts.Symbol, Val>; types?: Map<number, Sort> }
 /** `exact` marks what was made in verified code, so it has nothing but what its type says. `literal` marks an object literal, whose missing optional fields are certainly undefined. */
-export type RecordVal = { k: "record"; name: string; fields: Record<string, Val>; cls?: number; literal?: boolean; exact?: boolean };
+export type RecordVal = { k: "record"; name: string; fields: Record<string, Val>; cls?: number; literal?: boolean; exact?: boolean; closure?: Closure };
 /** A symbolic value. Scalars carry one SMT term; records are flattened into their fields. */
 export type Val =
   | { k: Scalar; t: string; lit?: Lit; of?: Lit[] }
@@ -233,7 +236,7 @@ export const leaves = (s: Sort): string[] => {
     case "map": { const [key] = leaves(s.key); return [`(Array ${key} Bool)`, ...(s.val ? leaves(s.val).map((l) => `(Array ${key} ${l})`) : []), "Int"]; }
     case "union": return ["Int", ...s.alts.flatMap(leaves)];
     case "void": case "null": case "undefined": return [];
-    case "fn": return leaves(s.ret).map((r) => `(Array ${s.params.flatMap(leaves).join(" ")} ${r})`);
+    case "fn": { const given = s.params.flatMap(leaves).join(" "); return leaves(s.ret).map((r) => (given ? `(Array ${given} ${r})` : r)); }
     case "opaque": return s.as ? leaves(s.as) : ["TsAny"];
     default: return [smtScalar(s.k)];
   }
@@ -263,7 +266,7 @@ export const blank = (s: Sort): string[] => {
     case "map": { const l = leaves(s); return ["false", ...(s.val ? blank(s.val) : [])].map((b, i) => `((as const ${l[i]}) ${b})`).concat("0"); }
     case "union": return ["0", ...s.alts.flatMap(blank)];
     case "void": case "null": case "undefined": return [];
-    case "fn": { const l = leaves(s); return blank(s.ret).map((b, i) => `((as const ${l[i]}) ${b})`); }
+    case "fn": { const l = leaves(s), given = s.params.flatMap(leaves).length; return blank(s.ret).map((b, i) => (given ? `((as const ${l[i]}) ${b})` : b)); }
     case "opaque": return s.as ? blank(s.as) : ["ts_any"];
     case "int": return [s.of ? smtInt(s.of[0] as number) : "0"];
     case "number": return [smtDouble(s.of ? (s.of[0] as number) : 0)];
@@ -309,6 +312,16 @@ export const isGeneric = (s: Sort): boolean => {
     default: return false;
   }
 };
+
+/** What a function gives for these simple parts of its arguments. Without any, it is always the same value. */
+export const resultOf = (t: string, args: string[]): string => (args.length ? `(select ${t} ${args.join(" ")})` : t);
+
+/**
+ * A returned function that keeps something between calls is an object with what it keeps as fields. It has a class number
+ * below zero, which no type that is written out ever has, so it can only be called.
+ */
+export const isClosure = (s: Sort | Val): boolean => s.k === "record" && s.cls !== undefined && s.cls < 0;
+export const hasClosure = (s: Sort): boolean => isClosure(s) || (s.k === "record" ? Object.values(s.fields).some(hasClosure) : s.k === "union" ? s.alts.some(hasClosure) : s.k === "array" ? hasClosure(s.elem) : s.k === "map" && !!s.val && hasClosure(s.val));
 
 export const itemAt = (a: ArrayVal, i: string): Val => assemble(a.elem, a.cols.map((c) => `(select ${c} ${i})`));
 

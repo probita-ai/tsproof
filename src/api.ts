@@ -82,7 +82,7 @@ export const verify = async (paths: string[], opts: Options = {}): Promise<Repor
     } else report.errors.push({ message });
   }
   for (const c of project.stray) {
-    report.errors.push({ ...locate(c), message: `${c.expression.getText()}(...) is not checked here: contracts must open the body of a top-level function` });
+    report.errors.push({ ...locate(c), message: `${c.expression.getText()}(...) is not checked here: contracts must open the body of a top-level function, or of one that it returns at its end` });
   }
   for (const p of project.problems) report.errors.push({ ...locate(p.node), message: p.message });
   if (report.errors.length) return report;
@@ -156,7 +156,7 @@ export const checkFunction = async (pool: Pool, g: FnGoals, gen: Generator, time
       const a = await solve(pool, g, o, specs, timeout);
       if (dump) {
         fs.mkdirSync(dump, { recursive: true });
-        fs.writeFileSync(path.join(dump, `${fn.name}-${fn.id}-${String(++n).padStart(3, "0")}-${o.kind}.smt2`), `; ${o.message}\n${a.smt}\n`);
+        fs.writeFileSync(path.join(dump, `${fn.name.replaceAll("()", ".returned")}-${fn.id}-${String(++n).padStart(3, "0")}-${o.kind}.smt2`), `; ${o.message}\n${a.smt}\n`);
       }
       if (a.status === "proved" && second) {
         const said = await second.ask(a.smt);

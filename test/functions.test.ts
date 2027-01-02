@@ -61,8 +61,10 @@ export const ok_changes = (xs: int[]): void => { total(); modifies(xs); requires
 export const no_compare = (f: (x: int) => int, g: (x: int) => int): boolean => { total(); return f === g; };
 export const no_nested = (f: (g: (x: int) => int) => int): int => { total(); return 1; };
 export const no_nothing = (f: (x: int) => void): int => { total(); return 1; };
-export const no_none = (f: () => int): int => { total(); return f(); };
-export const no_returned = (f: (x: int) => int): (x: int) => int => { total(); return f; };
+export const ok_none = (f: () => int): int => { total(); ensures((r) => r === f()); return f(); };
+export const bad_ensures_none = (f: () => int): int => { total(); ensures((r) => r === 0); return f(); };
+export const ok_returned = (f: (x: int) => int): ((x: int) => int) => { total(); ensures((r: (x: int) => int) => r(3) === f(3)); return f; };
+export const bad_ensures_returned = (f: (x: int) => int): ((x: int) => int) => { total(); ensures((r: (x: int) => int) => r(3) === 3); return f; };
 export const no_field = (o: { f: (x: int) => int }): int => { total(); return o.f(1); };
 export const no_maybe = (f: ((x: int) => int) | undefined): int => { total(); return 1; };
 export const no_effect = (xs: int[]): boolean => { total(); let n = 0; const r = anyOf(xs, (x) => { n = x; return true; }); return r && n === 0; };

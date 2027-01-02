@@ -207,7 +207,7 @@ test("sorting, dictionaries and numbers agree with plain JavaScript", () => {
 test("every group can be imported on its own, with its contracts", async () => {
   const groups = Object.keys(JSON.parse(fs.readFileSync(path.join(root, "package.json"), "utf8")).exports).flatMap((k) => /^\.\/std\/(\w+)$/.exec(k)?.[1] ?? []);
   assert.deepEqual(groups.sort(), fs.readdirSync(path.join(root, "std")).filter((f) => f.endsWith(".ts") && f !== "index.ts").map((f) => path.basename(f, ".ts")).sort());
-  const calls: Record<string, string> = { nested: "chunk([n], 1).length", callback: "countIf([n], (x) => x > 0)", array: "count([n], 0)", int: "clamp(n, 0, 5)", sorted: "sortedIndex([1], n)", string: 'truncate("contract", 5).length', number: "mean([0.5]) > 9 ? 1 : 0", unknown: 'stringOr(null, "abc").length', object: 'has<int>({}, "a") ? 1 : 0' };
+  const calls: Record<string, string> = { nested: "chunk([n], 1).length", callback: "countIf([n], (x) => x > 0)", array: "count([n], 0)", int: "clamp(n, 0, 5)", sorted: "sortedIndex([1], n)", string: 'truncate("contract", 5).length', number: "mean([0.5]) > 9 ? 1 : 0", unknown: 'stringOr(null, "abc").length', object: 'has<int>({}, "a") ? 1 : 0', returned: "constant(3)()" };
   for (const g of groups) {
     const r = await check(`import { ${/^\w+/.exec(calls[g]!)![0]} } from "tsproof/std/${g}";
 export const f = (n: int): int => { total(); ensures((r) => r >= 0 && r <= 5); return ${calls[g]}; };`);
@@ -289,4 +289,34 @@ test("text helpers agree with plain JavaScript", () => {
   }
   const cases: [string, string, string][] = [["backgroundColor", "background-color", "backgroundColor"], ["Hello big-World", "hello-big-world", "helloBigWorld"], ["HTMLPage", "html-page", "htmlPage"], ["__a1B2__", "a1-b2", "a1B2"], ["", "", ""], ["--", "", ""], ["ABC", "abc", "abc"], ["aB", "a-b", "aB"]];
   for (const [text, kebab, camel] of cases) assert.deepEqual([std.kebabCase(text), std.snakeCase(text), std.camelCase(text)], [kebab, kebab.replaceAll("-", "_"), camel], text);
+});
+
+test("functions that return functions behave as they say", () => {
+  for (let k = 0; k < 500; k++) {
+    const xs = Array.from({ length: random(0, 9) }, () => random(-6, 6)), big = (x: number): boolean => x > 0, even = (x: number): boolean => x % 2 === 0, minus = (a: number, b: number): number => a - b, a = random(-9, 9), b = random(-9, 9), n = random(-1, 5);
+    const eq = (x: unknown, y: unknown, what: string): void => assert.deepEqual(x, y, `${what} ${JSON.stringify({ xs, a, b, n })}`);
+    eq(xs.filter(std.negate(big)), xs.filter((x) => !big(x)), "negate");
+    eq(xs.filter(std.both(big, even)), xs.filter((x) => big(x) && even(x)), "both");
+    eq(xs.filter(std.either(big, even)), xs.filter((x) => big(x) || even(x)), "either");
+    eq(xs.map(std.branch(big, String, (x) => `-${x}`)), xs.map((x) => (big(x) ? String(x) : `-${x}`)), "branch");
+    eq([std.flow(String, (s) => s.length)(a), std.flowRight((s: string) => s.length, String)(a)], [String(a).length, String(a).length], "flow");
+    eq([std.flip(minus)(a, b), std.partial(minus, a)(b), std.partialRight(minus, a)(b), std.curry(minus)(a)(b), std.curryRight(minus)(a)(b)], [b - a, a - b, b - a, a - b, b - a], "arguments");
+    eq(std.overArgs(minus, Math.abs)(a, b), Math.abs(a) - Math.abs(b), "overArgs");
+    eq(["10", "10", "10"].map(std.unary(parseInt)), [10, 10, 10], "unary");
+    eq(std.reduceRight(xs, (total, x) => x - total, a), xs.reduceRight((total, x) => x - total, a), "reduceRight");
+    const seen: unknown[] = [], note = <T>(x: T): T => { seen.push(x); return x; };
+    const one = std.once(() => note({})), first = one();
+    eq([one() === first, seen.length], [true, 1], "once");
+    seen.length = 0;
+    const text = std.memoize(note<string>), whole = std.memoizeInt(note<number>);
+    eq([...xs.map((x) => text(String(x))), ...xs.map(whole)], [...xs.map(String), ...xs], "memoize");
+    eq(seen.length, 2 * new Set(xs).size, "memoize calls");
+    const late = std.afterCalls(n, (x: number) => x), early = std.beforeCalls(n, (x: number) => x);
+    eq(xs.map(late), xs.map((x, i) => (i + 1 >= n ? x : undefined)), "afterCalls");
+    eq(xs.map(early), xs.map((x, i) => (i + 1 < n ? x : n > 1 ? xs[n - 2] : undefined)), "beforeCalls");
+    const next = std.counter(a);
+    eq([next(), next(), next()], [a, a + 1, a + 2], "counter");
+  }
+  const edge = std.counter(Number.MAX_SAFE_INTEGER - 1);
+  assert.deepEqual([edge(), edge(), edge()], [Number.MAX_SAFE_INTEGER - 1, Number.MAX_SAFE_INTEGER, Number.MAX_SAFE_INTEGER - 1]);
 });

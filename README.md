@@ -64,7 +64,7 @@ Contracts are ordinary function calls at the top of a function or class method, 
 | `throws(p)` | The function throws exactly when `p` holds of its arguments. See [below](#functions-that-throw). |
 | `total()` | The function always terminates. |
 | `decreases(n)` | An integer that never goes below 0 and falls on each loop pass or recursive call. Not needed for `for...of`. |
-| `invariant(p)` | Holds every time a loop condition is evaluated. Goes first in the loop body. |
+| `invariant(p)` | Holds every time a loop condition is evaluated. Goes first in the loop body. In a constructor or a returned function, holds between calls. |
 | `modifies(x)` | The function may change `x`, an array, object, `Map` or `Set` parameter, or `this`. |
 | `old(x)` | The value of `x` when the function was called. |
 | `fresh()` | The returned array, object, `Map` or `Set` is new, so callers may change it. |
@@ -73,6 +73,7 @@ Contracts are ordinary function calls at the top of a function or class method, 
 | `index()` | Position of the current item in a `for...of` loop. In an `invariant`, the number of items already handled. In `for (const [i, x] of xs.entries())`, `i` means the same. |
 | `forall(lo, hi, (i) => p)`, `exists(…)`, `implies(p, q)` | For use inside contracts. |
 | `forall(map, (key) => p)`, `exists(map, …)` | The same over the keys of a `Map` or dictionary, or the items of a `Set`. |
+| `calls(f)` | How often `f`, a function given as a parameter, has been called so far. See [functions that return functions](#functions-that-return-functions). |
 | `equal(a, b)` | `a` and `b` have the same contents, however deep. `NaN` equals `NaN`. In code, use `isEqual(a, b)` from `tsproof/std`. |
 | `sameItems(a, b)` | Two arrays hold the same items, each as often, in any order. For `number`, 0 and -0 are different items. Works for simple items, and objects without optional fields. |
 | `assume(p)`, `trusted()` | Accept a fact, or a whole function, without proof. Always listed in the report. |
@@ -281,9 +282,67 @@ export const last = <T>(xs: readonly T[], otherwise: T): T => {
 
 In a contract, `===` on a `T` means "the same value", with the same contents. Code can't use `===` or `typeof` on a `T`, because the answer depends on the type. Take a function that compares instead, such as `same: (a: T, b: T) => boolean`. The type filled in can't include `null` or `undefined`. It also can't be a union like `A | B` where an `A` and a `B` can have the same contents, such as two classes with the same fields. A contract also refuses to pass a value like `{ kind }` as such a `T` when it can't tell which alternative it is; use `equal(...)` directly there. For `number`, the same value means what `Object.is` says: 0 and -0 differ, and `NaN` is the same as itself.
 
+### Functions that return functions
+
+Give the returned function a contract of its own, and its callers can rely on that:
+
+```ts
+export const atLeast = (limit: int): ((x: int) => boolean) => {
+  total();
+  return (x: int): boolean => {
+    total();
+    ensures((r: boolean) => r === (x >= limit));
+    return x >= limit;
+  };
+};
+
+export const allAdults = (ages: readonly int[]): boolean => {
+  total();
+  ensures((r: boolean) => r === forall(0, ages.length, (i) => ages[i]! >= 18));
+  const adult = atLeast(18);
+  return ages.every((age) => adult(age));
+};
+```
+
+It can also keep something between calls. `old(…)` is then the value before this call, `invariant` says what is always true between calls, and `ensures` in the outer function says how it starts:
+
+```ts
+export const ticketsFrom = (first: int): (() => int) => {
+  total();
+  requires(0 <= first && first < 1000);
+  ensures(() => next === first);
+  let next = first;
+  return (): int => {
+    total();
+    invariant(0 <= next && next <= 1000);
+    ensures((r: int) => r === old(next) && next === Math.min(old(next) + 1, 1000));
+    const ticket = next;
+    if (next < 1000) next++;
+    return ticket;
+  };
+};
+
+export const second = (): int => {
+  total();
+  ensures((r: int) => r === 8);
+  const take = ticketsFrom(7);
+  const a = take();
+  const b = take();
+  return b;
+};
+```
+
+`calls(f)` counts the calls of a function parameter. With it, `once` in the library is proved to call its function at most one time. It only counts calls written in this function and the one it returns, so there `f` can't be passed on. A call inside what is assigned to, as in `xs[f(0)] = 1`, is refused: put its result in a `const` first.
+
+- The returned function is written at the single `return`, at the end. Without a contract, it must be one expression.
+- A function that keeps nothing and accepts every input is like any other: you can pass it on. One that keeps something, or has a `requires`, can only be called, and if it keeps something that changes, each call is a statement of its own, such as `const a = take();`.
+- It can keep simple values, functions, arrays, `Map`s, `Set`s and objects with simple fields. An array or object that it returns must then be `fresh()`.
+- What you give to a function that returns one must not change later: pass `xs.slice()` and not `xs`.
+- It can't be async or a method, and can't use `throws`, `modifies` or `this`.
+
 ## Proved utilities
 
-`tsproof/std` has 182 small functions for integers, numbers, arrays, strings, objects used as dictionaries and values of unknown type. Those that only move items around, or that take a function to compare them, work on arrays of any type. Most others work on `int[]`. Each one is proved to do what its contract says, for every allowed input, except `isEqual`, whose code is tested instead.
+`tsproof/std` has 204 small functions for integers, numbers, arrays, strings, objects used as dictionaries, values of unknown type and other functions. Those that only move items around, or that take a function to compare them, work on arrays of any type. Most others work on `int[]`. Each one is proved to do what its contract says, for every allowed input, except `isEqual`, whose code is tested instead.
 
 ```ts
 // Load everything.
@@ -303,7 +362,7 @@ import { meanBy } from "tsproof/std/number";
 const { chunk } = require("tsproof/std");
 ```
 
-They run as plain JavaScript and load nothing else, and you can use them with or without contracts of your own. In a verified function, you can rely on everything they promise. The groups are `int`, `number`, `array`, `object`, `unknown`, `sorted`, `string`, `callback` and `nested`.
+They run as plain JavaScript and load nothing else, and you can use them with or without contracts of your own. In a verified function, you can rely on everything they promise. The groups are `int`, `number`, `array`, `object`, `unknown`, `sorted`, `string`, `callback`, `returned` and `nested`.
 
 [See every function and its contract](https://probita-ai.github.io/tsproof/), or read the [same list as Markdown](std/README.md). What a function `requires` is proved for verified callers but not checked at run time.
 
@@ -363,9 +422,10 @@ The [VS Code extension](editors/vscode) shows which functions are proved, and wh
 - **Values of unknown type:** a parameter can be `unknown`. `typeof`, `Array.isArray` and `===` against a simple value tell what it is, and a function can be a type guard (`x is string`). A guard is never trusted: using the value as a string is proved from the guard's contract. Callers can pass simple values, but not objects or an `int` that isn't written out. After `Array.isArray(x)` you can read its items, and after a test that it is an object, `"name" in x` lets you read `x.name`; each is again of unknown type. A `number` that passed `Number.isSafeInteger` can be used as an `int`. See [data from outside](#data-from-outside). `x instanceof C` works for built-in classes such as `Date`, `Map` and `Error`, and for your own. It says nothing about the fields, so `x.message` still needs its own test. `Number(x)` works on anything but an object; what it makes of a text is not known, only that it is always the same. `Object.hasOwn` and `Object.keys` don't work on unknown objects, and `instanceof` doesn't work on values of a known type.
 - **Async functions:** with a contract about the value they resolve to, and `await` on a direct call of another async function that has one. `const [a, b] = await Promise.all([load(1), load(2)])` works for calls that only take simple values. `throws` covers rejection. Other code runs during an `await` and could change any array or object that was passed in, or `this`, so after it nothing is known about their contents: check again before relying on them. In such a function, give each awaited value a name of its own, and loop with an index instead of `for...of`. A result that is an array or object must be `fresh()`. Calls without `await` are refused.
 - **Generic functions:** proved once for every type (see [above](#generic-functions)). Generic interfaces and type aliases work too, but not generic classes.
-- **Functions as parameters:** a parameter can be a function that takes and returns any of these values. Contracts can call it. Callers pass an arrow function, or the name of a `total()` function that has a contract.
+- **Functions as parameters:** a parameter can be a function that returns any of these values, and takes any number of them. Contracts can call it. Callers pass an arrow function, or the name of a `total()` function that has a contract.
+- **Functions as results:** with a contract of their own, and with variables that they keep between calls (see [above](#functions-that-return-functions)).
 
-Not supported, and reported as an error if used in a verified function: changing an array, `Map` or object that is inside another one that was passed in, or inside an array or `Map` (replace it instead, as in `xs[i] = { ...xs[i]!, price: 1 }` or put a changed copy in its place), `Map` keys that are `number` or objects, other closures, such as returning a function or keeping one in an object, a call to one of your functions inside an arrow given to an array method (`reduce` allows it), `map`, `filter`, `find` and `reduce` in contracts, generators, generic classes, `...rest` when destructuring, calls in optional chains, `finally`, using the value that was caught, bitwise operators on `number`, and calls to functions with no contract. The [roadmap](docs/roadmap.md) lists what is planned.
+Not supported, and reported as an error if used in a verified function: changing an array, `Map` or object that is inside another one that was passed in, or inside an array or `Map` (replace it instead, as in `xs[i] = { ...xs[i]!, price: 1 }` or put a changed copy in its place), `Map` keys that are `number` or objects, other closures, such as a function kept in a variable, an array or an object, a call to one of your functions inside an arrow given to an array method (`reduce` allows it), `map`, `filter`, `find` and `reduce` in contracts, generators, generic classes, `...rest` when destructuring, calls in optional chains, `finally`, using the value that was caught, bitwise operators on `number`, and calls to functions with no contract. The [roadmap](docs/roadmap.md) lists what is planned.
 
 ## What a pass relies on
 
@@ -375,7 +435,7 @@ Not supported, and reported as an error if used in a verified function: changing
 - Everything listed as `assume` or `trusted`. A trusted function must list everything it changes in `modifies`.
 - `isEqual` from `tsproof/std`, if you use it. It works on every type, which no contract can describe, so its code is tested and not proved. The report lists each use of it with what is assumed.
 - Different arrays and objects for different parameters, if the function changes one of them. For `(xs: int[], ys: int[])` with `modifies(xs)`, a call `f(a, a)` also changes `ys`, and the proof doesn't cover that. tsproof refuses such calls in verified code, but can't see other callers. Pass a copy.
-- Functions passed to verified code. tsproof checks the ones that verified code passes. Any other caller must pass a function that has no side effects, does not throw, and gives the same result for the same input.
+- Functions passed to verified code. tsproof checks the ones that verified code passes. Any other caller must pass a function that has no side effects, does not throw, and gives the same result for the same input. A function that you get from verified code may keep what you gave it, so don't change that afterwards.
 - Ordinary conditions at run time: enough stack and memory, no replaced built-ins such as `Math.max`, no code that changes the prototype of a class or what `instanceof` means for it, no getters or proxies posing as plain data, no arrays with holes (`every` skips them), and arguments of the declared types (or `--guard`). An object that is copied with `{ ...x }` or `structuredClone(x)`, or compared with `isEqual`, must have its declared fields itself, as ordinary fields and not from its class, and no others. An array copied with `structuredClone` must have nothing but its items. tsproof follows values that passed a type guard through your verified code and refuses to copy them. It can't see what other callers and `trusted` functions pass on, and `--guard` does not check it.
 
 If Z3 can't decide a goal in time, the result is "not proved" with exit code 1, never a pass. Each release uses one exact version of Z3. A stronger `invariant`, or an `assert` as a stepping stone, usually helps.

@@ -7,7 +7,7 @@ const FAILED: Record<string, string> = {
   divisor: "Handle zero before dividing. Use requires only if every caller can promise it.",
   precondition: "Check the condition before this call, or prove it first with assert.",
   type: "Test for null, undefined or the other types before using the value.",
-  invariant: "Either the loop breaks this fact, or another invariant is needed to show that it is kept.",
+  invariant: "Either the code breaks this fact, or another invariant is needed to show that it is kept.",
   decreases: "Pick a whole number that falls on every pass and never goes below 0, such as the items left.",
   alias: "Pass a copy, such as xs.slice(), so that a change to one argument cannot affect another.",
   argument: "Rule this value out before the call. Use requires only if every caller can promise it.",

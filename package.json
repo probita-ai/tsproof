@@ -1,6 +1,6 @@
 {
   "name": "tsproof",
-  "version": "0.3.7",
+  "version": "0.3.8",
   "description": "Prove your TypeScript functions correct. Write contracts in plain TypeScript, and tsproof proves them for every input or shows one that breaks them.",
   "type": "module",
   "bin": {
@@ -50,6 +50,10 @@
     "./std/object": {
       "types": "./dist/std/object.d.ts",
       "default": "./dist/std/object.js"
+    },
+    "./std/returned": {
+      "types": "./dist/std/returned.d.ts",
+      "default": "./dist/std/returned.js"
     },
     "./std/unknown": {
       "types": "./dist/std/unknown.d.ts",

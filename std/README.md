@@ -1354,6 +1354,242 @@ Proved about the result `r`:
 - `forall(0, xs.length, (k) => implies(test(xs[k]), exists(0, r.pass.length, (i) => r.pass[i] === xs[k])))`
 - `forall(0, xs.length, (k) => implies(!test(xs[k]), exists(0, r.fail.length, (i) => r.fail[i] === xs[k])))`
 
+### `reduceRight(xs: readonly T[], f: (total: int, x: T) => int, start: int): int`
+
+Like `reduce` for an integer, beginning with the last item.
+
+```ts
+reduceRight([1, 2, 10], (total, x) => x - total, 0); // 9
+```
+
+Proved about the result `r`:
+- `r === foldFrom(xs, f, start, 0)`
+
+## Functions that return a function
+
+`import { … } from "tsproof/std/returned"`
+
+### `constant(x: T): (() => T)`
+
+A function that always gives `x`.
+
+```ts
+constant(5)(); // 5
+```
+
+Proved about the result `r` of calling what it returns:
+- `r === x`
+
+### `negate(test: (x: T) => boolean): ((x: T) => boolean)`
+
+A function that passes what `test` does not.
+
+```ts
+[5, 8, 2].filter(negate((x) => x > 4)); // [2]
+```
+
+Proved about the result `r` of calling what it returns with `x`:
+- `r === !test(x)`
+
+### `both(first: (x: T) => boolean, second: (x: T) => boolean): ((x: T) => boolean)`
+
+A function that passes what both tests do. The second is only asked when the first passes.
+
+```ts
+[5, 8, 2].filter(both((x) => x > 4, (x) => x < 8)); // [5]
+```
+
+Proved about the result `r` of calling what it returns with `x`:
+- `r === (first(x) && second(x))`
+
+### `either(first: (x: T) => boolean, second: (x: T) => boolean): ((x: T) => boolean)`
+
+A function that passes what at least one of two tests does. The second is only asked when the first does not pass.
+
+```ts
+[5, 8, 2].filter(either((x) => x > 7, (x) => x < 5)); // [8,2]
+```
+
+Proved about the result `r` of calling what it returns with `x`:
+- `r === (first(x) || second(x))`
+
+### `branch(test: (x: A) => boolean, then: (x: A) => R, otherwise: (x: A) => R): ((x: A) => R)`
+
+A function that gives `then(x)` when `x` passes `test`, and `otherwise(x)` when it does not.
+
+```ts
+[5, -8].map(branch((x) => x < 0, (x) => -x, (x) => x)); // [5,8]
+```
+
+Proved about the result `r` of calling what it returns with `x`:
+- `r === (test(x) ? then(x) : otherwise(x))`
+
+### `flow(first: (x: A) => B, second: (x: B) => C): ((x: A) => C)`
+
+A function that does `first`, and then `second` with what that gave.
+
+```ts
+flow((x) => x + 1, (x) => x * 2)(5); // 12
+```
+
+Proved about the result `r` of calling what it returns with `x`:
+- `r === second(first(x))`
+
+### `flowRight(second: (x: B) => C, first: (x: A) => B): ((x: A) => C)`
+
+Like `flow`, with the function that runs last written first.
+
+```ts
+flowRight((x) => x * 2, (x) => x + 1)(5); // 12
+```
+
+Proved about the result `r` of calling what it returns with `x`:
+- `r === second(first(x))`
+
+### `overArgs(f: (a: B, b: B) => R, change: (x: A) => B): ((a: A, b: A) => R)`
+
+A function that changes both arguments with `change` before it gives them to `f`.
+
+```ts
+overArgs((a, b) => a + b, (x) => x * x)(3, 4); // 25
+```
+
+Proved about the result `r` of calling what it returns with `a, b`:
+- `r === f(change(a), change(b))`
+
+### `flip(f: (a: A, b: B) => R): ((b: B, a: A) => R)`
+
+The same function with its two parameters the other way round.
+
+```ts
+flip((a, b) => a - b)(1, 10); // 9
+```
+
+Proved about the result `r` of calling what it returns with `b, a`:
+- `r === f(a, b)`
+
+### `unary(f: (x: A) => R): ((x: A) => R)`
+
+A function that gives `f` its first argument only, for when `f` would do something with more.
+
+```ts
+["10", "10"].map(unary(parseInt)); // [10,10]
+```
+
+Proved about the result `r` of calling what it returns with `x`:
+- `r === f(x)`
+
+### `partial(f: (a: A, b: B) => R, a: A): ((b: B) => R)`
+
+`f` with its first argument filled in.
+
+```ts
+partial((a, b) => a - b, 10)(1); // 9
+```
+
+Proved about the result `r` of calling what it returns with `b`:
+- `r === f(a, b)`
+
+### `partialRight(f: (a: A, b: B) => R, b: B): ((a: A) => R)`
+
+`f` with its second argument filled in.
+
+```ts
+partialRight((a, b) => a - b, 10)(1); // -9
+```
+
+Proved about the result `r` of calling what it returns with `a`:
+- `r === f(a, b)`
+
+### `curry(f: (a: A, b: B) => R): ((a: A) => (b: B) => R)`
+
+`f` with its two arguments given one at a time.
+
+```ts
+curry((a, b) => a - b)(10)(1); // 9
+```
+
+Proved about the result `r` of calling what it returns with `b`:
+- `r === f(a, b)`
+
+### `curryRight(f: (a: A, b: B) => R): ((b: B) => (a: A) => R)`
+
+Like `curry`, with the second argument given first.
+
+```ts
+curryRight((a, b) => a - b)(10)(1); // -9
+```
+
+Proved about the result `r` of calling what it returns with `a`:
+- `r === f(a, b)`
+
+### `once(make: () => T): (() => T)`
+
+A function that calls `make` the first time, and gives that same result every time.
+
+```ts
+const id = once(() => "a" + "b"); [id(), id()]; // ["ab","ab"]
+```
+
+Proved about the result `r` of calling what it returns:
+- `r === make()`
+
+### `memoize(f: (key: string) => V): ((key: string) => V)`
+
+`f` for text, remembering what it gave, so that it is called at most once for each `key`.
+
+```ts
+const size = memoize((text) => text.length); [size("abc"), size("abc")]; // [3,3]
+```
+
+Proved about the result `r` of calling what it returns with `key`:
+- `r === f(key)`
+
+### `memoizeInt(f: (key: int) => V): ((key: int) => V)`
+
+The same as `memoize`, for whole numbers.
+
+```ts
+const square = memoizeInt((n) => n * n); [square(4), square(4)]; // [16,16]
+```
+
+Proved about the result `r` of calling what it returns with `key`:
+- `r === f(key)`
+
+### `afterCalls(n: int, f: (x: A) => R): ((x: A) => R | undefined)`
+
+A function that calls `f` from its call number `n` on, and gives undefined before that.
+
+```ts
+const third = afterCalls(3, (x) => x); [third(1), third(2), third(3), third(4)]; // [null,null,3,4]
+```
+
+Proved about the result `r` of calling what it returns with `x`:
+- `(old(left) === 0 ? r !== undefined && r === f(x) : r === undefined)`
+
+### `beforeCalls(n: int, f: (x: A) => R): ((x: A) => R | undefined)`
+
+A function that calls `f` fewer than `n` times, and then goes on giving the last result.
+
+```ts
+const twice = beforeCalls(3, (x) => x); [twice(1), twice(2), twice(3), twice(4)]; // [1,2,2,2]
+```
+
+Proved about the result `r` of calling what it returns with `x`:
+- `(old(left) > 0 ? r !== undefined && r === f(x) : r === old(latest))`
+- `r === latest`
+
+### `counter(start: int): (() => int)`
+
+A function that gives the next number each time, counting up from `start`. After the largest safe integer it begins again.
+
+```ts
+const id = counter(7); [id(), id(), id()]; // [7,8,9]
+```
+
+Proved about the result `r` of calling what it returns:
+- `r === old(next)`
+
 ## Arrays of arrays
 
 `import { … } from "tsproof/std/nested"`
@@ -2369,6 +2605,12 @@ Defined as `n <= 0 ? 0 : countIfTo(xs, test, n - 1) + (test(xs[n - 1]) ? 1 : 0)`
 Sum of what `value` gives for the first `n` items.
 
 Defined as `n <= 0 ? 0 : sumByTo(xs, value, n - 1) + value(xs[n - 1])`.
+
+### `foldFrom(xs: readonly T[], f: (total: int, x: T) => int, start: int, from: int): int`
+
+What `f` makes of `start` and the items from position `from` on, beginning with the last.
+
+Defined as `from >= xs.length ? start : f(foldFrom(xs, f, start, from + 1), xs[from])`.
 
 ### `sizeTo(xss: readonly (readonly T[])[], n: int): int`
 
