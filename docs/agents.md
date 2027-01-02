@@ -97,6 +97,30 @@ export const anyAbove = (xs: readonly int[], limit: int): boolean => {
 
 A function you pass must be safe for **every** input, because the receiver may call it with anything. So `(x) => x + 1` is not proved: it overflows for the largest integer. Limit the value first, as in `(x) => Math.min(x, 1000) + 1`. To call your own functions, pass one by name instead of calling it inside an arrow.
 
+## Functions that return functions
+
+Write the returned function at the end, with its own contract. Say what it keeps between calls in an `invariant`, and how that starts in an `ensures` of the outer function:
+
+```ts
+export const limited = (most: int): (() => boolean) => {
+  total();
+  requires(most >= 0);
+  ensures(() => left === most);
+  let left = most;
+  return (): boolean => {
+    total();
+    invariant(left >= 0);
+    ensures((r: boolean) => r === (old(left) > 0));
+    ensures(() => left === (old(left) > 0 ? old(left) - 1 : 0));
+    if (left === 0) return false;
+    left--;
+    return true;
+  };
+};
+```
+
+In the report, the returned function is called `limited()`. An `invariant` that fails with "holds when the function is made" is wrong for the starting values. Callers don't see the variables, only what the contracts say about them, so say in `ensures` how each one changes. Write each call as a statement of its own: `const a = next();`, not `next() + next()`. To prove how often a function parameter is called, use `calls(f)`.
+
 ## Generic functions
 
 Inside a generic function, a `T` can only be moved around: stored, returned, or passed on. Don't use `===`, `typeof` or a field on it. In contracts, `===` on a `T` means "the same value".
@@ -153,7 +177,7 @@ Each failed goal has a `kind`, often a `counterexample`, and a `hint`.
 | `kind` | What it means | Usual fix |
 | --- | --- | --- |
 | `ensures` | The promise does not hold | Fix the code, or add the missing invariant if a loop is involved |
-| `invariant` | False on entry to a loop, or not kept by a pass | Correct it, or add another invariant it depends on |
+| `invariant` | False on entry to a loop or when a function is made, or not kept by a pass | Correct it, or add another invariant it depends on |
 | `precondition` | A call does not meet `requires` | Check the condition before the call |
 | `overflow` | A result may leave the safe integer range | Bound the inputs or the running value |
 | `bounds` | An index may be outside the array | Check it, or bound it with an invariant |

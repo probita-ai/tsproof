@@ -2,10 +2,6 @@
 
 What tsproof can't do yet and is planned. Nothing here has a date. If one of these matters to you, say so on its issue, or [suggest something else](https://github.com/probita-ai/tsproof/issues/new).
 
-## Language
-
-- [Support functions that return functions and keep state](https://github.com/probita-ai/tsproof/issues/44): For example `once` and `memoize`, and callbacks that change something, as in `forEachRight`.
-
 ## Library
 
 [The full list of functions](https://github.com/probita-ai/tsproof/issues/49) shows which are done, which are planned and which are not.

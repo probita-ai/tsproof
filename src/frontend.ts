@@ -1,7 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import ts from "typescript";
-import { type Lit, type Sort, UNKNOWN, Unsupported, fill, isScalar, leaves, sameType, showSort, unionOf } from "./values.ts";
+import { type FnSort, type Lit, type Sort, UNKNOWN, Unsupported, fill, isScalar, leaves, sameSort, sameType, showSort, unionOf } from "./values.ts";
 
 export interface Fn {
   id: number;
@@ -32,6 +32,12 @@ export interface Fn {
   body: ts.Statement[];
   /** From tsproof/std, which was proved when this package was built. Its contract is used, not re-proved. */
   library: boolean;
+  /** The function that this one returns, when that has a contract of its own. */
+  gives?: Fn;
+  /** The function that returns this one. */
+  maker?: Fn;
+  /** Function parameters whose calls are counted, because a contract here uses `calls(f)`. */
+  counted: Set<ts.Symbol>;
   /** Set when the signature or contract header is outside the subset. */
   error?: Unsupported;
 }
@@ -316,8 +322,8 @@ const promised = (checker: ts.TypeChecker, t: ts.TypeNode): ts.TypeNode => {
   return (t as ts.TypeReferenceNode).typeArguments![0]!;
 };
 
-/** The type of a parameter, which may also be a function. */
-const paramSort = (checker: ts.TypeChecker, t: ts.TypeNode): Sort => {
+/** The type of a parameter or result, which may also be a function. */
+export const paramSort = (checker: ts.TypeChecker, t: ts.TypeNode, result = false): Sort => {
   let f: ts.TypeNode = t;
   for (let depth = 0; depth < 8; depth++) {
     if (ts.isParenthesizedTypeNode(f)) f = f.type;
@@ -333,10 +339,11 @@ const paramSort = (checker: ts.TypeChecker, t: ts.TypeNode): Sort => {
     if (leaves(s).length === 0) throw new Unsupported(x, "a function parameter must take and return values here");
     return s;
   };
+  // A function that returns nothing is only useful for what it keeps, so that is for the one that makes it to say.
+  const gives = (x: ts.TypeNode): Sort => { const s = paramSort(checker, x); return s.k === "fn" || (result && s.k === "void") ? s : part(x); };
   if (f.typeParameters) throw new Unsupported(t, "generic functions are not supported");
-  if (f.parameters.length === 0) throw new Unsupported(t, "a function parameter needs at least one parameter of its own; without any, pass its result instead");
   if (f.parameters.some((p) => !p.type || p.questionToken || p.dotDotDotToken || !ts.isIdentifier(p.name) || p.name.text === "this")) throw new Unsupported(t, "the parameters here must be plain, typed and required");
-  return { k: "fn", params: f.parameters.map((p) => part(p.type!)), ret: part(f.type) };
+  return { k: "fn", params: f.parameters.map((p) => part(p.type!)), ret: gives(f.type) };
 };
 
 const isStaticMember = (m: ts.ClassElement): boolean => ts.canHaveModifiers(m) && !!ts.getModifiers(m)?.some((x) => x.kind === ts.SyntaxKind.StaticKeyword);
@@ -382,7 +389,7 @@ export const loadProject = (paths: string[], sources?: Sources): Project => {
 
   for (const file of readable) {
     const owned = new Set<ts.Node>();
-    const add = (node: Fn["node"], name: ts.Identifier, owner?: ts.ClassDeclaration, isStatic = false): void => {
+    const add = (node: Fn["node"], name: ts.Identifier, owner?: ts.ClassDeclaration, isStatic = false, maker?: Fn): void => {
       const statements = node.body && ts.isBlock(node.body) ? node.body.statements : [];
       const headers: { name: string; call: ts.CallExpression }[] = [];
       // super(…) may come before the contract.
@@ -390,21 +397,40 @@ export const loadProject = (paths: string[], sources?: Sources): Project => {
       for (const st of statements.slice(first)) {
         const c = ts.isExpressionStatement(st) ? contractName(checker, st.expression) : undefined;
         // In a constructor, an invariant is a fact about every object of the class.
-        if (!c || (!HEADER.has(c) && !(c === "invariant" && ts.isConstructorDeclaration(node)))) break;
+        if (!c || (!HEADER.has(c) && !(c === "invariant" && (ts.isConstructorDeclaration(node) || maker)))) break;
         headers.push({ name: c, call: (st as ts.ExpressionStatement).expression as ts.CallExpression });
       }
-      if (headers.length === 0) { if (!isLibrary(file) && !owner) unchecked.push(name.text); return; }
+      if (headers.length === 0) { if (!isLibrary(file) && !owner && !maker) unchecked.push(name.text); return; }
       owned.add(node);
       const setter = ts.isSetAccessorDeclaration(node);
-      let symbol = checker.getSymbolAtLocation(name)!;
+      let symbol = maker ? (node as unknown as { symbol: ts.Symbol }).symbol : checker.getSymbolAtLocation(name)!;
       if (setter) { const key = { name: symbol.name } as ts.Symbol; setters.set(symbol, key); symbol = key; }
       const has = (n: string): boolean => headers.some((h) => h.name === n);
       const fn: Fn = {
-        id: id++, name: owner ? `${owner.name!.text}.${ts.isConstructorDeclaration(node) ? "constructor" : name.text}${setter ? " (set)" : ""}` : name.text, node, file, symbol, params: [], ret: { k: "void" }, requires: [], ensures: [], facts: [], throws: [],
-        total: has("total"), spec: has("spec"), trusted: has("trusted"), modifies: [], fresh: has("fresh"), overrides: [], library: isLibrary(file), body: [...statements.slice(0, first), ...statements.slice(first + headers.length)],
+        id: id++, name: maker ? `${maker.name}()` : owner ? `${owner.name!.text}.${ts.isConstructorDeclaration(node) ? "constructor" : name.text}${setter ? " (set)" : ""}` : name.text, node, file, symbol, params: [], ret: { k: "void" }, requires: [], ensures: [], facts: [], throws: [],
+        total: has("total"), spec: has("spec"), trusted: has("trusted"), modifies: [], fresh: has("fresh"), overrides: [], maker, counted: new Set(maker?.counted), library: isLibrary(file), body: [...statements.slice(0, first), ...statements.slice(first + headers.length)],
       };
       fns.set(symbol, fn);
+      if (maker) maker.gives = fn;
+      else {
+        const count = (n: ts.Node): void => {
+          const s = contractName(checker, n) === "calls" ? resolveSymbol(checker, (n as ts.CallExpression).arguments[0]!) : undefined;
+          if (s) fn.counted.add(s);
+          ts.forEachChild(n, count);
+        };
+        count(node);
+      }
       try {
+        if (maker) {
+          const used = headers.find((h) => ["spec", "trusted", "modifies", "throws", "decreases"].includes(h.name));
+          if (used) throw new Unsupported(used.call, `${used.name}(...) is not supported in a function that is returned`);
+          if (node.typeParameters) throw new Unsupported(name, "a function that is returned cannot be generic by itself; make the function that returns it generic");
+          if (maker.async || node.modifiers?.length) throw new Unsupported(node, "async functions that are returned, or that return one, are not supported");
+        }
+        for (const h of headers) {
+          const counts = (n: ts.Node): boolean => contractName(checker, n) === "calls" || !!ts.forEachChild(n, (c) => counts(c) || undefined);
+          if (!["ensures", "invariant"].includes(h.name) && counts(h.call)) throw new Unsupported(h.call, "calls(...) is for ensures, invariant and assert");
+        }
         if (node.asteriskToken) throw new Unsupported(name, "generators are not supported");
         if (node.modifiers?.some((m) => m.kind === ts.SyntaxKind.AsyncKeyword)) {
           if (has("spec")) throw new Unsupported(name, "a spec function cannot be async");
@@ -430,7 +456,7 @@ export const loadProject = (paths: string[], sources?: Sources): Project => {
         if (setter && has("fresh")) throw new Unsupported(name, "fresh() is not for setters");
         if (!ts.isConstructorDeclaration(node) && !setter) {
           if (!node.type) throw new Unsupported(name, "a verified function needs an explicit return type");
-          fn.ret = sortOf(checker, fn.async ? promised(checker, node.type) : node.type);
+          fn.ret = fn.async ? sortOf(checker, promised(checker, node.type)) : paramSort(checker, node.type, true);
           if (fn.async) {
             const t = checker.getTypeFromTypeNode(promised(checker, node.type));
             // A promise that gives such an object calls its then() instead, and gives what that gives.
@@ -453,12 +479,14 @@ export const loadProject = (paths: string[], sources?: Sources): Project => {
             const check = (n: ts.Node): void => {
               const d = ts.isIdentifier(n) ? resolveSymbol(checker, n)?.declarations?.[0] : undefined;
               // `this.n` and the parameter `n` differ, and methods only know the first.
+              if (d && ts.isParameter(d) && d.parent === node && maker) throw new Unsupported(n, `this holds between calls, when there is no '${n.getText()}', so it can only speak of what the function keeps`);
               if (d && ts.isParameter(d) && d.parent === node && !(ts.isPropertyAccessExpression(n.parent) && n.parent.name === n)) throw new Unsupported(n, `a fact about every object can only speak of 'this', so write this.${n.getText()} or use ensures`);
-              if (contractName(checker, n) === "old") throw new Unsupported(n, "a fact about every object cannot use old(...)");
+              if (contractName(checker, n) === "old") throw new Unsupported(n, maker ? "what holds between calls cannot use old(...)" : "a fact about every object cannot use old(...)");
               ts.forEachChild(n, check);
             };
             check(arg!);
-            facts.set(owner!, [...(facts.get(owner!) ?? []), arg!]);
+            if (maker) fn.facts.push(arg!);
+            else facts.set(owner!, [...(facts.get(owner!) ?? []), arg!]);
           }
           if (h === "throws") fn.throws.push(arg!);
           if (h === "decreases") {
@@ -473,7 +501,7 @@ export const loadProject = (paths: string[], sources?: Sources): Project => {
             if (r && (!ts.isIdentifier(r.name) || r.questionToken || r.initializer || r.dotDotDotToken)) throw new Unsupported(r, "write the result in ensures as a plain name, as in ensures((r: int) => condition)");
             if (ts.isConstructorDeclaration(node) && arg.parameters.length) throw new Unsupported(call, "write ensures(() => condition) in a constructor, and use this");
             // The contract is about what the function really returns, so another type here would only mislead the reader and the editor.
-            if (r?.type && r.type.kind !== ts.SyntaxKind.AnyKeyword && !sameType(sortOf(checker, r.type), fn.ret)) {
+            if (r?.type && r.type.kind !== ts.SyntaxKind.AnyKeyword && !sameType(paramSort(checker, r.type, true), fn.ret)) {
               const ret = node.type && !setter ? (fn.async ? promised(checker, node.type) : node.type) : undefined;
               throw new Unsupported(r.type, `the function returns ${!ret ? "nothing" : ts.isTypePredicateNode(ret) ? "boolean" : ret.getText()}, so the result cannot be declared as ${r.type.getText()} here`);
             }
@@ -484,6 +512,15 @@ export const loadProject = (paths: string[], sources?: Sources): Project => {
         if (fn.spec && (fn.trusted || fn.fresh || fn.modifies.length || fn.requires.length || fn.ensures.length || fn.throws.length)) {
           throw new Unsupported(name, "a spec function takes only spec() and decreases(...)");
         }
+        if (fn.ret.k === "fn" && (fn.spec || fn.trusted)) throw new Unsupported(name, `a ${fn.spec ? "spec" : "trusted"} function cannot return a function`);
+        if (maker) {
+          const own: FnSort = { k: "fn", params: fn.params.map((p) => p.sort), ret: fn.ret };
+          if (!sameSort(own, maker.ret)) throw new Unsupported(node, `this function is ${showSort(own)}, but '${maker.name}' says that it returns ${showSort(maker.ret)}; give both the same types`);
+        }
+        const last = statements.at(-1), inner = last && ts.isReturnStatement(last) && last.expression;
+        let given = inner;
+        while (given && ts.isParenthesizedExpression(given)) given = given.expression;
+        if (given && ts.isArrowFunction(given) && !owner && fn.ret.k === "fn") add(given, name, undefined, false, fn);
       } catch (e) {
         if (!(e instanceof Unsupported)) throw e;
         fn.error = e;

@@ -85,6 +85,12 @@ export const equal = <T>(_a: T, _b: T): boolean => true;
 /** True when two arrays hold the same items, each as often, in any order. Contracts only. */
 export const sameItems = <T>(_a: readonly T[], _b: readonly T[]): boolean => true;
 
+/**
+ * How often the function that this body belongs to has called `f`, one of its parameters. In a function that is returned,
+ * the calls since it was made, by it and by the function that made it. Contracts only.
+ */
+export const calls = (_f: (...args: any[]) => unknown): int => 0;
+
 /** Logical implication. Contracts only. */
 export const implies = (p: boolean, q: boolean): boolean => {
   return !p || q;

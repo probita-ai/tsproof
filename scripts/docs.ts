@@ -6,11 +6,13 @@ import * as std from "tsproof/std";
 import { type Fn, loadProject } from "../dist/frontend.js";
 
 const root = path.join(import.meta.dirname, "..");
-const TITLES: Record<string, string> = { int: "Integers", number: "Numbers with a fraction", array: "Arrays", sorted: "Sorted arrays", callback: "Functions that take a function", nested: "Arrays of arrays", string: "Strings", object: "Objects used as dictionaries", unknown: "Values of unknown type" };
+const TITLES: Record<string, string> = { int: "Integers", number: "Numbers with a fraction", array: "Arrays", sorted: "Sorted arrays", callback: "Functions that take a function", returned: "Functions that return a function", nested: "Arrays of arrays", string: "Strings", object: "Objects used as dictionaries", unknown: "Values of unknown type" };
 
 export interface Entry {
   name: string; signature: string; about: string; line: number;
   requires: string[]; ensures: string[];
+  /** What each call of the function that it returns promises, and the names of that function's parameters. */
+  returned?: { params: string; ensures: string[] };
   /** The code is tested and not proved. */
   trusted: boolean;
   /** The call, and what running it gives. */
@@ -30,6 +32,8 @@ const run = (code: string): unknown => {
 const clause = (e: ts.Node): string => e.getText().replace(/!(?=[\s)\].,;]|$)/g, "").replace(/\s+/g, " ");
 
 const entry = (fn: Fn): Entry => {
+  let inner = fn.gives;
+  while (inner?.gives) inner = inner.gives;
   const statement = fn.node.parent.parent.parent;
   const call = ts.getJSDocTags(statement).filter((t) => t.tagName.text === "example").map((t) => ts.getTextOfJSDocComment(t.comment))[0];
   return {
@@ -38,7 +42,9 @@ const entry = (fn: Fn): Entry => {
     about: ts.getJSDocCommentsAndTags(statement).filter(ts.isJSDoc).map((d) => ts.getTextOfJSDocComment(d.comment)).join(" "),
     line: fn.file.getLineAndCharacterOfPosition(fn.node.getStart()).line + 1,
     requires: fn.requires.map(clause),
-    ensures: fn.ensures.map((e) => clause(e.body)),
+    ensures: inner ? [] : fn.ensures.map((e) => clause(e.body)),
+    // What it starts with is about variables that only the code shows.
+    returned: inner && { params: inner.params.map((p) => p.name).join(", "), ensures: inner.ensures.filter((e) => e.parameters.length).map((e) => clause(e.body)) },
     trusted: fn.trusted,
     example: call ? { call, result: JSON.stringify(run(call)) } : undefined,
     definition: fn.spec ? clause((fn.body[0] as ts.ReturnStatement).expression!) : undefined,
@@ -56,6 +62,7 @@ const describe = (e: Entry): string => {
   if (e.example) lines.push("", "```ts", `${e.example.call}; // ${e.example.result}`, "```");
   if (e.requires.length) lines.push("", "Requires:", ...e.requires.map((r) => `- \`${r}\``));
   if (e.ensures.length) lines.push("", e.trusted ? "Tested, not proved, about the result `r`:" : e.signature.endsWith(": void") ? "Proved about the array afterwards:" : "Proved about the result `r`:", ...e.ensures.map((r) => `- \`${r}\``));
+  if (e.returned?.ensures.length) lines.push("", `Proved about the result \`r\` of calling what it returns${e.returned.params && ` with \`${e.returned.params}\``}:`, ...e.returned.ensures.map((r) => `- \`${r}\``));
   if (e.definition) lines.push("", `Defined as \`${e.definition}\`.`);
   return lines.join("\n");
 };

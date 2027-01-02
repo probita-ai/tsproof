@@ -614,3 +614,27 @@ export const partition = <T>(xs: readonly T[], test: (x: T) => boolean): { pass:
   }
   return { pass, fail };
 };
+
+/** What `f` makes of `start` and the items from position `from` on, beginning with the last. */
+export const foldFrom = <T>(xs: readonly T[], f: (total: int, x: T) => int, start: int, from: int): int => {
+  spec();
+  decreases(from < xs.length ? xs.length - from : 0);
+  return from >= xs.length ? start : f(foldFrom(xs, f, start, from + 1), xs[from]!);
+};
+
+/**
+ * Like `reduce` for an integer, beginning with the last item.
+ * @example reduceRight([1, 2, 10], (total, x) => x - total, 0)
+ */
+export const reduceRight = <T>(xs: readonly T[], f: (total: int, x: T) => int, start: int): int => {
+  total();
+  ensures((r: int) => r === foldFrom(xs, f, start, 0));
+  let result = start;
+  for (let i = xs.length - 1; i >= 0; i--) {
+    invariant(-1 <= i && i < xs.length);
+    invariant(result === foldFrom(xs, f, start, i + 1));
+    decreases(i + 1);
+    result = f(result, xs[i]!);
+  }
+  return result;
+};

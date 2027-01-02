@@ -36,6 +36,7 @@ const CONTRACTS: [string, string][] = [
   ["forall(map, (key) => p)", "The same for every key of a `Map` or item of a `Set`. `exists` works this way too."],
   ["equal(a, b)", "`a` and `b` have the same contents, however deep. In code, use `isEqual(a, b)` from `tsproof/std`."],
   ["sameItems(a, b)", "Two arrays hold the same items, each as often, in any order."],
+  ["calls(f)", "How often `f`, a function given as a parameter, has been called."],
   ["implies(p, q)", "`q` holds whenever `p` does."],
   ["index()", "Position of the current item in a `for...of` loop."],
   ["assume(p), trusted()", "Accept a fact, or a whole function, without proof. Always listed in the report."],
@@ -218,5 +219,5 @@ if (import.meta.main) {
   fs.mkdirSync(path.join(out, "std"), { recursive: true });
   fs.writeFileSync(path.join(out, "index.html"), page());
   fs.writeFileSync(path.join(out, ".nojekyll"), "");
-  for (const f of ["index", "int", "number", "object", "unknown", "array", "sorted", "string", "callback", "nested"]) fs.copyFileSync(path.join(root, `dist/std/${f}.js`), path.join(out, `std/${f}.js`));
+  for (const f of ["index", "int", "number", "object", "unknown", "array", "sorted", "string", "callback", "returned", "nested"]) fs.copyFileSync(path.join(root, `dist/std/${f}.js`), path.join(out, `std/${f}.js`));
 }

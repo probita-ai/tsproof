@@ -5,8 +5,8 @@ export {
   without, xor,
 } from "./array.ts";
 export {
-  countIf, countIfTo, differenceBy, differenceWith, dropRightWhile, dropWhile, findLast, findLastIndex,
-  includesWith, intersectionBy, intersectionWith, maxBy, minBy, partition, pullAllBy, pullAllWith, reject, remove,
+  countIf, countIfTo, foldFrom, differenceBy, differenceWith, dropRightWhile, dropWhile, findLast, findLastIndex,
+  includesWith, intersectionBy, intersectionWith, maxBy, minBy, partition, pullAllBy, pullAllWith, reduceRight, reject, remove,
   sortedIndexBy, sortedLastIndexBy, sortedUniqueBy, sumBy, sumByTo, takeRightWhile, takeWhile, times, unionBy,
   unionWith, uniqueBy, uniqueWith, xorBy, xorWith,
 } from "./callback.ts";
@@ -25,6 +25,9 @@ export {
 export {
   after, before, camelCase, capitalize, deburr, deburrTo, escape, escapeRegExp, escapeRegExpTo, isDigits, joinWords, kebabCase, lowerFirst, pad, padEnd, padStart, parseIntOr, removePrefix, removeSuffix, repeat, repeatTo, snakeCase, startCase, trimEnd, trimStart, truncate, unescape,
 } from "./string.ts";
+export {
+  afterCalls, beforeCalls, both, branch, constant, counter, curry, curryRight, either, flip, flow, flowRight, memoize, memoizeInt, negate, once, overArgs, partial, partialRight, unary,
+} from "./returned.ts";
 export {
   addByTo, addTo, ceilTo, floorTo, mean, meanBy, roundTo,
 } from "./number.ts";

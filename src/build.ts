@@ -37,7 +37,9 @@ export const emit = (outDir: string, report: Report, guard = false): string[] =>
       for (const fn of project.fns.values()) {
         const body = fn.node.body!;
         if (fn.file !== file || fn.spec) continue;
-        const owner = ts.isClassDeclaration(fn.node.parent) ? project.checker.getSymbolAtLocation((fn.node.parent as ts.ClassDeclaration).name!)! : fn.symbol;
+        let outer = fn;
+        while (outer.maker) outer = outer.maker;
+        const owner = ts.isClassDeclaration(fn.node.parent) ? project.checker.getSymbolAtLocation((fn.node.parent as ts.ClassDeclaration).name!)! : outer.symbol;
         const exportedFn = exported.has(owner) || exported.has(project.checker.getExportSymbolOfSymbol(owner));
         if (!exportedFn) continue;
         guarded = true;
@@ -48,7 +50,7 @@ export const emit = (outDir: string, report: Report, guard = false): string[] =>
           if (others.length) shapes.push(` if (([${others.join(", ")}] as unknown[]).includes(${p.name})) throw new TypeError(${JSON.stringify(`${fn.name}: ${p.name} is changed, so no other argument may be the same object`)});`);
         }
         // A constructor makes the facts of its class hold, and every method relies on them.
-        if (!ts.isConstructorDeclaration(fn.node)) for (const c of new Set(fn.facts.map((f) => classOf(f)))) shapes.push(` this.$tsproofFacts${c.name!.text}(${JSON.stringify(fn.name)});`);
+        if (!ts.isConstructorDeclaration(fn.node) && !fn.maker) for (const c of new Set(fn.facts.map((f) => classOf(f)))) shapes.push(` this.$tsproofFacts${c.name!.text}(${JSON.stringify(fn.name)});`);
         for (const r of fn.requires) {
           const st = r.parent.parent;
           cuts.push({ from: st.getStart(), to: r.getStart(), text: "if (!(" });

@@ -1,10 +1,10 @@
 import ts from "typescript";
-import { CLASSES, type Fn, THIS, classSort, baseClass, collectionSort, contractName, isEqualFn, isSuperCall, resolveSymbol, simple, sortOf } from "./frontend.ts";
+import { CLASSES, type Fn, THIS, classSort, baseClass, collectionSort, contractName, isEqualFn, isSuperCall, paramSort, resolveSymbol, simple, sortOf } from "./frontend.ts";
 import {
-  OTHER, ASCII, SHARED, TooNarrow, ambiguous, and, type ArrayVal, type FnSort, type Lit, MAX_SAFE, type MapSort, type MapVal, SPACE, type RecordVal, type Scalar, type Sort, Unsupported, type Val, assemble, blank, couldBe, covers, exactly, fill, holdsAggregate, inRange, isGeneric, isScalar,
-  itemAt, leaves, loosen, partsOf, sameSort, seal, shapeOf, showSort, smtDouble, smtInt, smtScalar, smtString, takes, UNKNOWN, isUnknown, unionOf, valueAt, widen,
+  OTHER, ASCII, SHARED, TooNarrow, ambiguous, and, type ArrayVal, type FnSort, type Lit, MAX_SAFE, type MapSort, type MapVal, SPACE, type RecordVal, type Scalar, type Sort, Unsupported, type Val, assemble, blank, couldBe, covers, exactly, fill, hasClosure, holdsAggregate, inRange, isClosure, isGeneric, isScalar,
+  itemAt, leaves, loosen, partsOf, resultOf, sameSort, seal, shapeOf, showSort, smtDouble, smtInt, smtScalar, smtString, takes, UNKNOWN, isUnknown, unionOf, valueAt, widen,
 } from "./values.ts";
-import { type Flow, type FnGoals, type Generator, type Obligation, isRandom } from "./vcgen.ts";
+import { type Flow, type FnGoals, type Generator, type Kept, type Obligation, isRandom } from "./vcgen.ts";
 
 /** Something with contents that can change. */
 type Held = ArrayVal | RecordVal | MapVal;
@@ -17,6 +17,8 @@ export interface State {
   heap: Heap;
   /** Contents when the function was entered, for `old()`. */
   old?: Heap;
+  /** What changes without being in the heap, as it was on entry, for `old()`: what a returned function keeps, and counted calls. */
+  before?: Map<ts.Symbol, Val>;
   /** Evaluating a contract clause, whose names are the clause's own parameters. */
   clause?: boolean;
   /** Position in the innermost enclosing for...of, for `index()`. */
@@ -65,11 +67,21 @@ const when = (body: string, terms: string[]): string => {
   return usable.length ? `(! ${body} ${usable.map((t) => `:pattern (${t})`).join(" ")})` : body;
 };
 
+/** For a function parameter, the name that stands for the number of times it was called. */
+const counters = new Map<ts.Symbol, ts.Symbol>();
+const counterOf = (s: ts.Symbol): ts.Symbol => {
+  if (!counters.has(s)) counters.set(s, { name: `calls(${s.name})` } as ts.Symbol);
+  return counters.get(s)!;
+};
+/** What a returned function keeps is stored under names that no field has. */
+const slotName = (s: ts.Symbol, i: number): string => `${s.name} ${i}`;
+const isCounter = (s: ts.Symbol): boolean => s.name.startsWith("calls(");
+
 /** What must hold when a function is called. A constructor is what makes the facts of its class hold. */
 export const needs = (fn: Fn): ts.Expression[] => (ts.isConstructorDeclaration(fn.node) ? fn.requires : [...fn.facts, ...fn.requires]);
 /** What holds when it returns. A method that cannot change its object need not repeat the facts of its class. */
 export const promises = (fn: Fn): ts.ArrowFunction[] => {
-  if (!fn.facts.length || !(ts.isConstructorDeclaration(fn.node) || fn.modifies.includes(THIS))) return fn.ensures;
+  if (!fn.facts.length || !(fn.maker || ts.isConstructorDeclaration(fn.node) || fn.modifies.includes(THIS))) return fn.ensures;
   return [...fn.ensures, ...fn.facts.map((e) => ts.factory.createArrowFunction(undefined, undefined, [], undefined, undefined, e))];
 };
 
@@ -110,6 +122,8 @@ export class Exec {
   private tracksArrays = false;
   private tracksRecords = false;
   private tracksMaps = false;
+  /** The kinds of contents that something in this body changes. */
+  private writes: { array: boolean; record: boolean; map: boolean };
   /** The size of a map was used. It is not fully tied to the keys, so a counterexample may not be real. */
   sized = false;
   /** Parts of the heap written since the innermost loop began. */
@@ -142,7 +156,6 @@ export class Exec {
     this.fn = fn;
     this.out = out;
     this.checker = g.p.checker;
-    if (fn.fresh || fn.modifies.length || ts.isConstructorDeclaration(fn.node)) this.tracksArrays = this.tracksRecords = this.tracksMaps = true;
     const visit = (n: ts.Node): void => {
       const target = ts.isBinaryExpression(n) && n.operatorToken.kind >= K.FirstAssignment && n.operatorToken.kind <= K.LastAssignment ? n.left
         : (ts.isPrefixUnaryExpression(n) || ts.isPostfixUnaryExpression(n)) && (n.operator === K.PlusPlusToken || n.operator === K.MinusMinusToken) ? n.operand : undefined;
@@ -158,6 +171,8 @@ export class Exec {
       ts.forEachChild(n, visit);
     };
     fn.body.forEach(visit);
+    this.writes = { array: this.tracksArrays, record: this.tracksRecords, map: this.tracksMaps };
+    if (fn.fresh || fn.modifies.length || ts.isConstructorDeclaration(fn.node)) this.tracksArrays = this.tracksRecords = this.tracksMaps = true;
     const speaks = (n: ts.Node, own = true): void => {
       if (contractName(this.checker, n) === "sameItems") this.counts = true;
       if (ts.isPropertyAccessExpression(n) && (n.name.text === "join" || n.name.text === "split")) this.joins = true;
@@ -245,6 +260,7 @@ export class Exec {
   /** Fresh inputs. Parameters that may change get an identity; the rest are plain values. */
   enter(st: State, inputs?: Map<ts.Symbol, Val>, inputHeap?: Heap): void {
     if (inputHeap) st.heap = new Map(inputHeap);
+    for (const p of this.fn.params) if (this.fn.counted.has(p.symbol)) st.env.set(counterOf(p.symbol), { k: "int", t: "0" });
     for (const p of this.fn.params) {
       const v = inputs?.get(p.symbol) ?? this.freshVal(p.sort, p.name, st);
       st.env.set(p.symbol, !inputs && this.fn.modifies.includes(p.symbol) ? this.identify(v as Held, st) : v);
@@ -361,21 +377,189 @@ export class Exec {
   }
 
   run(inputs?: Map<ts.Symbol, Val>, inputHeap?: Heap): void {
+    const { fn } = this, pre: string[][] = [], outcomes: Outcome[] = [];
+    if (fn.maker) this.out.deps.add(fn.maker);
+    for (const st of this.starts(inputs, inputHeap)) {
+      this.begin(st);
+      pre.push(this.out.pre!);
+      this.from(st, !fn.maker || pre.length === 1);
+      outcomes.push(...this.outcomes);
+    }
+    // One way through the function that makes this one is enough for a call to be possible.
+    if (pre.length !== 1) this.out.pre = [anyOf(pre.map(and))];
+    if (pre.length !== 1) this.out.trivial = undefined;
+    this.outcomes = outcomes;
+    if (!fn.trusted) this.gives();
+  }
+
+  /** The states in which the body can start. A returned function has one for each way through the function that makes it. */
+  private *starts(inputs?: Map<ts.Symbol, Val>, inputHeap?: Heap): IterableIterator<State> {
     const { fn } = this;
-    const st = emptyState();
-    this.enter(st, inputs, inputHeap);
+    if (!fn.maker) {
+      const st = emptyState();
+      this.enter(st, inputs, inputHeap);
+      yield st;
+      return;
+    }
+    for (const made of this.made0()) {
+      const st = fork(made), used = this.captured(fn.node, st), kept = new Set<number>(), changed = this.assigned(fn.node);
+      for (const s of [...st.env.keys()]) if (!used.has(s)) st.env.delete(s);
+      for (const [s, v] of st.env) {
+        this.refsIn(v, st.heap, kept);
+        if (!changed.has(s)) continue;
+        if (this.refsIn(v, st.heap).size) throw new Unsupported(fn.node, `'${s.name}' would point to a different changeable array or object after a call; change its contents instead`);
+        st.env.set(s, this.unknownNow(s, this.sortOfVal(v, st.heap), st));
+      }
+      for (const id of [...st.heap.keys()]) {
+        if (!kept.has(id)) st.heap.delete(id);
+        else if (this.writes[st.heap.get(id)!.k]) this.forget(id, undefined, st, fn.node, true);
+      }
+      this.touched.clear();
+      st.index = undefined;
+      // Other calls may have come before this one.
+      st.summarized = true;
+      this.enter(st, undefined, undefined);
+      yield st;
+    }
+  }
+  /** What this function keeps can have any value of its type between calls, as far as the type says. */
+  unknownNow(s: ts.Symbol, sort: Sort, st: State): Val {
+    if (!isCounter(s)) return this.freshVal(sort, s.name, st);
+    const t = this.g.fresh("calls");
+    this.out.decls.set(t, "Int");
+    st.facts.push(`(<= 0 ${t})`);
+    return { k: "int", t };
+  }
+  /** The states in which the function that makes this one returns it. Its own goals are proved for itself, so here they are known. */
+  private made0(): State[] {
+    const scratch: FnGoals = { fn: this.fn.maker!, obligations: [], decls: this.out.decls, assumptions: [], deps: new Set() };
+    const maker = new Exec(this.g, this.fn.maker!, scratch), out: State[] = [];
+    maker.probing = true;
+    for (const st of maker.starts()) {
+      maker.begin(st);
+      for (const o of maker.block(maker.fn.body, st)) if (o.how === "return") out.push(o.st);
+    }
+    this.guarded ||= maker.guarded;
+    this.copied ||= maker.copied;
+    this.givenList ||= maker.givenList;
+    this.listCloned ||= maker.listCloned;
+    this.sized ||= maker.sized;
+    for (const p of maker.positions) this.positions.add(p);
+    if (!out.length) throw new Unsupported(this.fn.node, "this function is never returned");
+    return out;
+  }
+  /** Only run up to the return, to see what a returned function starts from. */
+  private probing = false;
+
+  /** What is assigned somewhere in this code, and which counted functions it calls. */
+  private assigned(node: ts.Node): Set<ts.Symbol> {
+    const out = new Set<ts.Symbol>();
+    const visit = (n: ts.Node): void => {
+      let t: ts.Expression | undefined;
+      if (ts.isPostfixUnaryExpression(n) || ts.isPrefixUnaryExpression(n)) t = n.operand;
+      else if (ts.isBinaryExpression(n) && n.operatorToken.kind >= K.FirstAssignment && n.operatorToken.kind <= K.LastAssignment) t = n.left;
+      if (t && ts.isIdentifier(strip(t))) out.add(resolveSymbol(this.checker, strip(t))!);
+      const f = ts.isCallExpression(n) && !contractName(this.checker, n) ? strip(n.expression) : undefined, s = f && ts.isIdentifier(f) ? resolveSymbol(this.checker, f) : undefined;
+      if (s && this.fn.counted.has(s)) out.add(counterOf(s));
+      ts.forEachChild(n, visit);
+    };
+    visit(node);
+    return out;
+  }
+  /** The variables of this state that a function uses. */
+  private captured(node: ts.Node, st: State): Map<ts.Symbol, Val> {
+    const out = new Map<ts.Symbol, Val>();
+    const visit = (n: ts.Node): void => {
+      if (n.kind === K.ThisKeyword || n.kind === K.SuperKeyword) throw new Unsupported(n, "a function that is returned cannot use 'this'");
+      const s = ts.isIdentifier(n) ? resolveSymbol(this.checker, n) : undefined, v = s && st.env.get(s);
+      if (s && v) out.set(s, v);
+      const c = s && counters.get(s), count = c && st.env.get(c);
+      if (c && count) out.set(c, count);
+      ts.forEachChild(n, visit);
+    };
+    visit(node);
+    return out;
+  }
+  /** What a caller has to know about what this returned function keeps. */
+  keeps(): Kept {
+    const maker = this.fn.maker!, own = new Set(maker.params.map((p) => p.symbol)), vars: Kept["vars"] = [];
+    const changed = this.assigned(this.fn.node), outer = new Set<ts.Symbol>();
+    for (let f: Fn | undefined = maker.maker; f; f = f.maker) { f.params.forEach((p) => outer.add(p.symbol)); if (f.gives && f.maker) this.g.kept(f).vars.forEach((v) => outer.add(v.symbol)); }
+    if (maker.maker) for (const v of this.g.kept(maker).vars) outer.add(v.symbol);
+    this.made0().forEach((st, i) => {
+      // A contract of the function that makes this one may also speak of what this one keeps, and of nothing else.
+      const all = [...this.captured(this.fn.node, st)].filter(([s]) => !own.has(s) && !outer.has(s)).map(([symbol, v]) => {
+        const sort = this.sortOfVal(v, st.heap), now = this.view(v, st.heap);
+        const plain = (s: Sort): boolean => simple(s) || s.k === "opaque" || (s.k === "union" && s.alts.every(plain));
+        const fine = plain(sort) || sort.k === "fn" || sort.k === "array" || sort.k === "map" || (sort.k === "record" && sort.cls === undefined && Object.values(sort.fields).every(plain));
+        if (!fine) throw new Unsupported(this.fn.node, `'${symbol.name}' cannot be kept between calls: only simple values, functions, arrays, maps, sets and flat objects can`);
+        return { symbol, sort, changes: changed.has(symbol) || ((now.k === "array" || now.k === "map" || now.k === "record") && v.k === "ref" && this.writes[now.k]) };
+      });
+      if (!i) vars.push(...all);
+      else if (all.length !== vars.length || all.some((v, n) => v.symbol !== vars[n]!.symbol || !sameSort(v.sort, vars[n]!.sort))) throw new Unsupported(this.fn.node, "what this function keeps has a different type on each path; give those variables a type");
+    });
+    const still = !vars.some((v) => v.changes) && !this.fn.counted.size;
+    if (maker.maker && (vars.length || !still)) throw new Unsupported(this.fn.node, "a function that is returned by a returned function cannot keep anything of its own yet; keep it in the outermost function");
+    const pure = still && this.fn.total && this.fn.ret.k !== "void" && !this.fn.requires.length && !this.fn.facts.length && !this.g.varies(maker);
+    if (!pure && (maker.maker || this.fn.gives || this.fn.ret.k === "fn")) throw new Unsupported(this.fn.node, "a returned function that returns another one must be total(), and neither may use requires or invariant, or keep anything that changes");
+    if (!pure && !this.fn.fresh && this.fn.ret.k !== "void" && holdsAggregate(this.fn.ret)) throw new Unsupported(this.fn.node, "this function keeps something between calls, so an array or object that it returns must be fresh(), or a later call could change it");
+    return { vars, pure };
+  }
+
+  /** `return (x: int): int => { … }`, where that function has its own contract. */
+  private handOver(at: ts.Node, st: State): Val {
+    const inner = this.fn.gives!, used = this.captured(inner.node, st), changed = this.assigned(this.fn.node);
+    for (const [s, v] of used) {
+      if ([...this.refsIn(v, st.heap)].some((id) => this.entryHeap.has(id))) throw new Unsupported(at, `callers can still change '${s.name}', so a function that is returned cannot use it; use a copy`);
+      if (this.fn.params.some((p) => p.symbol === s) && changed.has(s)) throw new Unsupported(at, `'${s.name}' is a parameter that changes, so a contract could not tell which value is meant; keep it in a variable of its own`);
+    }
+    this.out.deps.add(inner);
+    this.flow.calls.push({ to: inner, given: [...used.values()].flatMap((v) => this.loose(v, this.sortOfVal(v, st.heap), st.heap)) });
+    const kept = this.g.kept(inner);
+    for (const c of inner.facts) this.prove("invariant", `holds when the function is made: ${c.getText()}`, c, this.bool(c, { ...st, index: undefined }, CONTRACT), st);
+    if (!kept.pure) return { k: "void" };
+    const f = this.freshVal(this.fn.ret, "made", st) as Extract<Val, { k: "fn" }>;
+    st.facts.push(this.promised(inner, st.env, f, { ...st, index: undefined }));
+    st.summarized = true;
+    return f;
+  }
+  /** The contract of a returned function that keeps nothing, for every input. */
+  private promised(inner: Fn, env0: Map<ts.Symbol, Val>, f: Extract<Val, { k: "fn" }>, st: State): string {
+    const { names, vals, typed, ranges } = this.inputs(f), calls = f.ts.map((t) => resultOf(t, names)), result = assemble(f.ret, calls), env = new Map(env0);
+    inner.params.forEach((p, i) => env.set(p.symbol, vals[i]!));
+    const s: State = { ...fork(st), env, index: undefined, old: undefined, before: undefined, clause: true }, each: Mode = { contract: true, quant: true };
+    const all = inner.ensures.map((c) => {
+      const r = c.parameters[0], own = new Map(env);
+      if (r) own.set(this.checker.getSymbolAtLocation(r.name)!, result);
+      return this.bool(c.body as ts.Expression, { ...s, env: own }, each);
+    });
+    if (inner.gives && result.k === "fn") { this.g.kept(inner.gives); all.push(this.promised(inner.gives, env, result, s)); }
+    const body = and([...this.known(result), ...all]);
+    return names.length ? `(forall (${typed}) (! (=> ${ranges} ${body}) ${calls.map((c) => `:pattern (${c})`).join(" ")}))` : body;
+  }
+
+  /** What holds on entry, from the contract. */
+  private begin(st: State): void {
+    const { fn } = this;
     for (const r of needs(fn)) st.facts.push(this.bool(r, { ...st, clause: true }, CONTRACT));
     this.out.pre = [...st.facts];
     this.throwing = anyOf(fn.throws.map((t) => this.bool(t, { ...st, clause: true }, CONTRACT)));
     if (fn.decreases) this.entryMeasure = this.int(fn.decreases, { ...st, clause: true }, CONTRACT);
     st.old = this.entryHeap;
+    st.before = this.entry;
+  }
+
+  /** Run the body from here, and check what it promises. */
+  private from(st: State, first: boolean): void {
+    const { fn } = this;
+    this.outcomes = [];
     if (fn.trusted) {
       // Still translate the clauses so a malformed axiom is reported here.
       const s = fork(st);
       this.assumeEnsures(fn, this.entry, this.freshVal(fn.ret, "result", s), s, this.entryHeap);
       return;
     }
-    this.out.trivial = this.anyResult(st);
+    if (first) this.out.trivial = this.anyResult(st);
     if (!fn.node.body || !ts.isBlock(fn.node.body)) throw new Unsupported(fn.node, "a verified function needs a block body");
     const maker = ts.isConstructorDeclaration(fn.node);
     if (maker) this.construct(st);
@@ -390,17 +574,18 @@ export class Exec {
       if (fn.throws.length) this.prove("throws", `returns only when it should not throw: ${fn.throws.map((t) => t.getText()).join(" || ")}`, fn.throws[0]!, `(not ${this.throwing})`, o.st, o.node);
       if (fn.fresh) this.checkFresh(o);
       for (const e of promises(fn)) {
-        const env = new Map(this.entry);
+        const env = new Map(this.entry), r = e.parameters[0];
         if (maker) env.set(THIS, o.val!);
-        const r = e.parameters[0];
+        for (const [s, v] of o.st.env) if (isCounter(s) || (fn.maker && env.has(s) && !fn.params.some((p) => p.symbol === s))) env.set(s, v);
+        if (fn.gives) for (const { symbol } of this.g.kept(fn.gives).vars) env.set(symbol, o.st.env.get(symbol)!);
+        if (r && fn.gives && o.val!.k !== "fn") throw new Unsupported(r, "this result keeps something between calls or has conditions, so ensures cannot speak of it here; say what it does in its own contract, and what it starts with in ensures(() => …)");
         if (r) env.set(this.checker.getSymbolAtLocation(r.name)!, o.val!);
         const s: State = { ...o.st, env, index: undefined, old: this.entryHeap, clause: true };
         const goal = this.bool(e.body as ts.Expression, s, CONTRACT);
-        const show: Obligation["show"] = o.val!.k === "void" ? [] : [{ label: "result", val: o.val! }];
+        const show: Obligation["show"] = o.val!.k === "void" || o.val!.k === "fn" ? [] : [{ label: "result", val: o.val! }];
         this.prove("ensures", e.body.getText(), e.body, goal, s, o.node, show, e);
       }
     }
-    this.gives();
   }
 
   /** The postconditions, about a result and changes that could be anything. */
@@ -413,9 +598,12 @@ export class Exec {
     const from = this.out.obligations.length;
     try {
       for (const p of fn.modifies) this.forget((this.entry.get(p) as { id: number }).id, undefined, st, fn.node, this.g.replaces(fn));
+      const now = new Map(this.entry);
+      for (const [s, v] of this.entry) if (isCounter(s) || (fn.maker && this.assigned(fn.node).has(s))) now.set(s, this.unknownNow(s, this.sortOfVal(v, st.heap), st));
+      if (fn.maker) for (const [id, v] of [...st.heap]) if (this.writes[v.k]) this.forget(id, undefined, st, fn.node, true);
       const result = this.freshVal(fn.ret, "result", st);
       const goals = promised.map((e) => {
-        const env = new Map(this.entry);
+        const env = new Map(now);
         if (ts.isConstructorDeclaration(fn.node)) env.set(THIS, result);
         if (e.parameters[0]) env.set(this.checker.getSymbolAtLocation(e.parameters[0].name)!, result);
         return this.bool(e.body as ts.Expression, { ...st, env, index: undefined, old: this.entryHeap, clause: true }, CONTRACT);
@@ -460,7 +648,7 @@ export class Exec {
   prove(kind: string, message: string, node: ts.Node, goal: string, st: State, via?: ts.Node, extra: Obligation["show"] = [], clause?: ts.ArrowFunction): void {
     const show: Obligation["show"] = [];
     const inputs: Obligation["show"] = [];
-    for (const [s, val] of this.entry) inputs.push({ label: s.name, val: this.snapshot(val, this.entryHeap) });
+    for (const [s, val] of this.entry) if (!isCounter(s)) inputs.push({ label: s.name, val: this.snapshot(val, this.entryHeap) });
     show.push(...inputs);
     for (const [s, val] of st.env) {
       const before = this.entry.get(s);
@@ -469,7 +657,7 @@ export class Exec {
     }
     if (st.index !== undefined) show.push({ label: "index()", val: { k: "int", t: st.index } });
     for (const x of extra) show.push({ label: x.label, val: this.snapshot(x.val, st.heap) });
-    this.out.obligations.push({ kind, message, node, goal, facts: [...st.facts], show, inputs, summarized: st.summarized || this.sized, via, clause });
+    this.out.obligations.push({ kind, message, node, goal, facts: [...st.facts, ...(this.madeForInts ? this.safeItems([...st.env.values(), ...st.heap.values()], st) : [])], show, inputs, summarized: st.summarized || this.sized, via, clause });
     st.facts.push(goal);
   }
 
@@ -514,7 +702,7 @@ export class Exec {
   private sameContents(e: ts.CallExpression, st: State, m: Mode): Val {
     if (e.arguments.length !== 2) throw new Unsupported(e, "wrong number of arguments");
     const [a, b] = e.arguments.map((x) => this.snapshot(this.eval(x, st, m), st.heap, e)) as [Val, Val], [x, y] = [this.sortOfVal(a, st.heap), this.sortOfVal(b, st.heap)];
-    const hard = (s: Sort): boolean => s.k === "fn" || s.k === "void" || (s.k === "array" ? hard(s.elem) : s.k === "map" ? !!s.val && hard(s.val) : s.k === "record" ? Object.values(s.fields).some(hard) : s.k === "union" && s.alts.some(hard));
+    const hard = (s: Sort): boolean => isClosure(s) || s.k === "fn" || s.k === "void" || (s.k === "array" ? hard(s.elem) : s.k === "map" ? !!s.val && hard(s.val) : s.k === "record" ? Object.values(s.fields).some(hard) : s.k === "union" && s.alts.some(hard));
     if (hard(x) || hard(y)) throw new Unsupported(e, `functions cannot be compared, so ${m.contract ? "equal" : "isEqual"}(...) does not work on ${showSort(x)}`);
     if (!m.contract) {
       [x, y].forEach((s) => this.comparable(s, e));
@@ -550,6 +738,7 @@ export class Exec {
     if (a.k === "union" && b.k === "union") return `(and (= ${a.tag} ${b.tag}) ${a.alts.map((x, i) => `(=> (= ${a.tag} ${i}) ${this.identical(x, b.alts[i]!)})`).join(" ")})`;
     if (a.k === "number" && b.k === "number") return `(or (= ${a.t} ${b.t}) (fp.eq ${a.t} ${b.t}))`;
     if (a.k === "opaque" && b.k === "opaque") return and(a.parts.map((x, i) => `(= ${x} ${b.parts[i]})`));
+    if (a.k === "fn" && b.k === "fn") { const y = b.ts; return and(a.ts.map((x, i) => `(= ${x} ${y[i]})`)); }
     return isScalar(a) && isScalar(b) ? `(= ${a.t} ${b.t})` : "true";
   }
 
@@ -646,6 +835,7 @@ export class Exec {
    */
   private stored(v0: Val, elem: Sort, mark: number, at: ts.Expression, st: State, m: Mode): string[] {
     const v = this.coerce(v0, elem, at, st, m);
+    if (hasClosure(elem)) throw new Unsupported(at, "a function that keeps something between calls cannot be put in an array or Map");
     if (m.contract && !covers(elem, this.sortOfVal(v, st.heap))) throw new TooNarrow(at, `this may be something else than ${showSort(elem)}: ${at.getText()}`);
     if ([...this.refsIn(v, st.heap)].some((id) => id < mark)) throw new Unsupported(at, "this could still be changed from outside the array; put a copy in, such as { ...item } or items.slice()");
     return this.flat(this.snapshot(v, st.heap, at), elem, at);
@@ -1009,7 +1199,7 @@ export class Exec {
         const x = Object.hasOwn(v.fields, f) ? v.fields[f]! : v.literal && this.accepts(s, "undefined") ? { k: "undefined" } as Val : fail();
         return [f, this.coerce(x, s, at, st, m)] as const;
       });
-      return { k: "record", name: to.name, fields: Object.fromEntries(fields), cls: to.cls, exact: v.exact };
+      return { k: "record", name: to.name, fields: Object.fromEntries(fields), cls: to.cls, exact: v.exact, closure: v.closure };
     }
     return v;
   }
@@ -1223,7 +1413,7 @@ export class Exec {
     const key = names.reduce((t, n, i) => t.replaceAll(n, `#${i}`), parts.join(" "));
     const ts = this.functionName(`${exactly(sort)} ${key}`, sort);
     // The term has a value for every integer, not only safe ones, so this cannot contradict anything.
-    ts.forEach((t, i) => { const call = `(select ${t} ${names.join(" ")})`; st.facts.push(`(forall (${typed}) (! (= ${call} ${parts[i]}) :pattern (${call})))`); });
+    ts.forEach((t, i) => { const call = resultOf(t, names); st.facts.push(names.length ? `(forall (${typed}) (! (= ${call} ${parts[i]}) :pattern (${call})))` : `(= ${call} ${parts[i]})`); });
     return { ...sort, ts };
   }
 
@@ -1235,6 +1425,7 @@ export class Exec {
     if (fn.async) no("it is async");
     if (fn.node.typeParameters) { const names = fn.node.parameters.map((x) => x.name.getText()).join(", "); no(`it is generic; write (${names}) => ${fn.name}(${names}) instead`); };
     if (fn.spec) no("it is a spec function, which cannot run");
+    if (fn.ret.k === "fn") no("it returns a function");
     if (fn.trusted) no("it is trusted, so it is not known to give the same result each time");
     if (this.g.varies(fn)) no("it uses Math.random(), a trusted function or the order of a Map, Set or object, so equal arguments may give different results");
     if (!fn.total) no("it is not total()");
@@ -1244,13 +1435,13 @@ export class Exec {
     if (fn.params.length > sort.params.length || fn.params.some((p, i) => !sameSort(p.sort, sort.params[i]!)) || !sameSort(fn.ret, sort.ret)) no(`its type is not ${showSort(sort)}`);
     this.out.deps.add(fn);
     this.flow.calls.push({ to: fn, given: fn.params.flatMap((p) => partsOf(p.sort)) });
-    const { names, vals, typed, ranges } = this.inputs(sort), ts = this.functionName(`named ${fn.id} ${shapeOf(sort)}`, sort), calls = ts.map((t) => `(select ${t} ${names.join(" ")})`);
+    const { names, vals, typed, ranges } = this.inputs(sort), ts = this.functionName(`named ${fn.id} ${shapeOf(sort)}`, sort), calls = ts.map((t) => resultOf(t, names)), every = (body: string, terms: string[] = []): string => (names.length ? `(forall (${typed}) ${terms.length ? `(! ${body} ${terms.map((c) => `:pattern (${c})`).join(" ")})` : body})` : body);
     const result = assemble(sort.ret, calls);
     const env = new Map(fn.params.map((p, i) => [p.symbol, vals[i]!]));
-    const s: State = { ...fork(st), env, index: undefined, old: undefined, clause: true };
+    const s: State = { ...fork(st), env, index: undefined, old: undefined, before: undefined, clause: true };
     const each: Mode = { contract: true, quant: true };
     for (const r of fn.requires) {
-      const goal = `(forall (${typed}) (=> ${ranges} ${this.bool(r, s, each)}))`;
+      const goal = every(`(=> ${ranges} ${this.bool(r, s, each)})`);
       if (!m.contract) this.prove("precondition", `${fn.name} is passed as a function, so it must accept every input: ${r.getText()}`, at, goal, st);
     }
     const promises = fn.ensures.map((c) => {
@@ -1259,25 +1450,111 @@ export class Exec {
       return this.bool(c.body as ts.Expression, { ...s, env: own }, each);
     });
     const pre = m.contract ? fn.requires.map((r) => this.bool(r, s, each)) : [];
-    st.facts.push(`(forall (${typed}) (! (=> ${and([ranges, ...pre])} ${and([...this.known(result), ...promises])}) ${calls.map((c) => `:pattern (${c})`).join(" ")}))`);
-    // The contract is only known to hold for safe integers, so say that array items are.
-    if (sort.params.some((p) => p.k === "int")) for (const v0 of [...st.env.values()]) {
-      const v = this.view(v0, st.heap), i = this.g.fresh("i");
-      if (v.k === "array" && v.elem.k === "int") st.facts.push(`(forall ((${i} Int)) ${when(`(=> (and (<= 0 ${i}) (< ${i} ${v.len})) ${inRange(`(select ${v.cols[0]} ${i})`)})`, [`(select ${v.cols[0]} ${i})`])})`);
-    }
+    st.facts.push(every(`(=> ${and([ranges, ...pre])} ${and([...this.known(result), ...promises])})`, calls));
+    if (sort.params.some((p) => p.k === "int")) st.facts.push(...this.safeItems(st.env.values(), st));
     st.summarized = true;
     return { ...sort, ts };
   }
 
+  /** The contract of a function is only known to hold for safe integers, so say that array items are. */
+  private safeItems(vals: Iterable<Val>, st: State): string[] {
+    const arrays = new Map([...vals].flatMap((x) => { const v = this.view(x, st.heap); return v.k === "array" && v.elem.k === "int" ? [[v.cols[0]!, v.len] as const] : []; }));
+    return [...arrays].map(([items, len]) => {
+      const i = this.g.fresh("i"), item = `(select ${items} ${i})`;
+      return `(forall ((${i} Int)) ${when(`(=> (and (<= 0 ${i}) (< ${i} ${len})) ${inRange(item)})`, [item])})`;
+    });
+  }
+  /** A function with a contract of its own was made here, and takes integers. Arrays may come later, so each goal is told about them. */
+  private madeForInts = false;
+
   /** Call a function that was given as a parameter. */
-  private apply(f: Extract<Val, { k: "fn" }>, e: ts.CallExpression, st: State, m: Mode): Val {
+  private apply(f: Extract<Val, { k: "fn" }>, e: ts.CallExpression, st: State, m: Mode, name?: ts.Symbol): Val {
     if (e.arguments.length !== f.params.length) throw new Unsupported(e, "wrong number of arguments");
     const mark = this.g.nextId, given = f.params.map((s, i) => this.evalAs(e.arguments[i]!, s, st, m));
+    if (!m.contract && f.ret.k === "fn") given.forEach((_, i) => this.lent(e.arguments[i]!, given[i]!, mark, st));
     if (!m.contract && holdsAggregate(f.ret) && given.some((v) => [...this.refsIn(v, st.heap)].some((id) => id < mark))) throw new Unsupported(e, "the result might be one of the arguments, which can change; pass a copy, such as { ...item } or items.slice()");
     const vals = given.map((v) => this.snapshot(v, st.heap, e)), args = vals.flatMap((v, i) => this.flat(v, f.params[i]!, e));
-    const v = assemble(f.ret, f.ts.map((t) => `(select ${t} ${args.join(" ")})`));
+    const v = assemble(f.ret, f.ts.map((t) => resultOf(t, args)));
     if (!m.quant && !m.specBody) st.facts.push(...this.known(v).map((x) => `(=> ${and(vals.flatMap((a) => this.known(a)))} ${x})`));
+    if (!m.contract && name && this.fn.counted.has(name)) {
+      let p: ts.Node = e.parent;
+      while (!ts.isFunctionLike(p)) p = p.parent;
+      if (p !== this.fn.node) throw new Unsupported(e, `calls(${name.name}) cannot count calls made inside another function; use a loop`);
+      // What is assigned to is worked out more than once here, but only once when it runs.
+      for (let n: ts.Node = e; n !== p; n = n.parent) {
+        const up = n.parent, target = ts.isBinaryExpression(up) ? up.left === n && up.operatorToken.kind >= K.FirstAssignment && up.operatorToken.kind <= K.LastAssignment
+          : ts.isDeleteExpression(up) || ((ts.isPrefixUnaryExpression(up) || ts.isPostfixUnaryExpression(up)) && (up.operator === K.PlusPlusToken || up.operator === K.MinusMinusToken));
+        if (target) throw new Unsupported(e, `calls(${name.name}) cannot count a call inside what is assigned to; put its result in a const first`);
+      }
+      const c = counterOf(name);
+      st.env.set(c, { k: "int", t: `(+ ${(st.env.get(c) as { t: string }).t} 1)` });
+    }
     return v;
+  }
+  /**
+   * An argument of something that returns a function, which may go on using it. So nothing here may change it later: not
+   * an array or object, and not a variable that a function written here reads.
+   */
+  private lent(at: ts.Expression, v: Val, mark: number, st: State): void {
+    const no = (n: ts.Node, what: string): never => { throw new Unsupported(n, `${what}, and the function that is made here may use it after that; pass a copy or a constant`); };
+    if ([...this.refsIn(v, st.heap)].some((id) => id < mark)) no(at, "this can still change");
+    if (this.shares && !simple(this.sortOfVal(v, st.heap))) no(at, "other code could change this during an await");
+    const changed = this.assigned(this.fn.node);
+    const visit = (n: ts.Node, inside: boolean): void => {
+      const s = ts.isIdentifier(n) ? resolveSymbol(this.checker, n) : n.kind === K.ThisKeyword ? THIS : undefined, x = s && st.env.get(s);
+      if (inside && s && x && (changed.has(s) || this.refsIn(x, st.heap).size || (this.shares && !simple(this.sortOfVal(x, st.heap)) && x.k !== "fn"))) no(n, `'${n.getText()}' can still change`);
+      ts.forEachChild(n, (c) => visit(c, inside || ts.isFunctionLike(n)));
+    };
+    visit(at, false);
+  }
+
+  /** Call a returned function that keeps something between calls, or that has conditions. */
+  private resume(id: number, e: ts.CallExpression, st: State, m: Mode, alone: boolean): Val {
+    const { inner, env: outer, types } = (st.heap.get(id) as RecordVal).closure!, kept = this.g.kept(inner), name = e.expression.getText();
+    if (m.contract) throw new Unsupported(e, `contracts cannot call '${name}', because it keeps something between calls or has conditions`);
+    if (inner.error) throw new Unsupported(e, `'${name}' is not usable: ${inner.error.message}`);
+    const moves = kept.vars.some((v) => v.changes);
+    if (moves && !alone) throw new Unsupported(e, `'${name}' changes what it keeps, so call it in a statement of its own, as in const x = ${name}(…)`);
+    if (this.fn.total && !inner.total) throw new Unsupported(e, `a total() function cannot call '${name}', which is not total()`);
+    if (this.g.sameGroup(this.fn, inner)) throw new Unsupported(e, `'${name}' can call back into this function, so nothing shows that this ends`);
+    if (e.arguments.length !== inner.params.length) throw new Unsupported(e, "wrong number of arguments");
+    const mark = this.g.nextId, real = (s: Sort): Sort => (types ? fill(s, types) : s), own = (s: Sort): Sort => (types ? seal(s, types) : s);
+    const args = inner.params.map((p, i) => this.evalAs(e.arguments[i]!, real(p.sort), st, m));
+    // It may keep what it is given.
+    args.forEach((a, i) => this.lent(e.arguments[i]!, a, mark, st));
+    this.out.deps.add(inner);
+    this.flow.calls.push({ to: inner, given: inner.params.flatMap((p, i) => this.loose(args[i]!, real(p.sort), st.heap)) });
+    const now = st.heap.get(id) as RecordVal, held = (v: RecordVal): [ts.Symbol, Val][] => kept.vars.map((x, i) => [x.symbol, v.fields[slotName(x.symbol, i)]!]);
+    const heap: Heap = new Map(st.heap), seen = args.map((a, i) => this.sealed(this.snapshot(a, st.heap, e), own(inner.params[i]!.sort), st.heap, heap, e.arguments[i]!));
+    const base = new Map([...outer, ...inner.params.map((p, i) => [p.symbol, seen[i]!] as const)]), before = new Map([...base, ...held(now)]);
+    const cs: State = { ...st, env: before, index: undefined, old: undefined, before: undefined, clause: true };
+    // Only its own calls change what it keeps, and each of them keeps these true.
+    for (const c of inner.facts) st.facts.push(this.bool(c, cs, CONTRACT));
+    for (const r of inner.requires) this.prove("precondition", `${name} requires ${r.getText()}`, e, this.bool(r, cs, CONTRACT), st);
+    const fields = { ...now.fields };
+    kept.vars.forEach((x, i) => {
+      if (!x.changes) return;
+      fields[slotName(x.symbol, i)] = this.unknownNow(x.symbol, own(x.sort), st);
+      this.touch(id, slotName(x.symbol, i));
+    });
+    const next: RecordVal = { ...now, fields };
+    st.heap.set(id, next);
+    let result = this.freshVal(real(inner.ret), name.replace(/\W.*/s, ""), st);
+    if (inner.fresh) result = this.identifyAll(result, st);
+    const after: Heap = new Map(st.heap), r = types ? this.sealed(result, own(inner.ret), st.heap, after, e) : result;
+    this.assumeEnsures(inner, new Map([...base, ...held(next)]), r, { ...st, heap: after }, new Map(heap), before);
+    st.summarized = true;
+    return result;
+  }
+  /** What a caller gets from a function that returns another one with its own contract. `env` has the parameters, as a contract sees them. */
+  private received(callee: Fn, env: Map<ts.Symbol, Val>, types: Map<number, Sort> | undefined, result: Val, seen: Val, st: State): Val {
+    const inner = callee.gives!, kept = this.g.kept(inner);
+    this.out.deps.add(inner);
+    this.flow.calls.push({ to: inner, given: inner.params.flatMap((p) => partsOf(types ? fill(p.sort, types) : p.sort)) });
+    if (kept.pure) { st.facts.push(this.promised(inner, env, seen as Extract<Val, { k: "fn" }>, st)); for (let f: Fn | undefined = inner; f; f = f.gives) this.madeForInts ||= f.params.some((p) => p.sort.k === "int"); return result; }
+    const fields = Object.fromEntries(kept.vars.map((x, i) => [slotName(x.symbol, i), env.get(x.symbol)!]));
+    const given = new Map(callee.params.map((p) => [p.symbol, env.get(p.symbol)!]));
+    return this.identify({ k: "record", name: showSort(types ? fill(callee.ret, types) : callee.ret), cls: -1 - inner.id, fields, closure: { inner, env: given, types } }, st);
   }
 
   /** Like a loop: only the invariants say what the running value is. */
@@ -1320,6 +1597,10 @@ export class Exec {
     const r = f(s);
     for (const x of s.facts.slice(n)) st.facts.push(`(=> ${cond} ${x})`);
     for (const [id, x] of s.heap) if (!st.heap.has(id)) st.heap.set(id, x);
+    if (this.fn.counted.size) for (const [name, x] of s.env) {
+      const was = isCounter(name) ? st.env.get(name) as { t: string } : undefined, now = (x as { t: string }).t;
+      if (was && was.t !== now) st.env.set(name, { k: "int", t: `(ite ${cond} ${now} ${was.t})` });
+    }
     st.summarized ||= s.summarized;
     return r;
   }
@@ -1541,6 +1822,7 @@ export class Exec {
     const name = (x: Val): string => {
       const y = x.k === "absent" ? this.shell(x.sort) : this.view(x, st.heap);
       if (y.k === "opaque" && y.id !== OTHER) throw new Unsupported(at, `the kind of a value of type ${y.name} is not known here`);
+      if (isClosure(y)) return "function";
       if (y.k === "void") throw new Unsupported(at, "what a void function gives is not known, so it has no typeof here");
       return y.k === "int" || y.k === "number" ? "number" : y.k === "bool" ? "boolean" : y.k === "string" || y.k === "undefined" ? y.k : y.k === "fn" ? "function" : "object";
     };
@@ -1629,6 +1911,7 @@ export class Exec {
   identifier(e: ts.Identifier, st: State, m: Mode): Val {
     const s = resolveSymbol(this.checker, e);
     const v = s && st.env.get(s);
+    if (v && !m.contract && this.fn.counted.has(s)) throw new Unsupported(e, `calls(${e.text}) only counts calls written here, so '${e.text}' cannot be passed on or given another name`);
     if (v) return v;
     if (e.text === "undefined" && !s?.declarations?.length) return { k: "undefined" };
     if (this.isGlobal(e, "NaN")) return { k: "number", t: "(_ NaN 11 53)" };
@@ -1642,7 +1925,7 @@ export class Exec {
         return d.type ? this.coerce(c, sortOf(this.checker, d.type), d, st, m) : c;
       }
     }
-    if (d && (ts.isVariableDeclaration(d) || ts.isParameter(d)) && d.pos >= this.fn.node.pos && d.end <= this.fn.node.end) throw new Unsupported(e, `'${e.text}' was put in a field above, so use it through that field from there on`);
+    if (d && (ts.isVariableDeclaration(d) || ts.isParameter(d)) && d.pos >= this.fn.node.pos && d.end <= this.fn.node.end && !st.clause) throw new Unsupported(e, `'${e.text}' was put in a field above, so use it through that field from there on`);
     throw new Unsupported(e, `'${e.text}' is not a local variable or a module constant with a literal value`);
   }
 
@@ -1922,7 +2205,15 @@ export class Exec {
     const known = this.callee(e);
     if (known && isEqualFn(known)) return this.sameContents(e, st, m);
     const local = ts.isIdentifier(e.expression) ? resolveSymbol(this.checker, e.expression) : undefined, given0 = local && st.env.get(local);
-    if (given0?.k === "fn") return this.apply(given0, e, st, m);
+    if (given0?.k === "fn") return this.apply(given0, e, st, m, local);
+    if (given0?.k === "ref" && (st.heap.get(given0.id) as RecordVal).closure) return this.resume(given0.id, e, st, m, alone);
+    if (given0 && isClosure(given0)) throw new Unsupported(e, `'${e.expression.getText()}' cannot be called here`);
+    // `make(1)(2)`
+    if (!known && ts.isCallExpression(strip(e.expression))) {
+      const f = this.eval(e.expression, st, m);
+      if (f.k === "fn") return this.apply(f, e, st, m);
+      if (f.k === "ref" && (st.heap.get(f.id) as RecordVal).closure) return this.resume(f.id, e, st, m, alone);
+    }
     const callee = known;
     const access = ts.isPropertyAccessExpression(e.expression) ? e.expression : undefined;
     const isMethod = callee && callee.params[0]?.symbol === THIS;
@@ -1979,6 +2270,10 @@ export class Exec {
     const start = sealAll(st.heap);
     const env = new Map(callee.params.map((p, i) => [p.symbol, start.vals[i]!] as const));
     if (callee !== this.fn) this.out.deps.add(callee);
+    if (ret.k === "fn" && !callee.spec) {
+      if (this.g.sameGroup(this.fn, callee)) throw new Unsupported(e, `'${callee.name}' returns a function and can lead back to this one, which is not supported`);
+      args.forEach((a, i) => this.lent(given[i]!, a, mark, st));
+    }
 
     if (callee.spec) {
       if (!m.contract) throw new Unsupported(e, `'${callee.name}' is a spec function: only contracts may call it`);
@@ -2028,7 +2323,7 @@ export class Exec {
     // Inside an array items have no identity, but `{ value: T }` could be holding on to an argument.
     const holds = (s: Sort): boolean => (s.k === "opaque" ? s.id !== OTHER && holdsAggregate(types!.get(s.id)!) : s.k === "record" ? Object.values(s.fields).some(holds) : s.k === "union" && s.alts.some(holds));
     if (types && callee.fresh && holds(callee.ret)) throw new Unsupported(e, `the result of '${callee.name}' would be new, but not the ${showSort([...types.values()].find(holdsAggregate)!)} inside it`);
-    const cs: State = { ...st, env, heap: start.heap, index: undefined, old: undefined, clause: true };
+    const cs: State = { ...st, env, heap: start.heap, index: undefined, old: undefined, before: undefined, clause: true };
     for (const r of needs(callee)) {
       const goal = this.bool(r, cs, CONTRACT);
       this.prove("precondition", `${callee.name} requires ${r.getText()}`, e, goal, st);
@@ -2049,6 +2344,12 @@ export class Exec {
     const before: Heap = new Map(start.heap);
     for (const i of targets) this.forget((args[i] as { id: number }).id, undefined, st, e, this.g.replaces(callee));
     const own = this.g.nextId;
+    for (const p of callee.counted) env.set(counterOf(p), this.unknownNow(counterOf(p), { k: "int" }, st));
+    const keeps = callee.gives && this.g.kept(callee.gives);
+    if (keeps) {
+      callee.params.forEach((p) => env.set(p.symbol, this.snapshot(env.get(p.symbol)!, start.heap, e)));
+      for (const x of keeps.vars) env.set(x.symbol, this.unknownNow(x.symbol, types ? seal(x.sort, types) : x.sort, st));
+    }
     let result = this.freshVal(ret, callee.name.replace(/.*\./, ""), st);
     // The object is new, but what its fields hold may have been given to the constructor.
     if (maker) env.set(THIS, result = this.made(result as RecordVal, st, m));
@@ -2059,7 +2360,11 @@ export class Exec {
     if (types) {
       const after = sealAll(st.heap).heap, r = this.sealed(result, seal(callee.ret, types), st.heap, after, e);
       this.assumeEnsures(callee, env, r, { ...st, heap: after }, before);
-    } else this.assumeEnsures(callee, env, result, st, before);
+      if (keeps) result = this.received(callee, env, types, result, r, st);
+    } else {
+      this.assumeEnsures(callee, env, result, st, before);
+      if (keeps) result = this.received(callee, env, types, result, result, st);
+    }
     st.summarized = true;
     if (callee.async) this.stale(st, e, own);
     return result;
@@ -2255,7 +2560,7 @@ export class Exec {
       const alts = s.k === "union" ? s.alts : [s];
       if (alts.some((a) => a.k === "null" || a.k === "undefined" || a.k === "void")) throw new Unsupported(e, `${name} would be ${showSort(s)} here, and a type argument cannot include null or undefined`);
       if (ambiguous(s)) throw new Unsupported(e, `${name} would be ${showSort(s)} here, where two values can have the same contents and still differ in another way`);
-      if (alts.some((a) => a.k === "fn") || leaves(s).length === 0) throw new Unsupported(e, `${name} cannot be ${showSort(s)}`);
+      if (alts.some((a) => a.k === "fn") || hasClosure(s) || leaves(s).length === 0) throw new Unsupported(e, `${name} cannot be ${showSort(s)}`);
     });
     if (!m.contract) this.inferred.set(e, types);
     return types;
@@ -2313,12 +2618,12 @@ export class Exec {
     st.heap.set(id, { ...now, fields: Object.fromEntries(fields) });
   }
 
-  assumeEnsures(callee: Fn, params: Map<ts.Symbol, Val>, result: Val, st: State, old: Heap): void {
+  assumeEnsures(callee: Fn, params: Map<ts.Symbol, Val>, result: Val, st: State, old: Heap, before = new Map([...callee.counted].map((p): [ts.Symbol, Val] => [counterOf(p), { k: "int", t: "0" }]))): void {
     for (const c of promises(callee)) {
       const env = new Map(params);
       const r = c.parameters[0];
       if (r) env.set(this.checker.getSymbolAtLocation(r.name)!, result);
-      const s: State = { ...st, env, index: undefined, old, clause: true };
+      const s: State = { ...st, env, index: undefined, old, before, clause: true };
       st.facts.push(this.bool(c.body as ts.Expression, s, CONTRACT));
     }
   }
@@ -2329,7 +2634,7 @@ export class Exec {
       throw new Unsupported(at, `recursion needs decreases(...) in '${(this.fn.decreases ? callee : this.fn).name}'`);
     }
     const mode: Mode = this.fn.spec ? { contract: true, quant: false, specBody: true } : CONTRACT;
-    const base = { ...st, index: undefined, old: undefined, clause: true };
+    const base = { ...st, index: undefined, old: undefined, before: undefined, clause: true };
     const before = this.entryMeasure ?? this.int(this.fn.decreases, { ...base, env: this.entry }, mode);
     const after = this.int(callee.decreases, { ...base, env, heap }, mode);
     this.prove("decreases", `recursion measure falls: ${callee.decreases.getText()}`, at, `(and (<= 0 ${before}) (< ${after} ${before}))`, st);
@@ -2345,8 +2650,14 @@ export class Exec {
       if (!st.old) throw new Unsupported(e, "old(...) is not available here: nothing has changed yet");
       const env = new Map(st.env);
       if (!st.clause) for (const [s, v] of this.entry) env.set(s, v);
+      else for (const [s, v] of st.before ?? []) if (env.has(s)) env.set(s, v);
       const s: State = { ...st, env, heap: st.old };
       return this.snapshot(this.eval(e.arguments[0]!, s, m), st.old, e);
+    }
+    if (name === "calls") {
+      const s = ts.isIdentifier(e.arguments[0]!) ? resolveSymbol(this.checker, e.arguments[0]) : undefined, n = s && counters.get(s), v = n && st.env.get(n);
+      if (!v) throw new Unsupported(e, "calls(...) takes a function that is a parameter here");
+      return v;
     }
     if (name === "equal") return this.sameContents(e, st, m);
     if (name === "sameItems") {
@@ -3032,6 +3343,17 @@ export class Exec {
         return [{ how: "return", st, val: { k: "void" }, node: s }];
       }
       if (ts.isConstructorDeclaration(this.fn.node)) throw new Unsupported(s, "a constructor cannot return a value");
+      if (this.fn.gives) {
+        if (strip(s.expression) !== this.fn.gives.node) throw new Unsupported(s, "a function that returns one with its own contract needs a single return, at the end");
+        return [{ how: "return", st, val: this.probing ? { k: "void" } : this.handOver(s, st), node: s }];
+      }
+      if (this.fn.ret.k === "fn") {
+        const f = strip(s.expression);
+        if (ts.isArrowFunction(f)) {
+          if (ts.isBlock(f.body)) throw new Unsupported(f, "give this function a contract of its own, as in (x: int): int => { total(); ensures((r: int) => …); … }, or write it as a single expression");
+          for (const [n, v] of this.captured(f, st)) if ([...this.refsIn(v, st.heap)].some((id) => this.entryHeap.has(id))) throw new Unsupported(f, `callers can still change '${n.name}', so a function that is returned cannot use it; use a copy`);
+        }
+      }
       this.effectful = strip(s.expression);
       return [{ how: "return", st, val: this.evalAs(s.expression, this.fn.ret, st, CODE), node: s }];
     }
@@ -3343,17 +3665,7 @@ export class Exec {
     if (stale && each) throw new Unsupported(s, "other code could change what is looped over during an await; use an index, and check it after each await");
     for (const i of invariants) this.prove("invariant", `holds on entry: ${i.getText()}`, i, this.bool(i, st, CONTRACT), st);
 
-    const changed = new Set<ts.Symbol>();
-    const visit = (n: ts.Node): void => {
-      let t: ts.Expression | undefined;
-      if (ts.isPostfixUnaryExpression(n) || ts.isPrefixUnaryExpression(n)) t = n.operand;
-      else if (ts.isBinaryExpression(n) && n.operatorToken.kind >= K.FirstAssignment && n.operatorToken.kind <= K.LastAssignment) t = n.left;
-      if (t && ts.isIdentifier(strip(t))) changed.add(resolveSymbol(this.checker, strip(t))!);
-      ts.forEachChild(n, visit);
-    };
-    visit(s.statement);
-    if (cond) visit(cond);
-    if (inc) visit(inc);
+    const changed = new Set([s.statement, cond, inc].flatMap((n) => (n ? [...this.assigned(n)] : [])));
 
     // Which arrays and objects change is found by running the body until no new ones turn up.
     const outerTouched = this.touched, outerVars = this.loopVars;
@@ -3395,7 +3707,7 @@ export class Exec {
     for (const [sym, v] of st.env) {
       if (!changed.has(sym)) continue;
       if (this.refsIn(v, st.heap).size) throw new Unsupported(s, `'${sym.name}' would point to a different changeable array or object on each pass; change its contents instead`);
-      head.env.set(sym, this.freshVal(this.sortOfVal(v, st.heap), sym.name, head));
+      head.env.set(sym, this.unknownNow(sym, this.sortOfVal(v, st.heap), head));
     }
     if (stale) this.stale(head, s);
     for (const [id, parts] of writes) this.forget(id, parts, head, s, true);
@@ -3451,6 +3763,7 @@ export class Exec {
  * Used to compare versions of a function, and overrides with the method they replace.
  */
 export const substitutes = (a: Exec, prior: Fn, b: Exec, next: Fn, measured = false): void => {
+  if (prior.maker && next.maker) { resumes(a, prior, b, next); return; }
   const st = emptyState();
   const changes = (f: Fn, i: number): boolean => f.modifies.includes(f.params[i]!.symbol);
   const args = next.params.map((p, i) => {
@@ -3481,6 +3794,12 @@ export const substitutes = (a: Exec, prior: Fn, b: Exec, next: Fn, measured = fa
   }
   const before = new Map(st.heap);
   next.params.forEach((p, i) => { if (changes(next, i)) st.heap.set((args[i] as { id: number }).id, b.freshVal(p.sort, p.name, st) as Held); });
+  prior.params.forEach((p, i) => {
+    const q = next.params[i]!.symbol, n = b.unknownNow(counterOf(p.symbol), { k: "int" }, st);
+    if (prior.counted.has(p.symbol)) envA.set(counterOf(p.symbol), n);
+    if (next.counted.has(q)) envB.set(counterOf(q), n);
+  });
+  if (prior.gives && next.gives) share(a, prior.gives, envA, b, next.gives, envB, st);
   const result = b.freshVal(next.ret, "result", st);
   // What a constructor makes is called `this` in its contract.
   if (ts.isConstructorDeclaration(next.node)) for (const env of [envA, envB]) env.set(THIS, result);
@@ -3490,5 +3809,69 @@ export const substitutes = (a: Exec, prior: Fn, b: Exec, next: Fn, measured = fa
     if (e.parameters[0]) s.env.set(checkerA.getSymbolAtLocation(e.parameters[0].name)!, result);
     const goal = a.bool(e.body as ts.Expression, s, CONTRACT);
     b.prove("ensures", `no longer promises: ensures ${e.body.getText()}`, e.pos < 0 ? e.body : e, goal, { ...s, env: envB }, undefined, result.k === "void" ? [] : [{ label: "result", val: result }]);
+  }
+};
+
+/** What two versions of a returned function keep. Variables with the same name and type are taken to be the same. */
+const share = (a: Exec, prior: Fn, envA: Map<ts.Symbol, Val>, b: Exec, next: Fn, envB: Map<ts.Symbol, Val>, st: State): void => {
+  const were = new Set(a.g.kept(prior).vars);
+  for (const x of b.g.kept(next).vars) {
+    const v = b.unknownNow(x.symbol, x.sort, st), same = [...were].find((w) => w.symbol.name === x.symbol.name && shapeOf(w.sort) === shapeOf(x.sort));
+    envB.set(x.symbol, v);
+    if (same) { envA.set(same.symbol, v); were.delete(same); }
+  }
+  const spoken = (n: ts.Node, s: ts.Symbol): boolean => (ts.isIdentifier(n) && resolveSymbol(a.g.p.checker, n) === s) || !!ts.forEachChild(n, (c) => spoken(c, s) || undefined);
+  for (const w of were) {
+    if ([...prior.facts, ...prior.requires, ...prior.ensures, ...prior.maker!.ensures].some((c) => spoken(c, w.symbol))) throw new Unsupported(next.node, `the contract spoke of '${w.symbol.name}', which the returned function no longer keeps with the same type`);
+  }
+};
+/** What the new version may have changed after a call. Callers also rely on what the old one never changed, without being told. */
+const changes = (a: Exec, prior: Fn, envA: Map<ts.Symbol, Val>, b: Exec, next: Fn, envB: Map<ts.Symbol, Val>, st: State): { name: string; same: string }[] => {
+  const still: { name: string; same: string }[] = [];
+  for (const x of b.g.kept(next).vars) {
+    if (!x.changes) continue;
+    const before = envB.get(x.symbol)!, v = b.unknownNow(x.symbol, x.sort, st);
+    const was = a.g.kept(prior).vars.find((w) => w.symbol.name === x.symbol.name && shapeOf(w.sort) === shapeOf(x.sort));
+    envB.set(x.symbol, v);
+    if (!was) continue;
+    envA.set(was.symbol, v);
+    if (!was.changes) still.push({ name: x.symbol.name, same: simple(x.sort) ? b.identical(before, v) : "false" });
+  }
+  return still;
+};
+/** The same for two versions of a function that is returned. What was known between calls must still be. */
+const resumes = (a: Exec, prior: Fn, b: Exec, next: Fn): void => {
+  const makers = (f: Fn): Fn[] => (f.maker ? [...makers(f.maker), f.maker] : []), [were, are] = [makers(prior), makers(next)];
+  if (were.some((f, i) => f.params.length !== are[i]!.params.length || f.params.some((p, n) => shapeOf(p.sort) !== shapeOf(are[i]!.params[n]!.sort)))) throw new Unsupported(next.node, `'${next.maker!.name}' takes different parameters`);
+  const st = emptyState(), envA = new Map<ts.Symbol, Val>(), envB = new Map<ts.Symbol, Val>();
+  const both = (p: Fn, n: Fn): void => n.params.forEach((q, i) => { const v = b.freshVal(q.sort, q.name, st); envA.set(p.params[i]!.symbol, v); envB.set(q.symbol, v); });
+  were.forEach((f, i) => {
+    both(f, are[i]!);
+    for (const r of f.requires) st.facts.push(a.bool(r, { ...st, env: envA, clause: true }, CONTRACT));
+  });
+  share(a, prior, envA, b, next, envB, st);
+  both(prior, next);
+  a.entry = b.entry = new Map(envB);
+  for (const c of next.facts) st.facts.push(b.bool(c, { ...st, env: envB, clause: true }, CONTRACT));
+  for (const c of prior.facts) {
+    const s: State = { ...st, env: envB, facts: [...st.facts], clause: true };
+    b.prove("ensures", `no longer promises: invariant ${c.getText()}`, c, a.bool(c, { ...s, env: envA }, CONTRACT), s);
+  }
+  if (a.g.kept(prior).pure && !b.g.kept(next).pure) b.prove("ensures", "it now keeps something between calls or has conditions, so it can no longer be passed as a function", next.node, "false", { ...st, env: envB, facts: [...st.facts] });
+  for (const r of prior.requires) st.facts.push(a.bool(r, { ...st, env: envA, clause: true }, CONTRACT));
+  for (const r of next.requires) {
+    const s: State = { ...st, env: envB, facts: [...st.facts], clause: true };
+    b.prove("requires", `asks more of callers: requires ${r.getText()}`, r, b.bool(r, s, CONTRACT), s);
+  }
+  const [wasA, wasB] = [new Map(envA), new Map(envB)];
+  const still = changes(a, prior, envA, b, next, envB, st);
+  const result = b.freshVal(next.ret, "result", st);
+  b.assumeEnsures(next, envB, result, st, st.heap, wasB);
+  for (const x of still) b.prove("ensures", `it may now change '${x.name}', which stayed the same before`, next.node, x.same, { ...st, env: envB, facts: [...st.facts] });
+  for (const e of prior.ensures) {
+    const s: State = { ...st, env: new Map(envA), facts: [...st.facts], old: st.heap, before: wasA, clause: true };
+    if (e.parameters[0]) s.env.set(a.g.p.checker.getSymbolAtLocation(e.parameters[0].name)!, result);
+    const goal = a.bool(e.body as ts.Expression, s, CONTRACT);
+    b.prove("ensures", `no longer promises: ensures ${e.body.getText()}`, e, goal, { ...s, env: envB }, undefined, result.k === "void" || result.k === "fn" ? [] : [{ label: "result", val: result }]);
   }
 };
